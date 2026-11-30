@@ -6313,11 +6313,11 @@ function probeOutboundSourceAgreement() {
 // per-call table whatever the probe says; a CLEAN verdict would only let
 // PLACED move, which is not worth a second definition beside the report's.
 //
-// Cached on the 6 h tier under `deptOutbound:v1:` with the freshness tag and a
+// Cached on the 6 h tier under `deptOutbound:v2:` with the freshness tag and a
 // roster hash (DL-5: attribution changes when a roster does). A sheet-served
 // or unavailable payload is never cached. No prior-window chips yet.
 
-const DEPT_OUTBOUND_CACHE_KEY_PREFIX = 'deptOutbound:v1:';
+const DEPT_OUTBOUND_CACHE_KEY_PREFIX = 'deptOutbound:v2:';   // v2: F8 the team obPerDay is null below one credited agent-day
 
 /**
  * PURE. Totals for a list of shaped agent rows, plus the team "per day"
@@ -6345,7 +6345,7 @@ function deptObTotals_(agents, excl) {
   t.obPerDayAgentDays = Math.round(t.obPerDayAgentDays * 100) / 100;
   t.obConnectRate = t.obTotal ? Math.round(t.obConnected / t.obTotal * 1000) / 10 : null;
   t.obAttSec = t.obConnected ? Math.round(t.obTalkSec / t.obConnected) : 0;
-  t.obPerDay = t.obPerDayAgentDays ? Math.round(t.obPerDayPlaced / t.obPerDayAgentDays * 10) / 10 : null;
+  t.obPerDay = perCreditedDay_(t.obPerDayPlaced, t.obPerDayAgentDays);   // F8: the per-agent floor (one credited day)
   return t;
 }
 

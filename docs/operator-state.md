@@ -1586,7 +1586,7 @@ When something looks wrong, before assuming a code bug, check:
     the same window, so Spanish's OFF-mode figures run roughly **8.6x** its
     real volume; 14 crossable agents span 6 department pairs. CSR/Spanish is
     the canonical pair to spot-check. Reversible
-    either way with no redeploy — the scope is part of the `summary:v28` cache
+    either way with no redeploy — the scope is part of the `summary:v29` cache
     key — and since the adoption round, of EVERY narrowed surface's cache key
     (missed / individual / insights / companyOverview / overviewChartYtd /
     agentHome / agentHist carry the scope suffix, the CORE-3 pattern) — so a
@@ -3780,7 +3780,12 @@ When something looks wrong, before assuming a code bug, check:
     like a holiday; daily alerts log it `skipped` ("Exception day ... -- not
     assessed"); alert reasons and coaching do not count it as a workday. A
     ONE-department day leaves that department's figures and its OWN queues
-    (`getDeptQcdQueues_`) only; the company line keeps it. **An admin can
+    (`getDeptQcdQueues_`) only; the company line keeps it. Since PE-5 (owner
+    ruling 2026-11-25) it is also a non-working day for THAT department's
+    comparison windows and workday counts (the E5 chips, IR's previous period,
+    Insights' prior and length flag, the queue MTD per-workday figures), so a
+    department's comparison holds the same number of days its figures count.
+    **An admin can
     compare:** the note's "Include them" switch re-asks the same report with
     the day counted (admins only -- a manager's request is ignored
     server-side, and View-as hides it). **Timing:** a save busts the list's
@@ -4473,7 +4478,7 @@ When something looks wrong, before assuming a code bug, check:
     count bars use (it had read the department rate). Under one
     credited day an agent has no per-day figure and the comparison is left
     blank rather than shown as a large number. Both report caches were
-    re-versioned (now `individual:v15`, `insights:v31`), so the change shows on
+    re-versioned (now `individual:v16`, `insights:v32`), so the change shows on
     the first load after the deploy. Pinned by `team-per-day.test.js`;
     rendered checks in `drive-smoke.js` (the tiles) and
     `drive-deptoutbound.js` (the Insights surfaces).

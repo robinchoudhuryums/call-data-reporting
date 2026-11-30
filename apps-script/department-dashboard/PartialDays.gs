@@ -18,8 +18,11 @@
  * credit only, so a manager or an agent sees that a day is marked, not why.
  */
 
-/** Every row for the editor, newest first. */
-function readPartialDayRows_() {
+/**
+ * Every row for the editor, newest first. `unreadable` (optional, F10)
+ * collects { row, value } for each row whose date cell cannot be read.
+ */
+function readPartialDayRows_(unreadable) {
   const ss = openSpreadsheet_();
   const sheet = ss.getSheetByName(SHEETS.PARTIAL_DAYS);
   if (!sheet || sheet.getLastRow() < 2) return [];
@@ -28,9 +31,13 @@ function readPartialDayRows_() {
   const width = Math.min(Math.max(sheet.getMaxColumns(), 1), PARTIAL_DAYS_HEADERS.length);
   const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
   const out = [];
-  rows.forEach(function (r) {
+  rows.forEach(function (r, i) {
     const d = partialDayFromRow_(r, tz);
-    if (!d) return;
+    if (!d) {
+      const bad = unreadable ? unreadableDateRow_(r[0], i + 2, tz) : null;
+      if (bad) unreadable.push(bad);
+      return;
+    }
     const at = r[5] instanceof Date ? r[5].toISOString() : String(r[5] == null ? '' : r[5]);
     out.push({ date: d.date, agent: d.agent, credit: d.credit, reason: d.reason,
       addedBy: String(r[4] == null ? '' : r[4]), addedAt: at });
@@ -54,10 +61,13 @@ function partialDayRosters_() {
 
 function getPartialDaysInit() {
   assertAdmin_();
-  return { days: readPartialDayRows_(), rosters: partialDayRosters_(),
+  const unreadable = [];
+  const out = { days: readPartialDayRows_(unreadable), rosters: partialDayRosters_(),
     credits: PARTIAL_DAY_CREDITS_.slice(), reasons: PARTIAL_DAY_REASONS_.slice(),
     // P9: the suggestions the admin dismissed ("that was a whole day").
     reviewed: readPartialDayReviewed_(), suggestDays: PARTIAL_SUGGEST_DAYS_ };
+  if (unreadable.length) out.unreadable = unreadable;   // F10: absent when none
+  return out;
 }
 
 /**
@@ -113,7 +123,7 @@ function readPartialDayReviewed_() {
 function savePartialDay(req) {
   assertAdmin_();
   const date = String((req && req.date) || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + 'T12:00:00Z').getTime())) {
+  if (!isCalendarIsoDate_(date)) {
     throw new Error('Choose a date.');
   }
   const today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
@@ -195,7 +205,7 @@ function savePartialDays(req) {
   const clean = items.map(function (it, i) {
     const where = 'Item ' + (i + 1) + ': ';
     const date = String((it && it.date) || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + 'T12:00:00Z').getTime())) throw new Error(where + 'not a date.');
+    if (!isCalendarIsoDate_(date)) throw new Error(where + 'not a date.');
     if (date > today) throw new Error(where + date + ' has not happened yet.');
     const agent = String((it && it.agent) || '').trim();
     if (!agent || !onRoster[agent]) throw new Error(where + '"' + agent + '" is not on any department roster.');
@@ -526,7 +536,7 @@ function getPartialDaySuggestions(req) {
 function dismissPartialDaySuggestion(req) {
   assertAdmin_();
   const date = String((req && req.date) || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + 'T12:00:00Z').getTime())) throw new Error('Choose a date.');
+  if (!isCalendarIsoDate_(date)) throw new Error('Choose a date.');
   if (date > Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd')) throw new Error('That date has not happened yet.');
   const agent = String((req && req.agent) || '').trim();
   const rosters = partialDayRosters_();

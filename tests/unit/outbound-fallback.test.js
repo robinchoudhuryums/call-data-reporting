@@ -459,7 +459,7 @@ test('Batch D: a healthy payload is cached on the freshness-tagged, roster-hashe
   h.ctx.rosterSetHash_ = function () { return 'r'; };
   h.call('getDeptOutboundSummary', { from: FROM, to: TO, department: 'CSR' });
   const keys = Array.from(h.state.cache.keys());
-  assert.ok(keys.some((k) => k === 'deptOutbound:v1:CSR:' + FROM + ':' + TO + ':tag:r'), keys.join(' | '));
+  assert.ok(keys.some((k) => k === 'deptOutbound:v2:CSR:' + FROM + ':' + TO + ':tag:r'), keys.join(' | '));
   const hit = h.call('getDeptOutboundSummary', { from: FROM, to: TO, department: 'CSR' });
   assert.equal(hit.meta.cacheHit, true);
 });

@@ -208,6 +208,62 @@ test('the sheet twin names the marked dates an agent has a call on, like the SQL
 
 // ── The editor (INV-01 admin carve-out) ─────────────────────────────────────
 
+// ── F8 (cycle 261): the TEAM pace has the same floor ─────────────────────────
+
+test('F8: the team ans/day, the combined grand total and the team outbound /day are a dash below one credited agent-day', function () {
+  // One day; the only active agent counts half of it. Per agent the figure was
+  // already a dash; the team figure divided 20 by 0.5 and showed 40 a day.
+  const one = [dqeRow({ date: WEEK[0], agent: 'Anna', ext: '501', rung: 22, missed: 2, answered: 20 })];
+  install([[WEEK[0], 'Anna', 0.5, 'Partial shift']], { dqe: one });
+  const a = summary('Alpha', WEEK[0], WEEK[0]);
+  assert.equal(a.totals.ansPerDayAgentDays, 0.5);
+  assert.equal(a.totals.ansPerDayAnswered, 20, 'the pair still rides along for the combined view');
+  assert.equal(a.totals.ansPerDay, null, 'never 40 a day');
+  const b = summary('Beta', WEEK[0], WEEK[0]);
+  const grand = h.call('combineSummaries_', a, [a, b]);
+  assert.equal(grand.totals.ansPerDayAgentDays, 0.5);
+  assert.equal(grand.totals.ansPerDay, null, 'the combined total takes the same floor');
+  // At one credited day or more nothing changes.
+  install([], { dqe: one });
+  assert.equal(summary('Alpha', WEEK[0], WEEK[0]).totals.ansPerDay, 20);
+  const t = h.call('deptObTotals_', [{ agent: 'Anna', scopeDept: 'Alpha', obTotal: 9, obDays: 1, obDaysCredited: 0.5 }], {});
+  assert.equal(t.obPerDayAgentDays, 0.5);
+  assert.equal(t.obPerDay, null, 'never 18 placed a day');
+  const t2 = h.call('deptObTotals_', [{ agent: 'Anna', scopeDept: 'Alpha', obTotal: 9, obDays: 1, obDaysCredited: 1 }], {});
+  assert.equal(t2.obPerDay, 9);
+});
+
+// ── F7 / F10 (cycle 261): dates the editor can trust ─────────────────────────
+
+test('F7: an impossible calendar day is refused by every partial-day verb and never reaches the SQL', function () {
+  install([]);
+  ['2026-11-31', '2026-02-30', '2026-13-01', '2026-00-10', '2025-02-29'].forEach(function (d) {
+    assert.throws(function () { h.call('savePartialDay', { date: d, agent: 'Anna', credit: 0.5, reason: 'Training' }); }, /Choose a date/, d);
+    assert.throws(function () { h.call('savePartialDays', { items: [{ date: d, agent: 'Anna', credit: 0.5 }], reason: 'Training' }); }, /not a date/, d);
+    assert.throws(function () { h.call('dismissPartialDaySuggestion', { date: d, agent: 'Anna' }); }, /Choose a date/, d);
+  });
+  h.call('savePartialDay', { date: '2024-02-29', agent: 'Anna', credit: 0.5, reason: 'Training' });   // a leap day is real
+  // A hand-typed impossible day in the sheet is not a mark ...
+  install([['2026-11-31', 'Anna', 0.5, 'Training']]);
+  assert.equal(h.call('partialDayFromRow_', ['2026-11-31', 'Anna', 0.5, 'x'], 'America/Chicago'), null);
+  assert.deepEqual(J(h.call('getPartialDays_')), []);
+  // ... and a list cached before the check is filtered before it is inlined as '...'::date.
+  h.state.cache.set('partialDays:v1', JSON.stringify([{ date: '2026-11-31', agent: 'Anna', credit: 0.5 },
+    { date: '2026-11-30', agent: 'Ben', credit: 0.5 }]));
+  assert.deepEqual(J(h.call('partialMarkedDatesIn_', '2026-11-01', '2026-12-31')), ['2026-11-30']);
+});
+
+test('F10: the editor names the rows whose date it cannot read (sheet row numbers), and only those', function () {
+  install([[WEEK[1], 'Ben', 0.5, 'Leave', 'a', 't'], ['3/10/2026', 'Anna', 0.5, 'Training', 'a', 't'],
+           ['', '', '', '', '', ''], ['2026-11-31', 'Anna', 0.25, 'Meeting', 'a', 't']]);
+  const init = J(h.call('getPartialDaysInit'));
+  assert.deepEqual(init.days.map(function (d) { return d.agent; }), ['Ben']);
+  assert.deepEqual(init.unreadable, [{ row: 3, value: '3/10/2026' }, { row: 5, value: '2026-11-31' }],
+    'a blank row is a blank row, not an unreadable one');
+  install([[WEEK[1], 'Ben', 0.5, 'Leave', 'a', 't']]);
+  assert.equal(J(h.call('getPartialDaysInit')).unreadable, undefined, 'no unreadable row -> no field');
+});
+
 test('the editor is admin-only, validates every field against a fixed list, and writes one row per (date, agent)', function () {
   // A manager is refused BEFORE anything is written. (Each verb ends by
   // returning the admin-gated init, so "it throws" alone would pass with the

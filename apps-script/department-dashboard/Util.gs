@@ -350,8 +350,13 @@ function computeTrendStartDate_(startDate, endDate) {
  * Config Skip Dates cell) are skipped. UTC-noon iteration is DST-safe
  * (mirrors computePriorWindow_). ISO strings 'YYYY-MM-DD'; returns 0 on
  * empty input or an all-weekend window.
+ *
+ * `dept` (optional, F11 -- owner ruling 2026-11-25): a ONE-department
+ * exception day for that department is skipped too, because that
+ * department's figures leave it out; without `dept` only all-department days
+ * are (a company figure keeps a one-department day).
  */
-function countWorkingDays_(fromIso, toIso) {
+function countWorkingDays_(fromIso, toIso, dept) {
   if (!fromIso || !toIso) return 0;
   const f = String(fromIso).split('-');
   const t = String(toIso).split('-');
@@ -372,7 +377,7 @@ function countWorkingDays_(fromIso, toIso) {
     if (isCompanyHoliday_(d.toISOString().slice(0, 10))) continue;
     // Owner 2026-10-22 (#81): an ALL-department exception day is not a day
     // the figures count either, so a per-workday average does not divide by it.
-    if (typeof exceptionDayFor_ === 'function' && exceptionDayFor_(d.toISOString().slice(0, 10), null)) continue;
+    if (typeof exceptionDayFor_ === 'function' && exceptionDayFor_(d.toISOString().slice(0, 10), dept == null ? null : dept)) continue;
     count++;
   }
   return count;
@@ -526,6 +531,45 @@ var EXCEPTION_INCLUDE_MEMO_ = false;        // per-execution: an ADMIN asked to 
 var EXCEPTION_DAYS_COPY_PROP_ = 'EXCEPTION_DAYS_SHEET_COPY';
 var EXCEPTION_DAYS_CACHE_KEY_ = 'excDays:v1';
 
+/**
+ * PURE. True for a 'YYYY-MM-DD' string that names a REAL calendar day (F7):
+ * 2026-11-31 or 2026-02-30 -- which `new Date()` silently rolls into the next
+ * month, so the old isNaN test passed them -- is refused, by calendar
+ * arithmetic (no Date involved). Every date the exception / partial-day
+ * layers accept, and every date they inline into SQL as `'...'::date`, goes
+ * through this.
+ */
+function isCalendarIsoDate_(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s == null ? '' : s));
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  // Plain calendar arithmetic (no Date): the Gregorian leap rule.
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  return d <= dim;
+}
+
+/**
+ * F10: the editors' view of a row whose DATE cell cannot be read -- a
+ * hand-typed `9/21/2026` (col A is plain text, so it stays text) or an
+ * impossible day. Returns { row, value } for such a row, else null (a blank
+ * date cell is a blank row, not an unreadable one). The readers drop these
+ * rows, so without this the editor showed nothing and the day silently
+ * counted as an ordinary day.
+ */
+function unreadableDateRow_(cell, sheetRow, tz) {
+  if (cell == null || cell === '') return null;
+  if (cell instanceof Date) {
+    if (!isNaN(cell.getTime())) return null;
+    return { row: sheetRow, value: '' };
+  }
+  const text = String(cell).trim();
+  if (!text) return null;
+  if (exceptionDayFromRow_([text, '', '', ''], tz)) return null;
+  return { row: sheetRow, value: text.slice(0, 40) };
+}
+
 /** PURE. One sheet row -> { date, depts, reason } or null (blank / bad date / inactive). */
 function exceptionDayFromRow_(row, tz) {
   if (!row) return null;
@@ -537,7 +581,7 @@ function exceptionDayFromRow_(row, tz) {
     cell = Utilities.formatDate(cell, tz || Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
   const date = String(cell == null ? '' : cell).trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  if (!isCalendarIsoDate_(date)) return null;   // F7: a real day, not just the shape
   const rawDepts = String(row[1] == null ? '' : row[1]).trim();
   const depts = /^(all|\*)?$/i.test(rawDepts) ? []
     : rawDepts.split(',').map(function (d) { return d.trim(); }).filter(Boolean);
@@ -748,7 +792,9 @@ function partialMarkedDatesIn_(from, to) {
   const seen = {};
   let days = [];
   try { days = getPartialDays_() || []; } catch (e) { days = []; }
-  days.forEach(function (d) { if (d.date >= from && d.date <= to) seen[d.date] = true; });
+  // F7: re-checked here, since a cached or carried-over list may predate the
+  // parser's calendar check and the caller inlines these as '...'::date.
+  days.forEach(function (d) { if (d.date >= from && d.date <= to && isCalendarIsoDate_(d.date)) seen[d.date] = true; });
   return Object.keys(seen).sort();
 }
 
@@ -886,7 +932,7 @@ function exceptionNotInSql_(col, from, to, dept, deptCol) {
   if (!from || !to) return '';
   let all;
   try { all = exceptionIncludeOn_() ? [] : getExceptionDays_(); } catch (e) { return ''; }
-  const ok = function (iso) { return /^\d{4}-\d{2}-\d{2}$/.test(iso); };
+  const ok = isCalendarIsoDate_;   // F7: an impossible day would fail the whole query in Postgres
   const lit = function (s) { return "'" + String(s).replace(/'/g, "''") + "'"; };
   const dates = [], scoped = [];
   all.forEach(function (d) {
@@ -1317,8 +1363,9 @@ function buildTeamInsights_(curr, prev, opts) {
  * server-side team-avg computation still excludes them per the
  * floater-exclusion contract.
  *
- * Cache key `individual_active:v2` -- v2 bumped from v1 because the
- * return shape changed from `string[]` to `{agents, floaters}`.
+ * Cache key `individual_active:v3` -- v2 bumped from v1 because the
+ * return shape changed from `string[]` to `{agents, floaters}`; v3 (F9): an
+ * agent active only on an exception day for the dept is no longer listed.
  */
 /**
  * Sub-queue Phase 2: the picker groups for a parent dept's SUB-QUEUES.
@@ -1330,7 +1377,7 @@ function buildTeamInsights_(curr, prev, opts) {
  *
  * Deliberately a SEPARATE helper rather than a new mode on
  * `computeActiveAgentsInRange_`: that function's `{agents, floaters}` shape is
- * pinned (`individual_active:v2`) and consumed by both report pickers, so
+ * pinned (`individual_active:v3`) and consumed by both report pickers, so
  * leaving it untouched means no cache bump and no risk to the INV-53 floater
  * gate inside it. Each per-child call still uses (and warms) its own
  * `individual_active` cache entry.
@@ -1374,7 +1421,7 @@ function computeActiveAgentsInRange_(dept, from, to, roster) {
   const cache = CacheService.getScriptCache();
   // D-7 (broad-scan 2026-09-17): the roster joins the key (R45's rule) -- an
   // Orphan-Fix "add to roster" was invisible to the pickers for up to 6 h.
-  const cacheKey = 'individual_active:v2:' + dept + ':' + from + ':' + to + ':' + dqeSource + ':' + reportFreshnessTag_()
+  const cacheKey = 'individual_active:v3:' + dept + ':' + from + ':' + to + ':' + dqeSource + ':' + reportFreshnessTag_()
                  + ':' + hashAgents_((roster && roster.names) || []);
   const cached = cache.get(cacheKey);
   if (cached) {
@@ -1432,6 +1479,10 @@ function computeActiveAgentsInRange_(dept, from, to, roster) {
       const _t0 = Date.now();
       const dalRows = neonFetchDqeRows_(from, to);
       if (neonDqeRowsUsable_(dalRows)) {   // LM2: reachable-empty is trusted; only unreachable falls back
+        // F9 (#81): an agent active ONLY on an exception day is not "active"
+        // for the picker -- every report body leaves that day out, so listing
+        // them rendered a zero card. The DAL hands back its own array (R40).
+        applyExceptionDays_(dalRows, dept);
         const neonExts = deptQueueExtsForNeonReader_(dept, rosterSet, sheet, lastRow).exts;
         for (let i = 0; i < dalRows.length; i++) {
           const row = dalRows[i];
@@ -1470,16 +1521,24 @@ function computeActiveAgentsInRange_(dept, from, to, roster) {
     const span = dqeWindowRowSpan_(sheet, lastRow, from, to, ssTZ);
     const values = span ? sheet.getRange(span.startRow, 1, span.numRows, numCols).getValues() : [];
 
+    const windowRows = [];
     for (let i = 0; i < values.length; i++) {
       const r = values[i];
       const dateIso = rowDateIso_(r[HISTORICAL_COLS.DATE - 1], ssTZ);
       if (!dateIso || dateIso < from || dateIso > to) continue;
-      classify(String(r[HISTORICAL_COLS.AGENT - 1] || '').trim(),
-               Number(r[HISTORICAL_COLS.TOTAL_RUNG - 1])     || 0,
-               Number(r[HISTORICAL_COLS.TOTAL_MISSED - 1])   || 0,
-               Number(r[HISTORICAL_COLS.TOTAL_ANSWERED - 1]) || 0,
-               r[HISTORICAL_COLS.QUEUE_EXT - 1],
-               deptQueueExts);
+      windowRows.push({
+        dateIso:       dateIso,
+        agent:         String(r[HISTORICAL_COLS.AGENT - 1] || '').trim(),
+        totalRung:     Number(r[HISTORICAL_COLS.TOTAL_RUNG - 1])     || 0,
+        totalMissed:   Number(r[HISTORICAL_COLS.TOTAL_MISSED - 1])   || 0,
+        totalAnswered: Number(r[HISTORICAL_COLS.TOTAL_ANSWERED - 1]) || 0,
+        queueExt:      r[HISTORICAL_COLS.QUEUE_EXT - 1],
+      });
+    }
+    applyExceptionDays_(windowRows, dept);   // F9 (#81): the same step as the Neon path
+    for (let i = 0; i < windowRows.length; i++) {
+      const w = windowRows[i];
+      classify(w.agent, w.totalRung, w.totalMissed, w.totalAnswered, w.queueExt, deptQueueExts);
     }
   }
 

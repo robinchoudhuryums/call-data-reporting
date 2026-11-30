@@ -337,6 +337,50 @@ test('#81: every DQE reader applies the exception-day step beside the queue spli
   assert.deepEqual(raw, [], 'unlisted unfiltered QCD reads (exception days would count): ' + raw.join(', '));
 });
 
+// F9 (cycle 261): the sweep above is keyed on applyQueueSplitToRows_ callers,
+// and it is FILE-level -- so a reader in a file that applies the step elsewhere
+// (Util.gs::computeActiveAgentsInRange_, the IR / Insights agent picker) left
+// exception days in and listed an agent active only on the outage day. This
+// one is FUNCTION-level and keyed on the DQE row reads themselves: every
+// top-level function that reads DQE rows (the DAL primitives or the span read)
+// applies the step in that same function, or is listed here WITH its reason.
+const EXCEPTION_DAYS_FN_ALLOWED = {
+  'AgentDay.gs::agentDayFetchDalRows_': 'single-day factual drill, not a windowed figure',
+  'AgentHome.gs::ahFetchDalRows_': 'fetch helper -- getAgentHome / getAgentHistory apply the step on what it returns',
+  'Alerts.gs::alertRowsForRange_': 'fetch helper -- the alert runners skip an exception day per department (exceptionDayFor_)',
+  'CompanyOverview.gs::probeOverviewChartDates': 'editor-run probe: shows what the data holds',
+  'Diagnostics.gs::probeBriefThresholds': 'editor-run probe: shows what the data holds',
+  'DqeSilenceWatch.gs::dqeSilenceReadDay_': 'a watchdog sees what happened',
+  'NeonRead.gs::sheetFetchDqeRowsUncached_': 'the DAL primitive itself -- every caller applies the step',
+  'NeonRead.gs::compareDqeSources_': 'the parity gate compares the two sources row for row',
+  'OrphanFix.gs::computeOrphans_': 'an unmatched name is an orphan on any day, outage or not',
+};
+
+test('#81 / F9: every function that reads DQE rows applies the exception-day step (or is listed)', function () {
+  const files = fs.readdirSync(DASH).filter(function (f) { return /\.gs$/.test(f); });
+  const missing = [], seen = {};
+  files.forEach(function (f) {
+    const src = stripJsComments_(read(f, DASH));
+    const re = /^function\s+([\w$]+)\s*\(/gm;
+    const starts = [];
+    let m;
+    while ((m = re.exec(src))) starts.push({ at: m.index, name: m[1] });
+    starts.forEach(function (st, k) {
+      const body = src.slice(st.at, k + 1 < starts.length ? starts[k + 1].at : src.length);
+      if (!/(?<!function )(neonFetchDqeRows_|sheetFetchDqeRows_|dqeWindowRowSpan_)\(/.test(body)) return;
+      const key = f + '::' + st.name;
+      seen[key] = true;
+      if (EXCEPTION_DAYS_FN_ALLOWED[key]) return;
+      if (!/(applyExceptionDays_|exceptionDayFor_|queueSplitNarrowedCopy_)\(/.test(body)) missing.push(key);
+    });
+  });
+  assert.deepEqual(missing, [], 'these functions read DQE rows without leaving exception days out: '
+    + missing.join(', ') + '. Call applyExceptionDays_ on the rows, or list the function in '
+    + 'EXCEPTION_DAYS_FN_ALLOWED with a reason.');
+  const stale = Object.keys(EXCEPTION_DAYS_FN_ALLOWED).filter(function (k) { return !seen[k]; });
+  assert.deepEqual(stale, [], 'EXCEPTION_DAYS_FN_ALLOWED lists functions that no longer read DQE rows: ' + stale.join(', '));
+});
+
 // ---- S2-2: force-path loss guards track the dashboard-read set -------------
 //
 // guardForceRebuildLoss_'s exemption list is keyed on "is this sheet

@@ -4149,7 +4149,25 @@
     s.style.display = text ? '' : 'none';
   }
 
+  // F10: rows whose date cell the server could not read apply nowhere -- say
+  // which rows, in the sheet's own numbering, and how to fix them.
+  function dayEditorUnreadableNote_(hostId, sheetName, list) {
+    const el = $(hostId);
+    if (!el) return;
+    const rows = Array.isArray(list) ? list : [];
+    if (!rows.length) { el.style.display = 'none'; el.textContent = ''; return; }
+    const shown = rows.slice(0, 5).map(function (r) {
+      return 'row ' + r.row + (r.value ? ' ("' + r.value + '")' : '');
+    }).join(', ') + (rows.length > 5 ? ' and ' + (rows.length - 5) + ' more' : '');
+    el.textContent = rows.length + (rows.length === 1 ? ' row' : ' rows') + ' in the ' + sheetName
+      + ' sheet ' + (rows.length === 1 ? 'has' : 'have') + ' a date this app cannot read, so '
+      + (rows.length === 1 ? 'it is' : 'they are') + ' not applied anywhere: ' + shown
+      + '. Type the date as YYYY-MM-DD (for example 2026-09-21), or delete the row.';
+    el.style.display = '';
+  }
+
   function excEditorRender_(data) {
+    dayEditorUnreadableNote_('exc-unreadable', 'Exception Days', data && data.unreadable);
     const sel = $('exc-depts');
     if (sel && data && data.departments) {
       const chosen = {};
@@ -4317,6 +4335,7 @@
 
   function pdEditorRender_(data) {
     PD_STATE_.data = data || {};
+    dayEditorUnreadableNote_('pd-unreadable', 'Partial Days', data && data.unreadable);
     const deptSel = $('pd-dept');
     if (deptSel && data && data.rosters) {
       const keep = deptSel.value || getRequestedDept() || '';

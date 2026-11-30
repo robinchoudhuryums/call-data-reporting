@@ -1064,7 +1064,9 @@ function combineSummaries_(primary, parts) {
   // ratio of two sums, so the combined figure sums each dept's pair (above,
   // crossover repeats removed) and divides once -- never a mean of the depts'
   // own ratios, which would weight a small dept like a big one.
-  grand.ansPerDay = grand.ansPerDayAgentDays ? round1_(grand.ansPerDayAnswered / grand.ansPerDayAgentDays) : null;
+  // F8: the same one-credited-day floor as each agent's figure -- below it the
+  // pace is a dash, never a doubled number from one half-day.
+  grand.ansPerDay = perCreditedDay_(grand.ansPerDayAnswered, grand.ansPerDayAgentDays);
   // The three DURATION means are per-agent averages, so the grand total is the
   // weighted mean of each dept's mean -- NOT a mean of means, which would
   // over-weight a small dept. D-3 (broad-scan 2026-09-17): the weight is the
@@ -1242,7 +1244,7 @@ function getDepartmentSummary(req) {
   // tuples a 6th element (that day's longest wait).
   // v26 (NUM-1 / NUM-7 / NUM-8): csrTransfer leaves out exception days; the
   // combined grand total drops two more kinds of crossover repeat.
-  const cacheKey = 'summary:v28:' + dept + ':' + scope + ':' + subScope
+  const cacheKey = 'summary:v29:' + dept + ':' + scope + ':' + subScope
                  + ':' + from + ':' + to + ':' + summarySource + ':' + qsScope
                  + ':' + reportFreshnessTag_()
                  + ':q' + qcdFreshnessTag_()   // DATA-6: the embedded QCD snapshot's own anchor
@@ -1376,7 +1378,7 @@ function computeSummary_(dept, from, to, scope, opts) {
   // -- mirrors Performance Report's prior-period semantics
   // (INV-28). Computed in JS Date space + formatted back to ISO so
   // DST boundaries don't shift the window by an hour.
-  const priorWindow_ = computePriorWindow_(from, to);
+  const priorWindow_ = computePriorWindow_(from, to, dept);   // F11: this dept's exception days too
   const priorFrom = priorWindow_.from;
   const priorTo   = priorWindow_.to;
 
@@ -1829,7 +1831,7 @@ function computeSummary_(dept, from, to, scope, opts) {
   totals.ansPerDayAnswered = teamAns;
   totals.ansPerDayAgentDays = Math.round(teamDays * 100) / 100;   // P7: credited days can be fractional
   Object.defineProperty(totals, '_activeDaysByAgent', { value: activeDaysByAgent, enumerable: false });   // AC-3
-  totals.ansPerDay = teamDays ? round1_(teamAns / teamDays) : null;
+  totals.ansPerDay = perCreditedDay_(teamAns, teamDays);   // F8: null below one credited day, as per agent
   totals.queueOnlyAgentCount = rows.length - rosterRows.length;
   // Sub-queue Phase 1: every row names its OWN department, so a combined
   // parent+child table can group and label rows without inferring ownership.
@@ -2121,8 +2123,8 @@ function emptySummary_(dept, from, to, scope, rosterSize, rowsScanned, deptQueue
       deptQueueExtsSource: 'derived',
       // E5 prior-window meta on the empty shape too -- keeps the
       // client tooltip rendering consistent on no-data days.
-      priorFrom: (from && to) ? computePriorWindow_(from, to).from : null,
-      priorTo:   (from && to) ? computePriorWindow_(from, to).to   : null,
+      priorFrom: (from && to) ? computePriorWindow_(from, to, dept).from : null,
+      priorTo:   (from && to) ? computePriorWindow_(from, to, dept).to   : null,
       generatedAt: new Date().toISOString(),
     },
     rows: [],
@@ -2479,8 +2481,8 @@ function computeDeptQcdSnapshot_(dept, ssTZ, opts) {
       mtdPriorStart: mtdPriorStart,
       mtdPriorEnd: mtdPriorEnd,
       mtdPriorLabel: Utilities.formatDate(_mtdPriorEndD, TZ, 'MMM'),
-      mtdWorkdays: countWorkingDays_(mtdStart, latestDate),
-      mtdPriorWorkdays: countWorkingDays_(mtdPriorStart, mtdPriorEnd),
+      mtdWorkdays: countWorkingDays_(mtdStart, latestDate, dept),        // F11: readQcdGrid_ drops this
+      mtdPriorWorkdays: countWorkingDays_(mtdPriorStart, mtdPriorEnd, dept), // dept's queues on its own days
       // Batch D: the selected-period block for the team-strip QCD tiles (null
       // when no range supplied). Carries from/to for the tile subtitle.
       range: (rFrom && rTo) ? Object.assign(buildBlock_(byQueueRange, null), {
@@ -3057,8 +3059,14 @@ function avgNonzero_(arr, key) {
  * kpisPrior/deptsPrior (R11-M), and the Inbound report's prior KPIs. Any
  * future "compare against the preceding window" feature should call this
  * rather than re-deriving the math.
+ *
+ * `dept` (optional, F11 -- owner ruling 2026-11-25): a ONE-department
+ * exception day for that department also counts like a holiday, in the
+ * current window's count AND the walk back, so a department's comparison
+ * holds the same number of days its own figures count. Without it only
+ * all-department days do (the company / per-call callers).
  */
-function computePriorWindow_(from, to) {
+function computePriorWindow_(from, to, dept) {
   const dayMs = 24 * 3600 * 1000;
   const toMs = function (iso) {
     const p = iso.split('-');
@@ -3080,7 +3088,7 @@ function computePriorWindow_(from, to) {
     // Owner 2026-10-22 (#81): an ALL-department exception day counts like a
     // holiday, so the prior window matches the working days actually compared.
     try {
-      if (typeof exceptionDayFor_ === 'function' && exceptionDayFor_(fmt(ms), null)) return false;
+      if (typeof exceptionDayFor_ === 'function' && exceptionDayFor_(fmt(ms), dept == null ? null : dept)) return false;
     } catch (e2) { /* unreadable list -> holidays only */ }
     return true;
   };

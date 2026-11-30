@@ -106,7 +106,7 @@ const INSIGHTS_AGENT_DAILY_MAX_DAYS_ = 45;
 var INSIGHTS_CACHE_MAX_BYTES_  = 100 * 1024;
 var INSIGHTS_CACHE_WARN_BYTES_ = 80 * 1024;
 var INSIGHTS_CACHE_DROP_BYTES_ = 90 * 1024;
-const INSIGHTS_CACHE_KEY_PREFIX = 'insights:v31';  // v31: VS-1 the queue-split verdict is taken on the report window, not the trend span; v30: MD4 agentData[].trendDays (the per-agent daily series, capped) + meta.agentDailyMaxDays; v29: agentData[].daysPrior -- an agent's own vs-prior volume is per CREDITED day too; v28: P8 the vs-team volume comparisons per CREDITED day -- agentData[].days + meta.teamAvgBasis.agentDays; v27: P6 queueHealth.trend.metrics gains avgAnswer + longestWait (seconds, null = none); v26: IDLE-2 an agent-free run drops agents with no calls in the window; v25: UX-2 queueHealth.perQueue[].wait (the queue-wait verdict); v24: D-8 queueHealth.violationsMtd is month-to-date through the WINDOW END (was the current calendar month); v23: L5 whole-roster team accumulators
+const INSIGHTS_CACHE_KEY_PREFIX = 'insights:v32';  // v32: F11 the auto prior + the working-day counts skip this dept's one-department exception days; v31: VS-1 the queue-split verdict is taken on the report window, not the trend span; v30: MD4 agentData[].trendDays (the per-agent daily series, capped) + meta.agentDailyMaxDays; v29: agentData[].daysPrior -- an agent's own vs-prior volume is per CREDITED day too; v28: P8 the vs-team volume comparisons per CREDITED day -- agentData[].days + meta.teamAvgBasis.agentDays; v27: P6 queueHealth.trend.metrics gains avgAnswer + longestWait (seconds, null = none); v26: IDLE-2 an agent-free run drops agents with no calls in the window; v25: UX-2 queueHealth.perQueue[].wait (the queue-wait verdict); v24: D-8 queueHealth.violationsMtd is month-to-date through the WINDOW END (was the current calendar month); v23: L5 whole-roster team accumulators
 
 function getInsightsReportInit(req) {
   // Same picker UX (roster + default dates + active-in-range subset) as
@@ -354,7 +354,7 @@ function computeInsights_(dept, from, to, selectedAgents, roster,
     priorTo        = customPriorTo;
     priorIsCustom  = true;
   } else {
-    const priorWindow = computePriorWindow_(from, to);
+    const priorWindow = computePriorWindow_(from, to, dept);   // F11
     priorFrom      = priorWindow.from;
     priorTo        = priorWindow.to;
     priorStartDate = parseIso_(priorFrom);
@@ -374,8 +374,8 @@ function computeInsights_(dept, from, to, selectedAgents, roster,
   // INV-35: flag on WORKING days (Mon-Fri), not calendar days, so equal-
   // workday windows with a different weekend count aren't falsely flagged.
   // currentDays/priorDays (calendar) are kept for display/per-day sublines.
-  const currentWorkDays = countWorkingDays_(from, to);
-  const priorWorkDays   = countWorkingDays_(priorFrom, priorTo);
+  const currentWorkDays = countWorkingDays_(from, to, dept);          // F11: the days this
+  const priorWorkDays   = countWorkingDays_(priorFrom, priorTo, dept); // dept's figures count
   const lengthMismatch = (Math.min(currentWorkDays, priorWorkDays) > 0)
     && (Math.max(currentWorkDays, priorWorkDays) / Math.min(currentWorkDays, priorWorkDays) >= 1.2);
 

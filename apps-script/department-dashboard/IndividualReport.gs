@@ -70,7 +70,7 @@
 // agent name still received that agent's real 12-month monthly series
 // -- the F-1 authorization gap). Bumped so cached responses computed
 // with the unfiltered trend invalidate on deploy.
-const INDIVIDUAL_CACHE_KEY_PREFIX = 'individual:v15';   // v15: VS-1 the queue-split verdict is taken on the report window, not the trend span; v14: the vs-prior volume comparison per CREDITED day too -- cards carry priorDays + priorPerDay; v13 (P8): the team comparison per CREDITED day -- cards carry days + perDay, teamAvg carries perDay
+const INDIVIDUAL_CACHE_KEY_PREFIX = 'individual:v16';   // v16: F11 the prevPeriod prior skips this dept's one-department exception days; v15: VS-1 the queue-split verdict is taken on the report window, not the trend span; v14: the vs-prior volume comparison per CREDITED day too -- cards carry priorDays + priorPerDay; v13 (P8): the team comparison per CREDITED day -- cards carry days + perDay, teamAvg carries perDay
 
 function getIndividualReportInit(req) {
   const email = Session.getActiveUser().getEmail();
@@ -159,7 +159,7 @@ function getIndividualReport(req) {
   // dates win if both are somehow supplied.
   if (!priorFrom && !priorTo && req && req.priorMode === 'prevPeriod'
       && typeof computePriorWindow_ === 'function') {
-    const pw = computePriorWindow_(from, to);
+    const pw = computePriorWindow_(from, to, dept);   // F11
     priorFrom = pw.from;
     priorTo   = pw.to;
   }

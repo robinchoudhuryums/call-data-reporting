@@ -620,7 +620,7 @@ attribution, PC-12 scope) and resolves through the same gate
 (`outboundResolveRequest_`), but skips the callback queries -- so a My
 Department row always equals that agent's row in the report for the same dept
 and dates. Both paths now also return `ob_days` (days with at least one call;
-`obPerDay` = placed per such day). Cached as `deptOutbound:v1:` (freshness tag
+`obPerDay` = placed per such day). Cached as `deptOutbound:v2:` (freshness tag
 + roster hash; fallback payloads never cached). It does NOT read the CDR
 Historical sheet: its duration is leg duration and its "answered" is >= 20 s,
 so talk time and connects need the per-call table whatever Batch C's probe

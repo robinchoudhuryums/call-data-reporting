@@ -199,6 +199,94 @@ test('an ALL-department exception day is not a working day: the per-workday coun
   assert.equal(h.call('metricsOffDayFn_', 'Alpha')('2026-09-21'), false);
 });
 
+test('F11: a ONE-department exception day also shortens THAT department\'s comparison window (owner 2026-11-25)', function () {
+  install([['2026-09-21', 'Alpha', 'Alpha phones down', 'TRUE']]);
+  assert.equal(h.call('countWorkingDays_', '2026-09-21', '2026-09-25', 'Alpha'), 4, 'Alpha\'s own figures leave the day out');
+  assert.equal(h.call('countWorkingDays_', '2026-09-21', '2026-09-25', 'Beta'), 5, 'another department keeps it');
+  assert.equal(h.call('countWorkingDays_', '2026-09-21', '2026-09-25'), 5, 'a company count keeps it (unchanged)');
+  // Tue-Fri (4 workdays): Alpha's prior walks back past its own Monday.
+  assert.deepEqual(J(h.call('computePriorWindow_', '2026-09-22', '2026-09-25', 'Alpha')), { from: '2026-09-15', to: '2026-09-18' });
+  assert.deepEqual(J(h.call('computePriorWindow_', '2026-09-22', '2026-09-25', 'Beta')), { from: '2026-09-16', to: '2026-09-21' });
+  assert.deepEqual(J(h.call('computePriorWindow_', '2026-09-22', '2026-09-25')), { from: '2026-09-16', to: '2026-09-21' });
+  // A current window that HOLDS the day counts one fewer, so its prior is one shorter.
+  assert.deepEqual(J(h.call('computePriorWindow_', '2026-09-21', '2026-09-25', 'Alpha')), { from: '2026-09-15', to: '2026-09-18' });
+  // The E5 chips read it: My Department's prior for Alpha skips Alpha's day.
+  const dqe = [dqeRow({ date: '2026-09-22', agent: 'Anna', ext: '501', rung: 5, answered: 5, missed: 0 })];
+  install([['2026-09-21', 'Alpha', 'Alpha phones down', 'TRUE']], { dqe: dqe });
+  const d = J(h.call('computeSummary_', 'Alpha', '2026-09-22', '2026-09-22', 'roster'));
+  assert.equal(d.meta.priorFrom, '2026-09-18');
+  assert.equal(d.meta.priorTo, '2026-09-18');
+  // IR's prevPeriod and Insights' auto prior + INV-35 counts pass the department too.
+  const fs = require('fs');
+  const path = require('path');
+  const src = (f) => fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', f), 'utf8');
+  assert.match(src('IndividualReport.gs'), /const pw = computePriorWindow_\(from, to, dept\);/);
+  const ins = src('InsightsReport.gs');
+  assert.match(ins, /const priorWindow = computePriorWindow_\(from, to, dept\);/);
+  assert.match(ins, /countWorkingDays_\(from, to, dept\)/);
+  assert.match(ins, /countWorkingDays_\(priorFrom, priorTo, dept\)/);
+});
+
+test('F9: the IR / Insights agent picker leaves exception days out -- an agent active only that day is not "active"', function () {
+  const dqe = [
+    dqeRow({ date: '2026-09-18', agent: 'Anna', ext: '501', rung: 5, answered: 5, missed: 0 }),
+    dqeRow({ date: '2026-09-21', agent: 'Ben', ext: '501', rung: 9, answered: 1, missed: 8 }),
+  ];
+  const roster = { names: ['Anna', 'Ben'] };
+  install([['2026-09-21', '', '8x8 outage', 'TRUE']], { dqe: dqe });
+  assert.deepEqual(J(h.call('computeActiveAgentsInRange_', 'Alpha', '2026-09-18', '2026-09-22', roster)).agents, ['Anna']);
+  install([['2026-09-21', 'Beta', 'Beta only', 'TRUE']], { dqe: dqe });
+  assert.deepEqual(J(h.call('computeActiveAgentsInRange_', 'Alpha', '2026-09-18', '2026-09-22', roster)).agents, ['Anna', 'Ben'],
+    'another department\'s day leaves Alpha\'s picker alone');
+  install([], { dqe: dqe });
+  assert.deepEqual(J(h.call('computeActiveAgentsInRange_', 'Alpha', '2026-09-18', '2026-09-22', roster)).agents, ['Anna', 'Ben']);
+});
+
+test('F7: an impossible calendar day is not an exception day, is refused by the editor, and never reaches the SQL', function () {
+  install(null);
+  ['2026-11-31', '2026-02-30', '2026-13-01', '2026-04-00', '2100-02-29'].forEach(function (d) {
+    assert.equal(h.call('isCalendarIsoDate_', d), false, d);
+    assert.equal(h.call('exceptionDayFromRow_', [d, '', 'x', ''], 'America/Chicago'), null, d);
+  });
+  ['2026-11-30', '2024-02-29', '2000-02-29', '2026-12-31'].forEach(function (d) { assert.equal(h.call('isCalendarIsoDate_', d), true, d); });
+  assert.equal(h.call('isCalendarIsoDate_', '9/21/2026'), false);
+  assert.equal(h.call('isCalendarIsoDate_', null), false);
+  install([]);
+  h.ctx.getAllDepartments_ = function () { return ['Alpha', 'Beta']; };
+  try {
+    assert.throws(() => h.call('saveExceptionDay', { date: '2026-02-30', reason: 'x' }), /Choose a date/,
+      'new Date() rolls it to March 2 -- the old isNaN test let it through');
+  } finally { delete h.ctx.getAllDepartments_; }
+  // A list cached before the check: the SQL step drops the impossible day rather than fail the whole query.
+  install([]);
+  h.state.cache.set('excDays:v1', JSON.stringify([{ date: '2026-11-31', depts: [], reason: 'x' },
+    { date: '2026-11-30', depts: [], reason: 'y' }]));
+  assert.equal(h.call('exceptionNotInSql_', 'call_date', '2026-11-01', '2026-12-31', null), " AND call_date NOT IN ('2026-11-30'::date)");
+});
+
+test('F10: the editor names the rows whose date it cannot read, so a hand-typed date is not silently ignored', function () {
+  install([['2026-09-21', '', '8x8 outage', 'TRUE', 'a', 't'], ['9/22/2026', '', 'typed by hand', 'TRUE', 'a', 't'],
+           ['', '', '', '', '', ''], ['2026-09-31', 'Alpha', 'bad day', 'FALSE', 'a', 't']]);
+  h.ctx.getAllDepartments_ = function () { return ['Alpha', 'Beta']; };
+  try {
+    const init = J(h.call('getExceptionDaysInit'));
+    assert.deepEqual(init.days.map((d) => d.date), ['2026-09-21']);
+    assert.deepEqual(init.unreadable, [{ row: 3, value: '9/22/2026' }, { row: 5, value: '2026-09-31' }],
+      'sheet row numbers; a parked row with a bad date is still named');
+    install([['2026-09-21', '', '8x8 outage', 'TRUE', 'a', 't']]);
+    assert.equal(J(h.call('getExceptionDaysInit')).unreadable, undefined, 'none -> no field (the payload is what it was)');
+  } finally { delete h.ctx.getAllDepartments_; }
+  // The client names them in the editor.
+  const fs = require('fs');
+  const path = require('path');
+  const S7 = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-7-admin.html'), 'utf8');
+  assert.match(S7, /dayEditorUnreadableNote_\('exc-unreadable', 'Exception Days', data && data\.unreadable\)/);
+  assert.match(S7, /dayEditorUnreadableNote_\('pd-unreadable', 'Partial Days', data && data\.unreadable\)/);
+  const D = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'dashboard.html'), 'utf8');
+  assert.match(D, /id="exc-unreadable"/);
+  assert.match(D, /id="pd-unreadable"/);
+});
+
 // ── Queue data ────────────────────────────────────────────────────────────
 
 function qcdGrid() {

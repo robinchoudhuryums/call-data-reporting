@@ -17,8 +17,12 @@
 
 var EXCEPTION_REASON_MAX_ = 200;
 
-/** Every row (inactive included) for the editor, newest first. */
-function readExceptionDayRows_() {
+/**
+ * Every row (inactive included) for the editor, newest first. `unreadable`
+ * (optional, F10) collects { row, value } for each row whose date cell the
+ * reader cannot read -- those rows apply nowhere, so the editor must say so.
+ */
+function readExceptionDayRows_(unreadable) {
   const ss = openSpreadsheet_();
   const sheet = ss.getSheetByName(SHEETS.EXCEPTION_DAYS);
   if (!sheet || sheet.getLastRow() < 2) return [];
@@ -27,11 +31,15 @@ function readExceptionDayRows_() {
   const width = Math.min(Math.max(sheet.getMaxColumns(), 1), EXCEPTION_DAYS_HEADERS.length);
   const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
   const out = [];
-  rows.forEach(function (r) {
+  rows.forEach(function (r, i) {
     const asActive = r.slice();
     asActive[3] = '';   // parse the date / departments even for a parked row
     const d = exceptionDayFromRow_(asActive, tz);
-    if (!d) return;
+    if (!d) {
+      const bad = unreadable ? unreadableDateRow_(r[0], i + 2, tz) : null;
+      if (bad) unreadable.push(bad);
+      return;
+    }
     const act = r[3];
     const at = r[5] instanceof Date ? r[5].toISOString() : String(r[5] == null ? '' : r[5]);
     out.push({ date: d.date, depts: d.depts, reason: d.reason,
@@ -44,7 +52,10 @@ function readExceptionDayRows_() {
 
 function getExceptionDaysInit() {
   assertAdmin_();
-  return { days: readExceptionDayRows_(), departments: getAllDepartments_() };
+  const unreadable = [];
+  const out = { days: readExceptionDayRows_(unreadable), departments: getAllDepartments_() };
+  if (unreadable.length) out.unreadable = unreadable;   // F10: absent when none
+  return out;
 }
 
 /**
@@ -54,7 +65,7 @@ function getExceptionDaysInit() {
 function saveExceptionDay(req) {
   assertAdmin_();
   const date = String((req && req.date) || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + 'T12:00:00Z').getTime())) {
+  if (!isCalendarIsoDate_(date)) {
     throw new Error('Choose a date.');
   }
   const today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
