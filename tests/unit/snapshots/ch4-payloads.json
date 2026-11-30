@@ -507,6 +507,14 @@
     "hint": ""
    },
    {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
+   },
+   {
     "section": "usage",
     "key": "usage-none",
     "label": "Report usage (last 30 days)",
@@ -1098,6 +1106,14 @@
     "hint": "There is no copy to fall back on: with Neon down, every surface that reads Outbound Calls has nothing to show. CDR Report → CDR Tools → Outbound Calls Tab → Refresh now, then Install daily export (Operator State #50)."
    },
    {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
+   },
+   {
     "section": "usage",
     "key": "usage-overview",
     "label": "overview",
@@ -1654,6 +1670,14 @@
     "label": "Outage copy: Outbound Calls tab",
     "status": "muted",
     "value": "not in use (Neon not configured)",
+    "hint": ""
+   },
+   {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
     "hint": ""
    },
    {
@@ -2246,6 +2270,14 @@
     "status": "warn",
     "value": "tab not found",
     "hint": "There is no copy to fall back on: with Neon down, every surface that reads Outbound Calls has nothing to show. CDR Report → CDR Tools → Outbound Calls Tab → Refresh now, then Install daily export (Operator State #50)."
+   },
+   {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
    },
    {
     "section": "usage",
@@ -2900,6 +2932,14 @@
     "status": "ok",
     "value": "columns + index present",
     "hint": ""
+   },
+   {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
    }
   ],
   "warnCount": 4,
@@ -3379,6 +3419,14 @@
     "status": "warn",
     "value": "tab not found",
     "hint": "There is no copy to fall back on: with Neon down, every surface that reads Outbound Calls has nothing to show. CDR Report → CDR Tools → Outbound Calls Tab → Refresh now, then Install daily export (Operator State #50)."
+   },
+   {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
    },
    {
     "section": "usage",

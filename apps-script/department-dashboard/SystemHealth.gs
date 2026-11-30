@@ -53,6 +53,19 @@ var HEALTH_FAILURE_ONLY_MAX_AGE_MS_ = 4 * 86400000;   // Fri -> Tue morning stay
 // ~3 AM); past this its latest row is two missed nights old, so the row says
 // STALE instead of repeating an old verdict as current.
 var HEALTH_HISTORICAL_SORT_MAX_AGE_MS_ = 2 * 86400000;
+// G3 / G5 (cycle 261 E1): the two detector windows. The ledger spans a month of
+// workdays; the queue check spans the per-queue split's capture window (the
+// ~14-day Call_Legs horizon, Operator State #40), since an older date may
+// carry no split at all.
+var HEALTH_PERCALL_LEDGER_DAYS_ = 30;
+var HEALTH_QUEUE_UNMAPPED_DAYS_ = 14;
+
+/** PURE. 'YYYY-MM-DD' minus n calendar days (UTC noon, DST-safe). */
+function healthIsoMinusDays_(iso, n) {
+  var p = String(iso || '').split('-');
+  var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12) - n * 86400000);
+  return d.toISOString().slice(0, 10);
+}
 var HEALTH_FAILURE_ONLY_STEPS_ = [
   'processIntegratedHistory:CDR:neon',
   'processIntegratedHistory:QCD:neon',
@@ -257,8 +270,10 @@ function getSystemHealth(req) {
     healthSetupSheetsRow_(add);
     healthWorkbookCellsRow_(add);
     healthFallbackTabRows_(add, ctx);   // OFB-2
+    healthUnmappedQueueRow_(add, ctx);   // G5 (sheet read source)
     healthUsageRows_(add);
   }
+  if (part === 'neon') healthUnmappedQueueRow_(add, ctx);   // G5 (neon read source)
 
   var warnCount = rows.filter(function (r) { return r.status === 'warn'; }).length;
   return { generatedAt: new Date().toISOString(), rows: rows, warnCount: warnCount, part: part };
@@ -824,6 +839,29 @@ function healthNeonLiveRows_(add, ctx) {
         }
       }
     } catch (e) { add('neon', 'retention-risk', 'Per-call tables vs retention window', 'warn', 'probe failed', String(e && e.message || e)); }
+    // G3 (cycle 261 E1): the per-call stores lined up against EACH OTHER, per
+    // workday, over the last HEALTH_PERCALL_LEDGER_DAYS_ ending at the latest
+    // DQE date (so a morning before the import is not a gap). Rides the shared
+    // connection (R21).
+    try {
+      if (neonConfigured && typeof ncPerCallLedger_ === 'function') {
+        if (!sharedNeonConn) {
+          add('neon', 'percall-ledger', 'Per-call stores, day by day', 'muted',
+            'Neon unreachable — not measured this load');
+        } else {
+          var plTo = getLatestDataDate();
+          if (!plTo) {
+            add('neon', 'percall-ledger', 'Per-call stores, day by day', 'muted', 'no DQE date to anchor the window');
+          } else {
+            var plFrom = healthIsoMinusDays_(plTo, HEALTH_PERCALL_LEDGER_DAYS_ - 1);
+            var pl = ncPerCallLedgerRow_(ncPerCallLedger_(sharedNeonConn, plFrom, plTo, function (iso) {
+              try { return (typeof isCompanyHoliday_ === 'function') && isCompanyHoliday_(iso); } catch (e) { return false; }
+            }), plFrom, plTo);
+            add('neon', 'percall-ledger', 'Per-call stores, day by day', pl.status, pl.value, pl.hint);
+          }
+        }
+      }
+    } catch (e) { add('neon', 'percall-ledger', 'Per-call stores, day by day', 'warn', 'probe failed', String(e && e.message || e)); }
     // Storage by table (roadmap parallel track): the THIRD capacity row. The
     // egress gauge counts what we read; this one measures what we STORE --
     // the figure that reached 89% of the free tier twice with nothing on this
@@ -1356,6 +1394,109 @@ function healthSetupSheetsRow_(add) {
       missing.length ? ('missing: ' + missing.join(', ')) : (expected.length + ' present'),
       missing.length ? 'Re-run setup() from the editor as an admin (Operator State #6) — writers against missing sheets silently no-op.' : '');
   } catch (e) { add('sheets', 'setup-sheets', 'setup()-managed sheets', 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+/**
+ * PURE (G5, cycle 261 E1). The raw queue names in the rows' per-queue split
+ * (col AI / dqe_history.queue_split) that `mapped` (lowercased raw names ->
+ * true) does not claim, with their rings, answers, days and agents -- busiest
+ * first; queues with no ring are left out. Sentinel rows (INV-23) are skipped,
+ * as the narrowing skips them. Returns { queues, splitRows }.
+ */
+function healthUnmappedSplitQueues_(rows, mapped) {
+  var by = {}, splitRows = 0;
+  (rows || []).forEach(function (row) {
+    var agent = String((row && row.agent) || '').trim();
+    if (!agent || /^A_Q_/.test(agent) || agent === 'Backup CSR') return;
+    var raw = String(row.queueSplit == null ? '' : row.queueSplit).trim();
+    if (!raw) return;
+    var split;
+    try { split = JSON.parse(raw); } catch (e) { return; }
+    if (!split || typeof split !== 'object') return;
+    splitRows++;
+    Object.keys(split).forEach(function (q) {
+      var k = String(q).trim().toLowerCase();
+      if (!k || (mapped && mapped[k])) return;
+      var e = split[q] || {};
+      var b = by[q] = by[q] || { queue: q, rung: 0, answered: 0, days: {}, agents: {} };
+      b.rung += Number(e.r) || 0;
+      b.answered += Number(e.a) || 0;
+      if (row.dateIso) b.days[row.dateIso] = true;
+      b.agents[agent] = true;
+    });
+  });
+  var queues = Object.keys(by).map(function (q) {
+    var b = by[q];
+    return { queue: q, rung: b.rung, answered: b.answered,
+             days: Object.keys(b.days).length, agents: Object.keys(b.agents).length };
+  }).filter(function (b) { return b.rung > 0; })
+    .sort(function (a, b) { return b.rung - a.rung || (a.queue < b.queue ? -1 : 1); });
+  return { queues: queues, splitRows: splitRows };
+}
+
+/**
+ * G5 (cycle 261 E1): a raw queue name in the feed that NO department claims.
+ * Under QUEUE_SPLIT_SCOPE=dept (production, #42) its calls leave every
+ * department's per-agent figures, and its queue-only abandons reach no Missed
+ * card -- with nothing on any page saying so (the chip that once did is
+ * hidden; the audit, #41, is editor-run). Reads the DQE rows through the ACTIVE
+ * source: the sheet in the fast half, Neon in the Neon half, so the fast half
+ * never opens Neon (R21). A detector: it sees every day, exception days included.
+ */
+function healthUnmappedQueueRow_(add, ctx) {
+  var label = 'Feed queues mapped to no department';
+  var src = 'sheet';
+  try { src = (typeof getDqeReadSource_ === 'function') ? getDqeReadSource_() : 'sheet'; } catch (eS) { src = 'sheet'; }
+  var useNeon = src === 'neon';
+  if ((ctx.part === 'fast' && useNeon) || (ctx.part === 'neon' && !useNeon)) return;
+  if (typeof getLatestDataDate !== 'function' || typeof sheetFetchDqeRows_ !== 'function'
+      || typeof inboundQueuesForDept_ !== 'function') {
+    add('config', 'queue-unmapped', label, 'muted', 'n/a (probe unavailable)');
+    return;
+  }
+  try {
+    var to = getLatestDataDate();
+    if (!to) { add('config', 'queue-unmapped', label, 'muted', 'no DQE data'); return; }
+    var from = healthIsoMinusDays_(to, HEALTH_QUEUE_UNMAPPED_DAYS_ - 1);
+    var rows = null;
+    if (useNeon && typeof neonFetchDqeRows_ === 'function') {
+      rows = neonFetchDqeRows_(from, to);
+      if (typeof neonDqeRowsUsable_ === 'function' && !neonDqeRowsUsable_(rows)) rows = null;
+    }
+    if (!rows) rows = sheetFetchDqeRows_(from, to);
+    var mapped = {};
+    getAllDepartments_().forEach(function (d) {
+      var qs = [];
+      try { qs = inboundQueuesForDept_(d, { includeChildren: false }) || []; } catch (eQ) { qs = []; }
+      qs.forEach(function (q) { var k = String(q || '').trim().toLowerCase(); if (k) mapped[k] = true; });
+    });
+    var res = healthUnmappedSplitQueues_(rows, mapped);
+    var scope = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+    if (!res.splitRows) {
+      add('config', 'queue-unmapped', label, 'muted',
+        'no per-queue split in ' + from + ' to ' + to,
+        'The split (col AI) is written by the daily build; a window with none is pre-Phase-1 data or a build '
+        + 'that left it blank (Operator State #40).');
+      return;
+    }
+    if (!res.queues.length) {
+      add('config', 'queue-unmapped', label, 'ok',
+        'every queue in the per-queue split ' + from + ' to ' + to + ' maps to a department');
+      return;
+    }
+    add('config', 'queue-unmapped', label, 'warn',
+      res.queues.length + ' queue(s) mapped to no department: '
+        + res.queues.slice(0, 5).map(function (q) {
+          return q.queue + ' (' + q.rung + ' rings over ' + q.days + ' day' + (q.days === 1 ? '' : 's') + ')';
+        }).join('; ') + (res.queues.length > 5 ? ' …' : ''),
+      (scope === 'dept'
+        ? 'QUEUE_SPLIT_SCOPE=dept: these calls are left out of EVERY department\'s per-agent figures, and their '
+          + 'queue-only abandons reach no Missed card. '
+        : 'QUEUE_SPLIT_SCOPE is off, so per-agent figures still count them, but their queue-only abandons reach no '
+          + 'Missed card, and they drop out the day the scope is set to dept (#42). ')
+      + 'Add the RAW name to the owning department\'s "Inbound queue aliases" in Dept Config (Operator State '
+      + '#14); auditQueueSplitAttribution() (#41) shows a date\'s full picture.');
+  } catch (e) { add('config', 'queue-unmapped', label, 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
 /** CH-4: Health section -- the workbook 10M-cell cap (R47). */

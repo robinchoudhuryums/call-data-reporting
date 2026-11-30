@@ -2044,3 +2044,59 @@ test('F30: repair-backup-cells forecasts KEEP x the DQE grid against the 10M cap
   h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Other': [['h']] } });
   assert.equal(rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'repair-backup-cells'), undefined);
 });
+
+// ── G5 (cycle 261 E1): a feed queue mapped to no department ─────────────────
+test('G5: healthUnmappedSplitQueues_ totals the split queues no department claims, busiest first', function () {
+  const row = (date, agent, split) => ({ dateIso: date, agent: agent, queueSplit: JSON.stringify(split) });
+  const rows = [
+    row('2026-11-24', 'Anna', { A_Q_CSR: { r: 10, a: 9 }, A_Q_NewLine: { r: 4, a: 3 } }),
+    row('2026-11-25', 'Ben', { 'a_q_csr ': { r: 2, a: 2 }, A_Q_NewLine: { r: 6, a: 6 }, A_Q_Other: { r: 1, a: 0 } }),
+    row('2026-11-25', 'Cara', { A_Q_Quiet: { r: 0, a: 0 } }),          // no rings: not listed
+    { dateIso: '2026-11-25', agent: 'A_Q_Sentinel', queueSplit: JSON.stringify({ A_Q_Lost: { r: 9 } }) },   // INV-23
+    { dateIso: '2026-11-25', agent: 'Dan', queueSplit: '' },           // no split
+    { dateIso: '2026-11-25', agent: 'Eve', queueSplit: '{bad' },
+  ];
+  const res = JSON.parse(JSON.stringify(h.call('healthUnmappedSplitQueues_', rows, { a_q_csr: true })));
+  assert.equal(res.splitRows, 3);
+  assert.deepEqual(res.queues, [
+    { queue: 'A_Q_NewLine', rung: 10, answered: 9, days: 2, agents: 2 },
+    { queue: 'A_Q_Other', rung: 1, answered: 0, days: 1, agents: 1 },
+  ], 'matched case- and space-insensitively, as the narrowing matches; sentinels and ringless queues left out');
+});
+
+test('G5: the Health row warns with the queues and what the scope makes them mean; ok when every queue maps', function () {
+  installHealth();
+  const split = (q) => [{ dateIso: '2026-11-25', agent: 'Anna', queueSplit: JSON.stringify(q) }];
+  let rows = split({ A_Q_CSR: { r: 5, a: 5 }, A_Q_NewLine: { r: 3, a: 2 } });
+  let from = null;
+  h.ctx.getDqeReadSource_ = function () { return 'sheet'; };
+  h.ctx.getLatestDataDate = function () { return '2026-11-27'; };
+  h.ctx.sheetFetchDqeRows_ = function (f, t) { from = f + '..' + t; return rows; };
+  h.ctx.getAllDepartments_ = function () { return ['CSR']; };
+  h.ctx.inboundQueuesForDept_ = function () { return ['A_Q_CSR']; };
+  h.ctx.getQueueSplitScope_ = function () { return 'dept'; };
+  try {
+    let r = rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'queue-unmapped');
+    assert.equal(from, '2026-11-14..2026-11-27', 'the 14-day split window ending at the latest DQE date');
+    assert.equal(r.section, 'config');
+    assert.equal(r.status, 'warn');
+    assert.equal(r.value, '1 queue(s) mapped to no department: A_Q_NewLine (3 rings over 1 day)');
+    assert.match(r.hint, /QUEUE_SPLIT_SCOPE=dept: these calls are left out of EVERY department/);
+    assert.match(r.hint, /Inbound queue aliases/);
+    h.ctx.getQueueSplitScope_ = function () { return 'off'; };
+    r = rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'queue-unmapped');
+    assert.match(r.hint, /QUEUE_SPLIT_SCOPE is off, so per-agent figures still count them/);
+    rows = split({ A_Q_CSR: { r: 5, a: 5 } });
+    r = rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'queue-unmapped');
+    assert.equal(r.status, 'ok');
+    rows = [{ dateIso: '2026-11-25', agent: 'Anna', queueSplit: '' }];
+    r = rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'queue-unmapped');
+    assert.equal(r.status, 'muted');
+    assert.match(r.value, /no per-queue split/);
+    // A NEON read source: the fast half leaves it to the Neon half (R21).
+    h.ctx.getDqeReadSource_ = function () { return 'neon'; };
+    assert.equal(rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'queue-unmapped'), undefined);
+  } finally {
+    ['getLatestDataDate', 'sheetFetchDqeRows_', 'getAllDepartments_', 'inboundQueuesForDept_', 'getQueueSplitScope_'].forEach(function (k) { delete h.ctx[k]; });
+  }
+});

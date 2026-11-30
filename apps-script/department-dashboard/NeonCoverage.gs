@@ -439,6 +439,85 @@ function ncRetentionRisk_(conn, survivingDates, holidayFn) {
   return out;
 }
 
+// ── G3 (cycle 261 E1): the per-call completeness LEDGER ─────────────────
+//
+// The coverage check above compares each table with its own sheet (or flags
+// its own zero-row weekdays); nothing lines the per-call stores up against
+// EACH OTHER. F1 (PCC-1) was that shape: the day's inbound / outbound rows
+// landed while `direct_calls` had none, and no signal said so. This walks the
+// window per WORKDAY and names the stores with zero rows, each floored at its
+// own capture start (MIN(call_date); an empty store is "not captured yet",
+// never a gap). Company holidays are skipped.
+var NC_PERCALL_STORES_ = ['inbound_calls', 'outbound_calls', 'direct_calls', 'direct_call_history'];
+
+/**
+ * Read the ledger over [fromIso, toIso] on `conn`. Returns
+ * { stores: [{ table, floor?, empty?, missingTable?, error? }],
+ *   dates:  [{ date, missing: [table], present: [table] }] } -- one entry per
+ * workday on which at least one captured store has no rows, oldest first.
+ */
+function ncPerCallLedger_(conn, fromIso, toIso, holidayFn) {
+  var out = { stores: [], dates: [] };
+  var gapsBy = {}, floorOf = {};
+  NC_PERCALL_STORES_.forEach(function (table) {
+    var e = { table: table };
+    try {
+      var floor = ncNeonMinDate_(conn, table);
+      if (!floor) { e.empty = true; out.stores.push(e); return; }
+      e.floor = floor;
+      floorOf[table] = floor;
+      var counts = ncNeonDateCounts_(conn, table, fromIso, toIso);
+      ncExpectedWeekdayGaps_(fromIso, toIso, counts, floor, holidayFn).forEach(function (d) {
+        (gapsBy[d] = gapsBy[d] || []).push(table);
+      });
+    } catch (err) {
+      var msg = String(err && err.message || err);
+      e.missingTable = ncMissingTableError_(msg);
+      if (!e.missingTable) e.error = msg;
+    }
+    out.stores.push(e);
+  });
+  Object.keys(gapsBy).sort().forEach(function (d) {
+    var missing = gapsBy[d];
+    var present = Object.keys(floorOf).filter(function (t) { return floorOf[t] <= d && missing.indexOf(t) === -1; });
+    out.dates.push({ date: d, missing: missing, present: present });
+  });
+  return out;
+}
+
+/** PURE (G3). The Health row for a ledger: { status, value, hint }. */
+function ncPerCallLedgerRow_(ledger, fromIso, toIso) {
+  var stores = (ledger && ledger.stores) || [];
+  var errors = stores.filter(function (s) { return s.error; }).map(function (s) { return s.table + ': ' + s.error; });
+  var notYet = stores.filter(function (s) { return s.empty || s.missingTable; }).map(function (s) { return s.table; });
+  var checked = stores.filter(function (s) { return s.floor; }).map(function (s) { return s.table; });
+  var dates = ((ledger && ledger.dates) || []).slice().reverse();   // newest first
+  var tail = (notYet.length ? ' Not captured yet: ' + notYet.join(', ') + '.' : '')
+    + (errors.length ? ' Could not check: ' + errors.join('; ') + '.' : '');
+  var fix = 'Per store: direct_calls -- rebuildDirectCallHeldDates() or CDR Tools → Make a date whole '
+    + '(#90 / #56); inbound_calls / outbound_calls -- backfillInboundCalls / backfillOutboundCalls '
+    + '(cdr-import editor, #49 / #50); direct_call_history -- backfillDirectCallToNeon() (#26). Inside the '
+    + '~14-day Call_Legs window the day is rebuildable from its tab; after it prunes, only a re-import of the '
+    + 'source (#56) can.';
+  if (dates.length) {
+    var shown = dates.slice(0, 6).map(function (d) {
+      return d.date + ' ' + (d.present.length ? d.missing.join(' + ') + ' empty' : 'no per-call data at all');
+    });
+    return { status: 'warn',
+      value: dates.length + ' workday(s) with a per-call store empty: ' + shown.join('; ') + (dates.length > 6 ? ' …' : ''),
+      hint: 'A day the other stores hold but one does not is a write that missed (the F1 shape); a day NO '
+        + 'store holds is a missing import. ' + fix + tail };
+  }
+  if (!checked.length) {
+    return { status: errors.length ? 'warn' : 'muted',
+      value: errors.length ? 'could not check ' + errors.length + ' store(s)' : 'no per-call store captured yet',
+      hint: tail.trim() };
+  }
+  return { status: errors.length ? 'warn' : 'ok',
+    value: 'every workday ' + fromIso + ' to ' + toIso + ' is in every captured store (' + checked.join(', ') + ')',
+    hint: (errors.length ? 'Some stores could not be read, so this is partial.' : '') + tail };
+}
+
 // ── Outcome recording + email ───────────────────────────────────────────
 
 /**

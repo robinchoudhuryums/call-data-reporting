@@ -1249,6 +1249,17 @@ When something looks wrong, before assuming a code bug, check:
     (366 days) and `runNeonCoverageCheckQuarter()` (90 days) run it from the
     editor without touching `NEON_COVERAGE_DAYS`, whose store is past the
     settings page's display cap (#53).
+    **G3 (cycle 261 E1) -- the always-on cross-store view.** The Health
+    page's `percall-ledger` row (Neon section) lines the four per-call stores
+    (`inbound_calls`, `outbound_calls`, `direct_calls`, `direct_call_history`)
+    up against EACH OTHER for every workday of the last 30 days ending at the
+    latest DQE date, each floored at its own capture start and skipping
+    company holidays. "X empty" on a day the others hold is a write that
+    missed (the F1 shape -- `direct_calls` is the one this check covers and
+    nothing else did); "no per-call data at all" is a missing import. The hint
+    names each store's backfill. It reads on every Health load (four small
+    count queries on the shared connection); this check stays the deep,
+    per-date sheet-vs-Neon reconciliation.
 36. `EMAIL_ALIASES` Script Property (dashboard; optional, Tier C) -- maps
     sign-in alias addresses to a canonical identity so several Workspace
     addresses that route to one person resolve to the SAME role + departments.
@@ -1523,6 +1534,14 @@ When something looks wrong, before assuming a code bug, check:
     Data. **Scope trap:** it reads the `Raw Data` tab, which holds only the MOST
     RECENTLY IMPORTED date — to sample an older date, re-import it first, and
     its `Call_Legs` source must still exist (pruned at 14 days).
+    **G5 (cycle 261 E1) -- the standing signal.** This audit is editor-run, so
+    the Health page's `queue-unmapped` row (Config section) does its first
+    step every load: over the last 14 days of per-queue split it lists each
+    RAW queue name that no department claims (`inboundQueuesForDept_`, matched
+    as the narrowing matches), with its rings and days. Warn = a queue whose
+    calls `QUEUE_SPLIT_SCOPE=dept` leaves out of every department; fix it in
+    Dept Config's "Inbound queue aliases" (#14), then run this audit for the
+    date's full picture. It reads through the active DQE source (#19).
 
 42. **`QUEUE_SPLIT_SCOPE` — the per-dept queue-narrowing switch (dashboard
     project). Default `off`.**

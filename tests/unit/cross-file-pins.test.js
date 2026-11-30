@@ -358,6 +358,7 @@ const EXCEPTION_DAYS_FN_ALLOWED = {
   'NeonRead.gs::sheetFetchDqeRowsUncached_': 'the DAL primitive itself -- every caller applies the step',
   'NeonRead.gs::compareDqeSources_': 'the parity gate compares the two sources row for row',
   'OrphanFix.gs::computeOrphans_': 'an unmatched name is an orphan on any day, outage or not',
+  'SystemHealth.gs::healthUnmappedQueueRow_': 'G5 detector: a queue mapped to no department is unmapped on an outage day too',
 };
 
 test('#81 / F9: every function that reads DQE rows applies the exception-day step (or is listed)', function () {
