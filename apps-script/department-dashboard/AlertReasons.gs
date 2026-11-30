@@ -331,9 +331,18 @@ function runAlertReasons_(dateIso, dryRun, honorSkipDates, cfg, pushAndLog) {
       }
     }
 
-    if (r.callbacks) {
+    // SF-3 (broad-scan 2026-11-24, scan F32): #81 for the callbacks reason
+    // too, as agent-low above. An exception day is not judged, and the workday
+    // walk skips exception days, so an outage day is neither the day judged
+    // nor the day whose callers are judged (its mass abandons were emailed).
+    var excCb = (r.callbacks && typeof exceptionDayFor_ === 'function') ? exceptionDayFor_(dateIso, dept) : null;
+    if (excCb) {
+      pushAndLog(base('callbacks', { status: 'skipped', threshold: r.callbacks.minCallers,
+        notes: 'Exception day (' + dateIso + '): ' + (excCb.reason || 'excluded') + ' -- not assessed' }));
+    } else if (r.callbacks) {
       try {
-        var two = notifyWorkdaysEnding_(dateIso, 2, holidayFn);
+        var two = notifyWorkdaysEnding_(dateIso, 2,
+          (typeof metricsOffDayFn_ === 'function') ? metricsOffDayFn_(dept) : holidayFn);
         var abandonIso = two[1];
         var res = alertCallbackMisses_(dept, abandonIso, dateIso);
         if (!res.available) {

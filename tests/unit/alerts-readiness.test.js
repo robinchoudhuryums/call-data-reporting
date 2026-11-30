@@ -351,3 +351,29 @@ test('ENG-7 follow-on: each unlogged row carries logFailed (a serializable field
   assert.match(src, /filter\(function \(r\) \{ return r\.logFailed; \}\)/, 'the send handler counts unlogged rows');
   assert.match(src, /do not send again to rebuild the log/);
 });
+
+// SF-5 (broad-scan 2026-11-24, scan F34): a department the trigger could not
+// alert is emailed to the admins, as the digests and the queue report do.
+test('SF-5: the daily trigger emails the admins the departments whose alert errored -- and only then', function () {
+  const env = install('2026-09-21');
+  h.ctx.runAlertsCore_ = function (dateIso, dryRun, by) {
+    env.calls.push(dateIso + '|' + by);
+    return [{ department: 'CSR', status: 'sent' },
+            { department: 'Sales', status: 'error', notes: 'Invalid email: Cc <bad>' },
+            { department: 'Sales', reason: 'agent-low', status: 'error', notes: 'reasons are admin trials' }];
+  };
+  h.state.sentEmails.length = 0;
+  h.call('alertsGatedAttempt_', at('08:05'), 'trigger');
+  assert.match(h.state.props.ALERTS_LAST_RESULT, /^FAILED-PARTIAL 2026-09-21:/);
+  const mail = h.state.sentEmails.filter(function (m) { return /department\(s\) not alerted/.test(m.subject); });
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0].to, 'admin@x.com');
+  assert.match(mail[0].subject, /1 department\(s\) not alerted for 2026-09-21/, 'department rows only, never a reason row');
+  assert.match(mail[0].body, /Sales: Invalid email: Cc <bad>/);
+  assert.match(mail[0].body, /Alerts sent: CSR/);
+  // A clean run sends nothing new.
+  install('2026-09-21');
+  h.state.sentEmails.length = 0;
+  h.call('alertsGatedAttempt_', at('08:05'), 'trigger');
+  assert.equal(h.state.sentEmails.filter(function (m) { return /not alerted/.test(m.subject); }).length, 0);
+});

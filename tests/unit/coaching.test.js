@@ -488,6 +488,57 @@ test('coaching delivery P13: the next run folds pending flags into its email and
   assert.equal(h.state.props.COACHING_NOTIFY_PENDING, undefined, 'cleared on the confirmed send');
 });
 
+// SF-4 / SF-6 (broad-scan 2026-11-24, scans F6 / F35).
+test('SF-4: the coaching schema step runs BEFORE the project-wide script lock is taken', function () {
+  const conn = installDeliveryStubs_([flag_('CSR', 'Brand New')], '[]');
+  const heldAtDdl = [];
+  const realCreate = conn.createStatement;
+  conn.createStatement = function () {
+    const st = realCreate.apply(conn, arguments);
+    const realExec = st.execute;
+    st.execute = function (sql) { if (/CREATE TABLE|CREATE UNIQUE INDEX/.test(sql)) heldAtDdl.push(h.state.lockHeld); return realExec ? realExec.apply(st, arguments) : true; };
+    return st;
+  };
+  h.state.lockHeld = false;
+  h.call('coachingDeliveryRun_');
+  assert.ok(heldAtDdl.length > 0, 'the schema step ran');
+  assert.ok(heldAtDdl.every(function (x) { return x === false; }), 'never under the script lock');
+  assert.equal(h.state.lockHeld, false, 'and the lock was released');
+});
+
+test('SF-4: runCoachingDelivery_ stamps its START, and an error still records an outcome time', function () {
+  const realDeliveryRun = h.ctx.coachingDeliveryRun_;
+  try {
+    h.state.props = { COACHING_DELIVERY_ENABLED: 'true' };
+    let startedDuringRun = null;
+    h.ctx.coachingDeliveryRun_ = function () { startedDuringRun = h.state.props.COACHING_DELIVERY_STARTED; return { result: 'ok 0 new' }; };
+    h.call('runCoachingDelivery_');
+    assert.ok(startedDuringRun, 'START is stamped before the run, so a killed run reads INTERRUPTED');
+    h.state.props = { COACHING_DELIVERY_ENABLED: 'true' };
+    h.ctx.coachingDeliveryRun_ = function () { throw new Error('boom'); };
+    h.call('runCoachingDelivery_');
+    assert.match(h.state.props.COACHING_DELIVERY_LAST_RESULT, /^ERROR: boom/);
+    assert.ok(h.state.props.COACHING_DELIVERY_LAST >= h.state.props.COACHING_DELIVERY_STARTED,
+      'an error is an outcome, not an interruption');
+  } finally { h.ctx.coachingDeliveryRun_ = realDeliveryRun; }
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'SystemHealth.gs'), 'utf8');
+  assert.match(src, /'out-coaching',[^\n]*'COACHING_DELIVERY_STARTED'\]/, 'the Health row compares the START stamp');
+});
+
+test('SF-6: a carried batch is CLAIMED under the lock -- gone from the property before its email goes out', function () {
+  installDeliveryStubs_([], '[]');
+  h.state.props.COACHING_NOTIFY_PENDING = JSON.stringify({
+    window: { from: '2026-07-07', to: '2026-07-20' },
+    flags: [{ dept: 'CSR', agent: 'Carried', ratePct: 10, teamRatePct: 40, teamRatioPct: 25, gapPts: 30, missed: 30, rung: 40, answered: 4 }],
+  });
+  const realSend = h.ctx.sendAppEmail_;
+  let pendingAtSend = 'unseen';
+  h.ctx.sendAppEmail_ = function (o) { pendingAtSend = h.state.props.COACHING_NOTIFY_PENDING; return realSend(o); };
+  try { h.call('coachingDeliveryRun_'); } finally { h.ctx.sendAppEmail_ = realSend; }
+  assert.equal(pendingAtSend, undefined, 'a second run waiting on the lock finds nothing left to re-send');
+  assert.equal(h.state.props.COACHING_NOTIFY_PENDING, undefined);
+});
+
 test('coaching delivery P13: no admin recipients parks the batch instead of claiming a send', function () {
   installDeliveryStubs_([flag_('CSR', 'Nobody Told')], '[]');
   h.state.props.ADMIN_EMAILS = '';

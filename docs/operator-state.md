@@ -211,12 +211,13 @@ When something looks wrong, before assuming a code bug, check:
     inbox for a `notifyDigestFailure_` email if the run threw -- since EN-4
     the "Last runs" line / Health row also read `FAILED (threw): …`, and the
     next SCHEDULED run does not retry that window (it assesses the next one):
-    re-run the cadence's handler from the editor before then,
+    run `resendDailyDigests()` / `resendWeeklyDigests()` / `resendMonthlyDigests()`
+    from the editor's Run menu before then (SF-1, below),
     (e) the Alerts modal's Manager-digest "Last runs" line (the
     `DIGEST_LAST_RESULT_<cadence>` Script Properties via
     `getDigestsInit.lastResults`) -- a `FAILED-ALL` entry means every send
-    in that run failed AND the run-claim marker was cleared, so a same-day
-    re-run of `sendDigestsForCadence_` will retry; also check (f) the row's
+    in that run failed AND the run-claim marker was cleared, so the cadence's
+    `resend…Digests()` sends the whole window; also check (f) the row's
     Department matches a `DO NOT EDIT!` header exactly (an unknown dept is
     skipped + admin-notified instead of sending an all-zero digest, O-3) and
     (g) it isn't a flagged `duplicateRow` copy (first row wins, O-4).
@@ -231,8 +232,18 @@ When something looks wrong, before assuming a code bug, check:
     **INTERRUPTED** when a send started (`DIGEST_STARTED_<cadence>`) after the
     last recorded outcome (`DIGEST_LAST_<cadence>`) and never finished, which
     is the 6-minute-kill signature. Some recipients got theirs and the rest
-    did not; the run marker is claimed, so re-send by hand only to the ones
-    who missed it. It warns **STALE** past 4 / 9 / 35 days while the trigger
+    did not; the run marker is claimed and who received it is not known, so
+    the plain re-send refuses -- `resendDigests({ cadence: '<cadence>', force:
+    true })` sends everyone a copy again.
+    **SF-1 (broad-scan 2026-11-24): the recovery is one editor run.**
+    `resendDailyDigests()` / `resendWeeklyDigests()` / `resendMonthlyDigests()`
+    (admin, no arguments, re-send-safe) send the cadence's latest window: the
+    whole window when nobody received it (skipped, failed, threw), only the
+    recipients the run recorded as failed (`DIGEST_FAILED_<cadence>`) when it
+    partly went out, and nothing otherwise. A run that loses the script lock
+    (`SKIPPED-LOCK`) now RETRIES itself, up to twice, an hour apart
+    (`DIGEST_LOCK_RETRY_<cadence>`), and emails the admins only when those run
+    out. For an older window use `resendDigests({ cadence, fromIso, toIso })`. It warns **STALE** past 4 / 9 / 35 days while the trigger
     is installed. The queue report has the same pair (`QUEUE_REPORT_STARTED`
     / `QUEUE_REPORT_LAST`, 4 days).
     (h) **R31/R32 -- every digest cadence is FRESHNESS-GATED.** The 8 AM run

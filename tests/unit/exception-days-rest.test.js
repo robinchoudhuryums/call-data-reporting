@@ -181,6 +181,9 @@ test('emails: every report email whose figures leave days out carries the note r
    ['InsightsReport.gs', /ekExceptionNoteRow_\(data && data\.meta && data\.meta\.exceptionDays\)/],
    ['IndividualReport.gs', /ekExceptionNoteRow_\(f\.exceptionDays, /],
    ['OutboundReport.gs', /ekExceptionNoteRow_\(cb\.exceptionDays, /],
+   // SF-2 (broad-scan 2026-11-24, scan F33): the digests and the Daily Call Queue Report.
+   ['Digest.gs', /ekExceptionNoteRow_\(\(typeof exceptionDaysNoteFor_ === 'function'\) \? exceptionDaysNoteFor_\(opts\.fromIso, opts\.toIso, dept\)/],
+   ['QueueReportEmail.gs', /exceptionNoteText_\(exceptionDaysNoteFor_\(targetIso, targetIso, null, true\)\)/],
   ].forEach(function (p) { assert.match(src(p[0]), p[1], p[0]); });
   // An agent's copy names the day and its reason, never the department's volume on it.
   assert.match(src('IndividualReport.gs'), /\.map\(function \(e\) \{ return \{ date: e\.date, reason: e\.reason \}; \}\)/);

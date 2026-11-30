@@ -371,3 +371,103 @@ test('EN-4: a thrown digest run records FAILED (threw) and the email says how to
   assert.doesNotMatch(mail, /so the next scheduled run retries/);
   h.ctx.sendDigestsForCadence_ = REAL_SEND;
 });
+
+// ── SF-1 (broad-scan 2026-11-24, scan F5): a lost window is retried or re-sendable ──
+test('SF-1: a run that loses the script lock retries its window twice, then emails the admins naming the re-send', function () {
+  const made = install({ dates: ['2026-09-02'], subscriber: true });
+  h.state.lockBusy = true;
+  try {
+    const r1 = JSON.parse(JSON.stringify(h.call('digestGatedAttempt_', 'daily', at('08:30'), 'trigger')));
+    assert.equal(r1.decision, 'retry-lock');
+    assert.equal(made.length, 1, 'one one-shot retry is pending');
+    assert.match(h.state.props.DIGEST_LAST_RESULT_daily, /^SKIPPED-LOCK 2026-09-02: .*retrying in 60 min \(retry 1 of 2\)/);
+    assert.equal(h.state.sentEmails.length, 0, 'no admin email while a retry is pending');
+    assert.equal(h.call('digestGatedAttempt_', 'daily', at('09:30'), 'retry').decision, 'retry-lock');
+    assert.equal(h.state.props.DIGEST_LOCK_RETRY_daily, '2026-09-02|2');
+    const r3 = h.call('digestGatedAttempt_', 'daily', at('10:30'), 'retry');
+    assert.equal(r3.decision, 'skipped-lock', 'retries run out');
+    assert.equal(made.length, 0, 'no retry left pending');
+    assert.equal(h.state.props.DIGEST_LOCK_RETRY_daily, undefined);
+    assert.match(h.state.props.DIGEST_LAST_RESULT_daily, /NO daily digests went out for this window; run resendDailyDigests\(\) from the editor/);
+    const mail = h.state.sentEmails.filter(function (m) { return /digest run failed/.test(m.subject); });
+    assert.equal(mail.length, 1, 'the admins hear once, when the retries run out');
+    assert.match(mail[0].htmlBody || mail[0].body, /resendDailyDigests/);
+    assert.ok(!/sendDigestsForCadence_|Run runDailyDigests_/.test(mail[0].htmlBody || ''), 'never a function the Run menu hides');
+  } finally { h.state.lockBusy = false; }
+  // The lock frees: the next retry sends and clears the counter.
+  h.state.props.DIGEST_LOCK_RETRY_daily = '2026-09-02|1';
+  assert.equal(h.call('digestGatedAttempt_', 'daily', at('11:00'), 'retry').decision, 'send');
+  assert.equal(h.state.props.DIGEST_LOCK_RETRY_daily, undefined);
+});
+
+function twoSubscribers() {
+  h.state.spreadsheet.insertSheet('Digest Config');
+  const dc = h.state.spreadsheet.getSheetByName('Digest Config');
+  dc._data.length = 0;
+  [['Email', 'Department', 'Cadence', 'Active', 'Notes', 'Format'],
+   ['m@x.com', 'Alpha', 'daily', 'TRUE', '', 'summary'],
+   ['bad@x.com', 'Alpha', 'daily', 'TRUE', '', 'summary']].forEach(function (r) { dc._data.push(r); });
+}
+
+test('SF-1: a partly failed run records who missed out; the re-send reaches only them, and is refused once whole', function () {
+  install({ dates: ['2026-09-02'] });
+  twoSubscribers();
+  h.state.userEmail = 'admin@x.com';
+  const realSend = h.ctx.sendDigestEmail_;
+  let fail = true;
+  const to = [];
+  h.ctx.sendDigestEmail_ = function (o) {
+    if (fail && o.to === 'bad@x.com') throw new Error('Service invoked too many times');
+    to.push(o.to);
+  };
+  try {
+    h.call('sendDigestsForCadence_', 'daily', { window: { fromIso: '2026-09-02', toIso: '2026-09-02' } });
+    assert.deepEqual(to, ['m@x.com']);
+    assert.deepEqual(JSON.parse(h.state.props.DIGEST_FAILED_daily), { toIso: '2026-09-02', emails: ['bad@x.com'] });
+    assert.match(h.state.props.DIGEST_LAST_RESULT_daily, /resendDailyDigests\(\) re-sends to them only/);
+    fail = false; to.length = 0;
+    const r = JSON.parse(JSON.stringify(h.call('resendDigests', { cadence: 'daily', fromIso: '2026-09-02', toIso: '2026-09-02' })));
+    assert.deepEqual(to, ['bad@x.com'], 'only the recipient that failed');
+    assert.match(r.mode, /recorded as failed/);
+    assert.equal(h.state.props.DIGEST_RUN_MARKER_daily, '2026-09-02', 'the run-claim marker is untouched');
+    assert.equal(h.state.props.DIGEST_FAILED_daily, undefined, 'nobody left to re-send to');
+    to.length = 0;
+    const refused = h.call('resendDigests', { cadence: 'daily', fromIso: '2026-09-02', toIso: '2026-09-02' });
+    assert.equal(refused.sent, 0);
+    assert.match(refused.message, /already sent and no recipient is recorded as failed/);
+    assert.equal(to.length, 0);
+    h.call('resendDigests', { cadence: 'daily', fromIso: '2026-09-02', toIso: '2026-09-02', force: true });
+    assert.deepEqual(to.sort(), ['bad@x.com', 'm@x.com'], 'force sends everyone a copy again');
+  } finally { h.ctx.sendDigestEmail_ = realSend; }
+});
+
+test('SF-1: a window nobody received goes out whole; the re-send is admin-only', function () {
+  install({ dates: ['2026-09-02'], subscriber: true });
+  h.state.userEmail = 'admin@x.com';
+  const realSend = h.ctx.sendDigestEmail_;
+  const to = [];
+  h.ctx.sendDigestEmail_ = function (o) { to.push(o.to); };
+  try {
+    const r = h.call('resendDigests', { cadence: 'daily', fromIso: '2026-09-02', toIso: '2026-09-02' });
+    assert.equal(r.mode, 'whole window');
+    assert.deepEqual(to, ['m@x.com']);
+    assert.equal(h.state.props.DIGEST_RUN_MARKER_daily, '2026-09-02', 'a whole-window send claims the marker as a trigger run does');
+    h.state.userEmail = 'manager@x.com';
+    assert.throws(function () { h.call('resendDigests', { cadence: 'daily' }); }, /admin/i);
+    assert.throws(function () { h.call('resendDailyDigests'); }, /admin/i);
+  } finally { h.ctx.sendDigestEmail_ = realSend; }
+});
+
+test('SF-2: a digest whose window holds an exception day names it, whatever its tiles show', function () {
+  install({ dates: ['2026-09-02'], subscriber: true });
+  const real = h.ctx.exceptionDaysNoteFor_;
+  h.ctx.exceptionDaysNoteFor_ = function (f, t, dept) { return [{ date: '2026-09-02', reason: 'Outage' }]; };
+  try {
+    h.call('sendDigestEmail_', { to: 'm@x.com', dept: 'Alpha', cadence: 'daily', format: 'summary',
+      fromIso: '2026-09-02', toIso: '2026-09-02', isPreview: false });
+    const mail = h.state.sentEmails.filter(function (m) { return m.to === 'm@x.com'; })[0];
+    assert.ok(mail, 'the digest was sent');
+    assert.match(mail.htmlBody, /1 exception day left out/);
+    assert.match(mail.htmlBody, /Outage/);
+  } finally { h.ctx.exceptionDaysNoteFor_ = real; }
+});

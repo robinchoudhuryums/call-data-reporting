@@ -1051,7 +1051,8 @@ function healthOutcomeRows_(add, ctx) {
       // F-e: 'ok N new, M continuing ...' / 'skipped (...)' / 'ERROR: ...'.
       // A skip here is a genuine attention state (flags unavailable or Neon
       // down = no worklist upkeep), so the bad-word match is correct for it.
-      ['out-coaching', 'Coaching delivery — last run', 'COACHING_DELIVERY_LAST', 'COACHING_DELIVERY_LAST_RESULT', 'runCoachingDelivery_', 'COACHING_DELIVERY_ENABLED', 9 * DAY_],
+      // SF-4: + the START stamp -- a killed run records nothing, so a START newer than LAST reads INTERRUPTED.
+      ['out-coaching', 'Coaching delivery — last run', 'COACHING_DELIVERY_LAST', 'COACHING_DELIVERY_LAST_RESULT', 'runCoachingDelivery_', 'COACHING_DELIVERY_ENABLED', 9 * DAY_, 'COACHING_DELIVERY_STARTED'],
       // R27: 'ok pruned N row(s) ...' (a budget-hit backlog is still ok --
       // it continues next run) / 'FAILED n step(s) threw ...' / 'skipped (...)'.
       ['out-neonretention', 'Neon retention — last prune', 'NEON_RETENTION_LAST', 'NEON_RETENTION_LAST_RESULT', 'runNeonRetentionWeekly_', 'NEON_RETENTION_ENABLED', 9 * DAY_],

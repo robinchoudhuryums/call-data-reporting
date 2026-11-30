@@ -667,6 +667,10 @@ function runCoachingDelivery_() {
   try {
     var props = PropertiesService.getScriptProperties();
     if (String(props.getProperty('COACHING_DELIVERY_ENABLED') || '') !== 'true') return;
+    // SF-4: stamp the START -- a run killed at the 6-minute ceiling records no
+    // outcome, so the Health row reads INTERRUPTED when this is newer than
+    // COACHING_DELIVERY_LAST (the ENG-5 pair the digests and queue report use).
+    props.setProperty('COACHING_DELIVERY_STARTED', new Date().toISOString());
     var out = coachingDeliveryRun_();
     props.setProperty('COACHING_DELIVERY_LAST', new Date().toISOString());
     props.setProperty('COACHING_DELIVERY_LAST_RESULT', out.result);
@@ -674,6 +678,9 @@ function runCoachingDelivery_() {
     try {
       PropertiesService.getScriptProperties().setProperty('COACHING_DELIVERY_LAST_RESULT',
         'ERROR: ' + String(e && e.message || e).slice(0, 500));
+      // SF-4: an error is an outcome -- without a timestamp the STARTED stamp
+      // would read as a killed run.
+      PropertiesService.getScriptProperties().setProperty('COACHING_DELIVERY_LAST', new Date().toISOString());
     } catch (pe) { /* best-effort */ }
     Logger.log('runCoachingDelivery_ failed: ' + (e && e.message ? e.message : e));
   }
@@ -722,6 +729,13 @@ function coachingDeliveryRun_() {
   // overlapping runs (the trigger + "run now") both inserted the same new
   // flag -- uq_coaching_open then rolled the second batch back. Held only
   // for the database work, released before the email.
+  // SF-4 (broad-scan 2026-11-24, scan F6): the schema step (CREATE TABLE +
+  // CREATE UNIQUE INDEX) runs BEFORE the lock -- the ESC-D2 / F3 rule that
+  // updateCoachingFlagStatus already follows. The script lock is
+  // project-wide, and this run fires in the same hour as the alerts, the
+  // digests and the queue report.
+  try { coachingEnsureTable_(conn); }
+  catch (eDdl) { try { conn.close(); } catch (ce00) {} throw eDdl; }
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) {
     try { conn.close(); } catch (ce0) {}
@@ -731,8 +745,8 @@ function coachingDeliveryRun_() {
   var locked = true;
   var releaseLock = function () { if (locked) { locked = false; try { lock.releaseLock(); } catch (le) {} } };
   var txn = false;
+  var pendingRaw = null;   // SF-6
   try {
-    coachingEnsureTable_(conn);
     var stmt = conn.prepareStatement(
       "SELECT COALESCE(json_agg(t), '[]')::text AS j FROM ("
       + "SELECT id, department, agent_name FROM coaching_flags WHERE status = 'open') t");
@@ -773,6 +787,17 @@ function coachingDeliveryRun_() {
       i.execute(); i.close();
     });
     conn.commit();
+    // SF-6 (broad-scan 2026-11-24, scan F35): CLAIM the previous failed send's
+    // batch while the lock is still held -- read it and take it out -- so a
+    // second run that was waiting on the lock (the trigger and "Run now")
+    // cannot email the same carried flags again. A send that fails below
+    // parks the whole batch again, as before; a run killed between this claim
+    // and the send loses only the re-email (the flags stay on the worklist).
+    try {
+      var claimProps = PropertiesService.getScriptProperties();
+      pendingRaw = claimProps.getProperty('COACHING_NOTIFY_PENDING');
+      if (pendingRaw) claimProps.deleteProperty('COACHING_NOTIFY_PENDING');
+    } catch (pce) { pendingRaw = null; }
     releaseLock();   // PCR-7: the email below needs no lock
 
     // P13 (OPS-1): the flags are COMMITTED above before any email, so a
@@ -785,7 +810,7 @@ function coachingDeliveryRun_() {
     var propsSvc = PropertiesService.getScriptProperties();
     var carried = [];
     try {
-      var pnRaw = propsSvc.getProperty('COACHING_NOTIFY_PENDING');
+      var pnRaw = pendingRaw;   // SF-6: claimed under the lock above
       var pn = pnRaw ? JSON.parse(pnRaw) : null;
       if (pn && pn.flags && pn.flags.length) {
         var seenKey = {};
@@ -833,7 +858,6 @@ function coachingDeliveryRun_() {
         }
       }
       if (sentOk) {
-        try { propsSvc.deleteProperty('COACHING_NOTIFY_PENDING'); } catch (de) {}
         emailNote = ' — emailed admins'
           + (carried.length ? ' (incl. ' + carried.length + ' retried from a previous failed send)' : '');
       } else {
@@ -986,7 +1010,7 @@ function updateCoachingFlagStatus(req) {
   var admin = (Session.getActiveUser().getEmail() || '').toLowerCase();
 
   // F3 (broad-scan 2026-10-14): connect + schema BEFORE the lock (the ESC-D2
-  // rule; coachingDeliveryRun_ already does it). The script lock is
+  // rule; coachingDeliveryRun_ follows it too since SF-4). The script lock is
   // PROJECT-WIDE, so holding it across a Neon cold start or the CREATE TABLE
   // made every other admin write -- escalation verbs, Access Control, Dept
   // Config, Alert/Digest saves, Orphan Fix -- fail its 15 s tryLock.
@@ -1073,8 +1097,9 @@ function uninstallCoachingDeliveryTrigger_() {
  *  previewCoachingFlags). */
 function runCoachingDeliveryNow() {
   assertAdmin_();
-  var out = coachingDeliveryRun_();
   var props = PropertiesService.getScriptProperties();
+  props.setProperty('COACHING_DELIVERY_STARTED', new Date().toISOString());   // SF-4
+  var out = coachingDeliveryRun_();
   props.setProperty('COACHING_DELIVERY_LAST', new Date().toISOString());
   props.setProperty('COACHING_DELIVERY_LAST_RESULT', out.result + ' [manual]');
   return logStatusReturn_(out);
