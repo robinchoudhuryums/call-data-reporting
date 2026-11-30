@@ -471,3 +471,76 @@ test('SF-2: a digest whose window holds an exception day names it, whatever its 
     assert.match(mail.htmlBody, /Outage/);
   } finally { h.ctx.exceptionDaysNoteFor_ = real; }
 });
+
+// ── G2 (cycle 261 E3): the re-send console ───────────────────────────────────
+test('G2: a re-send to CHOSEN subscribers reaches only them, refuses a stranger, and leaves the marker alone', function () {
+  install({ dates: ['2026-09-02'] });
+  twoSubscribers();
+  h.state.userEmail = 'admin@x.com';
+  const realSend = h.ctx.sendDigestEmail_;
+  const to = [];
+  h.ctx.sendDigestEmail_ = function (o) { to.push(o.to); };
+  try {
+    const W = { cadence: 'daily', fromIso: '2026-09-02', toIso: '2026-09-02' };
+    const r = JSON.parse(JSON.stringify(h.call('resendDigests', Object.assign({ emails: [' BAD@x.com '] }, W))));
+    assert.deepEqual(to, ['bad@x.com'], 'only the chosen subscriber (matched case- and space-insensitively)');
+    assert.equal(r.mode, '1 chosen recipient(s)');
+    assert.equal(h.state.props.DIGEST_RUN_MARKER_daily, undefined, 'a chosen send is manual: the window stays unclaimed');
+    to.length = 0;
+    assert.throws(function () { h.call('resendDigests', Object.assign({ emails: ['stranger@x.com'] }, W)); },
+      /Not an active daily digest subscriber: stranger@x\.com/);
+    assert.equal(to.length, 0, 'nobody is emailed when one address is refused');
+  } finally { h.ctx.sendDigestEmail_ = realSend; }
+});
+
+test('G2: getSendRecoveryInit reports each engine\'s last outcome and what a re-send would do (admin-only, read-only)', function () {
+  const ha = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'DeptConfig.gs', 'Data.gs', 'Digest.gs', 'Alerts.gs'] });
+  ha.state.props = { SPREADSHEET_ID: 'fake', ADMIN_EMAILS: 'admin@x.com',
+    DIGEST_LAST_RESULT_daily: 'ok daily', DIGEST_LAST_daily: '2026-11-27T13:00:00Z',
+    ALERTS_LAST_RESULT: 'ok 2026-11-26: 2 sent', ALERTS_RUN_MARKER: '2026-11-26',
+    QUEUE_REPORT_LAST_RESULT: 'SENT 2026-11-26', QUEUE_REPORT_LAST_SENT: '2026-11-26' };
+  ha.state.userEmail = 'admin@x.com';
+  ha.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': ROSTER } });
+  ha.ctx.readDigestConfig_ = function () {
+    return [{ email: 'M@x.com', department: 'Alpha', cadence: 'daily', active: true },
+            { email: 'off@x.com', department: 'Alpha', cadence: 'daily', active: false },
+            { email: 'w@x.com', department: 'Alpha', cadence: 'weekly', active: true }];
+  };
+  ha.ctx.digestWindowFor_ = function (c) { return { fromIso: '2026-11-27', toIso: '2026-11-27' }; };
+  ha.state.props.DIGEST_RUN_MARKER_daily = '2026-11-27';
+  ha.state.props.DIGEST_FAILED_daily = JSON.stringify({ toIso: '2026-11-27', emails: ['m@x.com'] });
+  const before = JSON.stringify(ha.state.props);
+  const d = JSON.parse(JSON.stringify(ha.call('getSendRecoveryInit')));
+  const daily = d.digests.filter(function (x) { return x.cadence === 'daily'; })[0];
+  assert.deepEqual(daily.subscribers, ['m@x.com'], 'active subscribers only, lowercased');
+  assert.equal(daily.claimed, true);
+  assert.deepEqual(daily.failedEmails, ['m@x.com']);
+  assert.equal(daily.lastResult, 'ok daily');
+  assert.equal(d.digests.filter(function (x) { return x.cadence === 'weekly'; })[0].claimed, false);
+  assert.equal(d.alerts.assessedThrough, '2026-11-26');
+  assert.equal(d.queueReport.lastSent, '2026-11-26');
+  assert.equal(JSON.stringify(ha.state.props), before, 'read-only: no property written');
+  ha.state.userEmail = 'manager@x.com';
+  assert.throws(function () { ha.call('getSendRecoveryInit'); }, /admin/i);
+});
+
+test('G2: the console states each digest re-send plainly, and is wired to the existing verbs', function () {
+  const fs = require('fs');
+  const path = require('path');
+  const s7 = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-7-admin.html'), 'utf8');
+  const at = s7.indexOf('function alResendDigestPlan_(');
+  const end = s7.indexOf('\n  }\n', at) + 4;
+  // eslint-disable-next-line no-new-func
+  const plan = new Function('return (' + s7.slice(at, end) + ');')();
+  const W = { fromIso: '2026-11-27', toIso: '2026-11-27' };
+  assert.equal(plan({ window: W, subscribers: [] }).action, '');
+  assert.equal(plan({ window: W, subscribers: ['a'], claimed: false }).action, 'whole');
+  assert.equal(plan({ window: W, subscribers: ['a'], claimed: true, failedEmails: ['a'] }).action, 'failed');
+  const force = plan({ window: W, subscribers: ['a'], claimed: true, failedEmails: [] });
+  assert.equal(force.action, 'force');
+  assert.match(force.text, /already sent -- a re-send sends everyone a second copy/);
+  assert.match(s7, /\.resendDigests\(req\);/);
+  assert.match(s7, /\.sendQcdAllDeptToSubscribers\(\{ date: date, force: true \}\);/);
+  assert.match(s7, /\.getSendRecoveryInit\(\);/);
+  assert.match(s7, /tone: plan\.action === 'force' \? 'danger' : undefined/, 'a second copy to everyone asks in the danger tone');
+});

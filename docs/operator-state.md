@@ -243,7 +243,15 @@ When something looks wrong, before assuming a code bug, check:
     partly went out, and nothing otherwise. A run that loses the script lock
     (`SKIPPED-LOCK`) now RETRIES itself, up to twice, an hour apart
     (`DIGEST_LOCK_RETRY_<cadence>`), and emails the admins only when those run
-    out. For an older window use `resendDigests({ cadence, fromIso, toIso })`. It warns **STALE** past 4 / 9 / 35 days while the trigger
+    out. For an older window use `resendDigests({ cadence, fromIso, toIso })`.
+    **G2 (cycle 261 E3): the same recovery has a page** -- Alerts modal →
+    "Re-send a missed email" → Check sends lists each digest cadence, the Daily
+    Call Queue Report and the alerts with their last outcome and what a
+    re-send would do, then re-sends through the same verbs (a digest to all,
+    to its failed recipients, to everyone again with Force, or to chosen
+    subscribers -- `resendDigests({ cadence, emails })`, active subscribers
+    only; the queue report for a chosen date; the alerts through Run alerts).
+    It warns **STALE** past 4 / 9 / 35 days while the trigger
     is installed. The queue report has the same pair (`QUEUE_REPORT_STARTED`
     / `QUEUE_REPORT_LAST`, 4 days).
     (h) **R31/R32 -- every digest cadence is FRESHNESS-GATED.** The 8 AM run

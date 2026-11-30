@@ -354,8 +354,11 @@ function digestResendFnName_(cadence) {
  *   - a claimed window with no recorded failures is refused (it went out, or
  *     the run was killed mid-send and who received it is not known) unless
  *     req.force -- then everyone gets it again.
- * req = { cadence, fromIso?, toIso?, force? } -- the window defaults to the
- * cadence's latest (the one this morning's trigger assessed).
+ * req = { cadence, fromIso?, toIso?, force?, emails? } -- the window defaults to
+ * the cadence's latest (the one this morning's trigger assessed). G2 (cycle 261
+ * E3): `emails` re-sends to those subscribers only, whatever the window's state
+ * -- each must be an ACTIVE subscriber of that cadence (a typed stranger is
+ * refused, never emailed); the marker is not touched (a manual send).
  */
 function resendDailyDigests()   { return resendDigests({ cadence: 'daily' }); }
 function resendWeeklyDigests()  { return resendDigests({ cadence: 'weekly' }); }
@@ -380,7 +383,20 @@ function resendDigests(req) {
   let failed = null;
   try { failed = JSON.parse(props.getProperty('DIGEST_FAILED_' + cadence) || 'null'); } catch (e) { failed = null; }
   let mode, res;
-  if (!claimed) {
+  const chosen = Array.isArray(req.emails)
+    ? req.emails.map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(Boolean) : [];
+  if (chosen.length) {
+    const subs = {};
+    (readDigestConfig_() || []).forEach(function (e) {
+      if (e.active && e.cadence === cadence && !e.duplicateRow) subs[String(e.email).trim().toLowerCase()] = true;
+    });
+    const strangers = chosen.filter(function (e) { return !subs[e]; });
+    if (strangers.length) throw new Error('Not an active ' + cadence + ' digest subscriber: ' + strangers.join(', ') + '.');
+  }
+  if (chosen.length) {
+    mode = chosen.length + ' chosen recipient(s)';
+    res = sendDigestsForCadence_(cadence, { window: window, manual: true, onlyEmails: chosen });
+  } else if (!claimed) {
     mode = 'whole window';
     res = sendDigestsForCadence_(cadence, { window: window });
   } else if (failed && failed.toIso === window.toIso && failed.emails && failed.emails.length) {

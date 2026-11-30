@@ -307,6 +307,48 @@ function pipelineNoteForDisplay_(notes) {
     + ' (Admin → Outlier Fix)';
 }
 
+/**
+ * G2 (cycle 261 E3): the "re-send a missed email" console's read. Admin-only,
+ * READ-ONLY: per send engine, its last recorded outcome and what a re-send
+ * would do. The sends themselves are the existing verbs -- resendDigests
+ * (Digest.gs), sendAlerts (below), sendQcdAllDeptToSubscribers
+ * (QueueReportEmail.gs) -- each with its own claim / marker rules.
+ */
+function getSendRecoveryInit() {
+  assertAdmin_();
+  const props = PropertiesService.getScriptProperties();
+  const now = new Date();
+  const get = function (k) { try { return props.getProperty(k) || ''; } catch (e) { return ''; } };
+  let cfg = [];
+  try { cfg = (typeof readDigestConfig_ === 'function') ? (readDigestConfig_() || []) : []; } catch (eC) { cfg = []; }
+  const digests = ['daily', 'weekly', 'monthly'].map(function (c) {
+    let w = null;
+    try { w = (typeof digestWindowFor_ === 'function') ? digestWindowFor_(c, now) : null; } catch (eW) { w = null; }
+    let failed = null;
+    try { failed = JSON.parse(get('DIGEST_FAILED_' + c) || 'null'); } catch (eF) { failed = null; }
+    const subs = {};
+    cfg.forEach(function (e) {
+      if (e.active && e.cadence === c && !e.duplicateRow) subs[String(e.email).trim().toLowerCase()] = true;
+    });
+    return {
+      cadence: c, window: w,
+      claimed: !!(w && get('DIGEST_RUN_MARKER_' + c) === w.toIso),
+      failedEmails: (failed && w && failed.toIso === w.toIso && Array.isArray(failed.emails)) ? failed.emails : [],
+      last: get('DIGEST_LAST_' + c), lastResult: get('DIGEST_LAST_RESULT_' + c),
+      subscribers: Object.keys(subs).sort(),
+    };
+  });
+  let target = '';
+  try { target = (typeof prevBusinessDayIso_ === 'function') ? prevBusinessDayIso_(now) : ''; } catch (eT) { target = ''; }
+  return {
+    digests: digests,
+    alerts: { last: get('ALERTS_LAST'), lastResult: get('ALERTS_LAST_RESULT'),
+              assessedThrough: get('ALERTS_RUN_MARKER'), suggestedDate: target },
+    queueReport: { last: get('QUEUE_REPORT_LAST'), lastResult: get('QUEUE_REPORT_LAST_RESULT'),
+                   lastSent: get('QUEUE_REPORT_LAST_SENT'), suggestedDate: target },
+  };
+}
+
 function previewAlerts(req) {
   assertAdmin_();
   const dateIso = String((req && req.date) || '').trim();
