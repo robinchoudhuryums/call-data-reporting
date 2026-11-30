@@ -221,8 +221,15 @@ test('single-signal: pipe-failures is OK when every step recovered', function ()
 
 // Batch 4 / Phase 2: the nightly historical sort check's row, read from the
 // latest historicalSort:<sheet> Pipeline Health row per sheet.
+// F29: stamps are relative to NOW (the row warns STALE past two days), in the
+// Pipeline Health sheet's 'YYYY-MM-DD HH:MM' local form.
+function hsTs(hoursAgo) {
+  const d = new Date(Date.now() - hoursAgo * 3600000);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
 function hsRow(step, status, notes, ts) {
-  return { timestamp: ts || '2026-09-12 03:02', step: step, status: status, notes: notes };
+  return { timestamp: ts || hsTs(6), step: step, status: status, notes: notes };
 }
 test('Batch 4: historical-sort is muted with the install hint when no historicalSort rows exist', function () {
   installHealth();
@@ -240,7 +247,7 @@ test('Batch 4: five clean latest rows -> ok, naming the sheets', function () {
     return ['DQE', 'QCD', 'CDR', 'CSR', 'QPath'].map(function (l) {
       return hsRow('historicalSort:' + l, 'success', 'clean -- 31986 rows single-typed and in date order');
     }).concat([   // older: last night QCD needed sorting -- superseded by today's clean row
-      hsRow('historicalSort:QCD', 'success', 'sorted -- 3 inversion(s); re-check CLEAN', '2026-09-11 03:02'),
+      hsRow('historicalSort:QCD', 'success', 'sorted -- 3 inversion(s); re-check CLEAN', hsTs(30)),
     ]);
   };
   const row = rowByKey(h.call('getSystemHealth'), 'historical-sort');
@@ -268,7 +275,7 @@ test('Batch 4: a REFUSED or thrown check is a warn that says a repair, not a sor
   h.ctx.readPipelineHealth_ = function () {
     return [
       hsRow('historicalSort:DQE', 'failure', 'MIXED-TYPE -- a sort cannot fix this column (...); run previewHistoricalDateColumns() and the matching repair (Operator State #61)'),
-      hsRow('historicalSort:CSR', 'failure', 'bulk-path post-write sort threw: quota -- the sheet may be out of date order until the nightly sort check runs (Operator State #61)', '2026-09-11 14:10'),
+      hsRow('historicalSort:CSR', 'failure', 'bulk-path post-write sort threw: quota -- the sheet may be out of date order until the nightly sort check runs (Operator State #61)', hsTs(20)),
       hsRow('historicalSort:QCD', 'success', 'sorted -- 3 inversion(s); re-check CLEAN'),   // a sorted sheet does not mask the failures
     ];
   };
@@ -1987,4 +1994,53 @@ test('RUN-10: the config-source row warns when this request read Dept Config fro
   assert.equal(row.status, 'muted');
   assert.equal(row.value, 'sheet');
   delete h.ctx.readDeptConfigRows_; delete h.ctx.deptConfigFellBack_;
+});
+
+test('F29: a historical-sort row whose latest run is over two days old warns STALE, whatever it last said', function () {
+  installHealth();
+  h.ctx.readPipelineHealth_ = function () {
+    return ['DQE', 'QCD'].map(function (l) {
+      return hsRow('historicalSort:' + l, 'success', 'clean -- 40 rows single-typed and in date order', hsTs(60));
+    });
+  };
+  const row = rowByKey(h.call('getSystemHealth'), 'historical-sort');
+  assert.equal(row.status, 'warn', 'a stopped nightly check must not keep reading "ok"');
+  assert.match(row.value, /^stale: no run recorded for 2 days/);
+  assert.match(row.hint, /every night/);
+  assert.match(row.hint, /no failures/);
+  assert.match(row.hint, /Operator State #61/);
+  // A run from last night is not stale.
+  h.ctx.readPipelineHealth_ = function () {
+    return [hsRow('historicalSort:DQE', 'success', 'clean -- 40 rows single-typed and in date order', hsTs(30))];
+  };
+  assert.equal(rowByKey(h.call('getSystemHealth'), 'historical-sort').status, 'ok');
+});
+
+// ── F30 (cycle 261): the repair-backup workbook, forecast from DQE's grid ────
+// cdr-report keeps the newest HR_BACKUP_KEEP_ whole-grid snapshots per sheet in
+// its own workbook (Operator State #59); the dashboard cannot open it, but a
+// full set of DQE snapshots is KEEP x DQE's allocated grid.
+test('F30: repair-backup-cells forecasts KEEP x the DQE grid against the 10M cap, and warns before it is full', function () {
+  installHealth({ props: { NEON_HOST: 'h' } });
+  const mk = (rows, cols) => {
+    const ss = makeFakeSpreadsheet({ sheets: { 'DQE Historical Data': [['h']] } });
+    ss.getSheets()[0]._maxRows = rows;
+    ss.getSheets()[0]._maxColumns = cols;
+    return ss;
+  };
+  h.state.spreadsheet = mk(10000, 37);   // 370,000 cells a copy
+  let row = rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'repair-backup-cells');
+  assert.equal(row.section, 'sheets');
+  assert.equal(row.status, 'ok');
+  assert.match(row.value, /^6 DQE snapshots = 2220000 cells \(22% of its 10M cap\)/);
+  assert.match(row.hint, /Operator State #59/);
+  assert.match(row.hint, /not read/, 'it says it is a forecast');
+  h.state.spreadsheet = mk(45100, 37);   // ~1.67M a copy -- the scan's measured size
+  row = rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'repair-backup-cells');
+  assert.equal(row.status, 'warn');
+  assert.match(row.value, /\(100% of its 10M cap\)/);
+  assert.match(row.hint, /^Over the cap: the next bulk repair/);
+  // No DQE sheet: no forecast row (nothing to measure).
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Other': [['h']] } });
+  assert.equal(rowByKey(h.call('getSystemHealth', { part: 'fast' }), 'repair-backup-cells'), undefined);
 });

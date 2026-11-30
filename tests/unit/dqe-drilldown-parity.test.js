@@ -104,7 +104,9 @@ function scenario(opts) {
     cell: { unique: built[4], rung: built[5], missed: built[6],
             answered: built[7], ttt: built[8], att: built[9],
             // F11: AD / AE / AF as the NUMBER OF ENTRIES each holds.
-            ad: listLen(built[29]), ae: listLen(built[30]), af: listLen(built[31]) },
+            ad: listLen(built[29]), ae: listLen(built[30]), af: listLen(built[31]),
+            // F39: the 19 K..AC slot cells, as the NUMBER OF TIMES each holds.
+            slots: built.slice(10, 29).map(listLen) },
     // The sidebar's "Found N" -- the number an operator reconciles by hand.
     drill: function (column) {
       const out = h.fn('getDQEDrilldownRows')({
@@ -297,6 +299,28 @@ test('every slot column maps to `missed`, and non-drillable columns refuse', fun
   [1, 2, 3, 33, 34, 35].forEach(function (c) {
     assert.equal(toMetric(c), null, 'col ' + c + ' must not be drillable');
   });
+});
+
+// ── F39 (cycle 261): a slot cell drills to ITS half hour ────────────────────
+// columnToMetric maps K..AC to `missed`, and the drill used to stop there:
+// every slot cell drilled to the whole day's missed rings. The build fills
+// slot i from the in-window missed legs starting in [6:00 + 30i min, +30 min)
+// PST; the drill's Found-N must equal each cell's count of times.
+test('F39: each K..AC slot cell drills to the missed legs of ITS half hour only', function () {
+  const late = DATE + ' 9:15:00';   // a second half hour (slot 6, col 17)
+  const s = scenario({ extraRows: [
+    rawRow({ callId: 'Q6', legId: 0, start: late, caller: 'CallQueue(103)', calleeName: 'Anna Smith', parentCall: 'P6', callerId: 'A_Q_CSR', missed: true }),
+  ] });
+  const nonZero = s.cell.slots.filter(function (n) { return n > 0; }).length;
+  assert.ok(nonZero >= 2, 'the fixture must fill two different slots, or this test proves nothing: ' + s.cell.slots);
+  for (let c = 11; c <= 29; c++) {
+    const out = s.drill(c);
+    assert.equal(out.rowCount, s.cell.slots[c - 11], 'col ' + c + ' (slot ' + (c - 11) + ')');
+    assert.equal(out.slotStartPST, 6 * 3600 + (c - 11) * 1800);
+  }
+  assert.equal(s.drill(17).rowCount, 1, 'the 9:15 PST miss sits in col 17 (11:00-11:30 CST) alone');
+  assert.equal(s.drill(7).slotStartPST, null, 'the day total is not a slot');
+  assert.equal(s.drill(7).rowCount, s.cell.missed, 'and still counts every missed leg');
 });
 
 // ── R49: the drill must inherit the PER-QUEUE early floor ───────────────────

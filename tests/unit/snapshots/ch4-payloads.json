@@ -583,7 +583,7 @@
     "label": "Nightly historical sort check",
     "status": "warn",
     "value": "1 sheet(s) the check could not fix: QCD Historical Data (MIXED-TYPE)",
-    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
+    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); BULK-MARKER-UNREADABLE (F28) and a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
    },
    {
     "section": "pipeline",
@@ -1733,7 +1733,7 @@
     "label": "Nightly historical sort check",
     "status": "warn",
     "value": "1 sheet(s) the check could not fix: QCD Historical Data (MIXED-TYPE)",
-    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
+    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); BULK-MARKER-UNREADABLE (F28) and a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
    },
    {
     "section": "pipeline",
@@ -2348,7 +2348,7 @@
     "label": "Nightly historical sort check",
     "status": "warn",
     "value": "1 sheet(s) the check could not fix: QCD Historical Data (MIXED-TYPE)",
-    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
+    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); BULK-MARKER-UNREADABLE (F28) and a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
    },
    {
     "section": "pipeline",

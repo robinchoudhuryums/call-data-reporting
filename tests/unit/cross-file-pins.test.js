@@ -264,6 +264,10 @@ const DQE_SHEET_ONLY_ALLOWED = {
   // whether it exists/has rows -- a reachability check, not a data read;
   // its DQE data probes go through the DAL separately.
   'SmokeCheck.gs': 'live-wiring probe of the sheet itself; the data reads are DAL-routed',
+  // F30 (cycle 261): the Health page sizes the DQE sheet's GRID (getMaxRows x
+  // getMaxColumns) to forecast the repair-backup workbook -- metadata only,
+  // no cell is read, and the grid is a property of the sheet, not of Neon.
+  'SystemHealth.gs': 'grid-size metadata for the repair-backup forecast; no DQE cell is read',
 };
 
 // S4 (broad-scan 2026-08-27): detect a DQE reader by the OPEN CALL too, by
@@ -379,6 +383,35 @@ test('#81 / F9: every function that reads DQE rows applies the exception-day ste
     + 'EXCEPTION_DAYS_FN_ALLOWED with a reason.');
   const stale = Object.keys(EXCEPTION_DAYS_FN_ALLOWED).filter(function (k) { return !seen[k]; });
   assert.deepEqual(stale, [], 'EXCEPTION_DAYS_FN_ALLOWED lists functions that no longer read DQE rows: ' + stale.join(', '));
+});
+
+// F13 (cycle 261): cdr-import cannot read the dashboard's Config, so TR-0 /
+// XB-0 carry a copy of the seed sub-queue edges. It must equal
+// OVERVIEW_PARENT_OF, or the diagnostic and the dashboard page fold
+// departments differently (a CSR agent trying two Spanish reps is a case in
+// one and not the other). transfer-retries.test.js drives both REAL lookups.
+test('F13: cdr-import\'s TF_SEED_PARENT_OF_ equals the dashboard\'s OVERVIEW_PARENT_OF', function () {
+  const lit = function (src, name) {
+    const m = new RegExp(name + '\\s*=\\s*(?:Object\\.freeze\\()?\\{([\\s\\S]*?)\\}').exec(src);
+    assert.ok(m, name + ' not found');
+    const out = {};
+    m[1].replace(/'([^']+)'\s*:\s*'([^']+)'/g, function (x, k, v) { out[k] = v; return x; });
+    return out;
+  };
+  const dash = lit(read('CompanyOverview.gs', DASH), 'const OVERVIEW_PARENT_OF');
+  const imp = lit(read('apps-script/cdr-import/transferFilter.js'), 'var TF_SEED_PARENT_OF_');
+  assert.ok(Object.keys(dash).length >= 3, 'the dashboard map parsed: ' + JSON.stringify(dash));
+  assert.deepEqual(imp, dash);
+});
+
+// F30 (cycle 261): the Health page's repair-backup forecast multiplies DQE's
+// grid by the number of snapshots cdr-report keeps; that count lives in
+// cdr-report, so the dashboard's copy must equal it.
+test('F30: HEALTH_HR_BACKUP_KEEP_ equals cdr-report\'s HR_BACKUP_KEEP_', function () {
+  const dash = /var HEALTH_HR_BACKUP_KEEP_\s*=\s*(\d+);/.exec(read('SystemHealth.gs', DASH));
+  const rep = /var HR_BACKUP_KEEP_\s*=\s*(\d+);/.exec(read('apps-script/cdr-report/sheetRepairs.js'));
+  assert.ok(dash && rep, 'both constants present');
+  assert.equal(dash[1], rep[1]);
 });
 
 // ---- S2-2: force-path loss guards track the dashboard-read set -------------

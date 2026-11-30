@@ -487,7 +487,9 @@ When something looks wrong, before assuming a code bug, check:
     ingest can't warm it. "Warm now" (`warmReportCachesNow`, admin) primes on
     demand. Reuses `script.scriptapp`; independent of `DQE_READ_SOURCE`
     (helps the sheet path too). Best-effort: per-dept failures are logged,
-    last outcome shown in the modal.
+    last outcome shown in the modal. The outcome reads `ok`, `PARTIAL` (F31:
+    some warms failed -- the Health `out-warm` row warns, so warms that fail
+    every morning are seen) or `FAILED-ALL` (nothing warmed).
 22. Deferred Neon mirror (optional; `NeonMirror.js`, CDR Import). Defaults OFF
     -- the daily import mirrors to Neon inline as before until you opt in.
     To move the mirror off the synchronous import path: (a) run **CDR Tools →
@@ -2448,6 +2450,14 @@ When something looks wrong, before assuming a code bug, check:
     relevant `preview*` afterwards and, if the sheet feeds Neon, the matching
     re-mirror (`backfillDQEHistoryUpsert()` for DQE). Delete the copied tab from
     CDR Report when done. Pinned by `tests/unit/sheet-repairs-backup.test.js`.
+    **Capacity (F30, cycle 261):** the backup workbook has its own 10M-cell cap
+    and every snapshot is a WHOLE-GRID copy, so a full set of DQE snapshots is
+    6 × DQE's allocated grid. The dashboard Health page's `repair-backup-cells`
+    row (Sheets section) forecasts that from DQE's grid -- it cannot open the
+    backup workbook -- and warns from 80%. Past 100% the next bulk repair's
+    snapshot fails and the apply refuses (safe, but blocking). Levers: trim
+    DQE's empty grid (#62), or clear `HR_BACKUP_SS_ID` so the next apply
+    creates a fresh workbook (the old one stays in Drive until you delete it).
 
 60. **After-hours capture (roadmap Batch 3, 2026-09) — verifying the deploy,
     and the backfill, cheapest inside the Call_Legs window.** The daily build now
@@ -2509,6 +2519,9 @@ When something looks wrong, before assuming a code bug, check:
     scrolled out; ok = none needed sorting; warn "needed sorting" = a writer
     appended out of order (ONE night after a reprocess, #56, is expected —
     every night is a writer regressing: find the writer, not the sort); warn
+    "stale" (F29) = no run recorded for over two days -- a stopped trigger, the
+    flag off, or a killed run (the check runs every night, so silence is the
+    signal); warn
     "could not fix" = refused or threw → the repair above; muted "deferred" = a
     backfill `*_RESUME` pointer INTO THAT SHEET is set (CRT-6: only the
     indexed sheet waits; the others are still checked). The check defers so a
@@ -2523,7 +2536,10 @@ When something looks wrong, before assuming a code bug, check:
     DeveloperMetadata marker on the CDR Report workbook and removes it when the
     invocation ends (a pause included), because its force path deletes rows by
     position and a sort in between would delete other dates. A marker older
-    than 45 minutes is a killed run's leftover and is ignored. **PIPE-5
+    than 45 minutes is a killed run's leftover and is ignored. **F28 (cycle
+    261):** a marker that cannot be READ fails closed -- every sheet is skipped
+    with a `failure` row, "BULK-MARKER-UNREADABLE", and re-checked on the next
+    run. **PIPE-5
     (2026-10-12):** a force Manual Export raises the same marker for its run
     (its force-delete has the same read-then-delete window), and the
     STANDALONE DQE build (cdr-report's daily trigger, `runDailyDQEBuild_`)

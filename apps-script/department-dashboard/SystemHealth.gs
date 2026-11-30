@@ -49,6 +49,10 @@ var HEALTH_PIPELINE_SCAN_ROWS = 250;
 // it logs successes, so its latest row IS the truth. Keep this list in sync
 // with the failure-only names in INV-44.
 var HEALTH_FAILURE_ONLY_MAX_AGE_MS_ = 4 * 86400000;   // Fri -> Tue morning stays visible
+// F29 (cycle 261): the nightly historical sort check runs EVERY day (cdr-report,
+// ~3 AM); past this its latest row is two missed nights old, so the row says
+// STALE instead of repeating an old verdict as current.
+var HEALTH_HISTORICAL_SORT_MAX_AGE_MS_ = 2 * 86400000;
 var HEALTH_FAILURE_ONLY_STEPS_ = [
   'processIntegratedHistory:CDR:neon',
   'processIntegratedHistory:QCD:neon',
@@ -160,6 +164,11 @@ var HEALTH_DEFERRED_MAX_MS_ = 3 * 3600000;
 // Kept in step with cdr-report/sheetSpace.js's copies by cross-file-pins.
 var WORKBOOK_CELL_CAP_ = 10000000;
 var WORKBOOK_CELL_WARN_PCT_ = 80;
+// F30 (cycle 261): cdr-report's repair-backup workbook keeps the newest
+// HR_BACKUP_KEEP_ snapshots per sheet (sheetRepairs.js; cross-file-pins keeps
+// this copy equal), each a whole-grid copy -- so a full set of DQE snapshots
+// costs KEEP x DQE's ALLOCATED grid against that workbook's own 10M cap.
+var HEALTH_HR_BACKUP_KEEP_ = 6;
 // PROPS-1 (reflect 207-211): the dashboard's Script Properties store has a
 // 500 KB TOTAL quota shared by every key -- operator config, engine stamps
 // and the escalation outage snapshots (rows + threads, ~96 KB at their
@@ -542,13 +551,21 @@ function healthHistoricalSortRow_(add, ctx) {
       var hsSorted  = hsKeys.filter(function (k) { return !hsIsFail(k) && /^sorted/.test(String(hsLatest[k].notes || '')); });
       var hsSkipped = hsKeys.filter(function (k) { return !hsIsFail(k) && /^skipped/.test(String(hsLatest[k].notes || '')); });
       var hsNewest  = hsKeys.map(function (k) { return String(hsLatest[k].timestamp || ''); }).sort().pop() || '';
-      if (hsFailing.length) {
+      var hsAge = healthAgeMs_(hsNewest, Date.now());
+      if (hsAge != null && hsAge > HEALTH_HISTORICAL_SORT_MAX_AGE_MS_) {
+        add('pipeline', 'historical-sort', 'Nightly historical sort check', 'warn',
+          'stale: no run recorded for ' + Math.floor(hsAge / 86400000) + ' days (latest row ' + hsNewest + ')',
+          'The check runs every night, so this is a stopped trigger, HISTORICAL_SORT_ENABLED switched off in '
+          + 'the cdr-report project, or a run killed before it wrote its rows. The last verdict was: '
+          + (hsFailing.length ? hsFailing.length + ' sheet(s) failing' : 'no failures') + '. Re-install from CDR '
+          + 'Report → CDR Tools → Nightly Historical Sort Check (Operator State #61).');
+      } else if (hsFailing.length) {
         add('pipeline', 'historical-sort', 'Nightly historical sort check', 'warn',
           hsFailing.length + ' sheet(s) the check could not fix: '
             + hsFailing.map(function (k) { return hsName(k) + ' (' + hsHead(k) + ')'; }).join('; '),
           'A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → '
           + 'the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME '
-          + 'pointer (finish that backfill or delete the property, CRT-6); a "check threw" or bulk-path '
+          + 'pointer (finish that backfill or delete the property, CRT-6); BULK-MARKER-UNREADABLE (F28) and a "check threw" or bulk-path '
           + '"sort threw" row clears on the next clean nightly run. Latest row ' + hsNewest + '. Operator State #61.');
       } else if (hsSorted.length) {
         add('pipeline', 'historical-sort', 'Nightly historical sort check', 'warn',
@@ -1354,9 +1371,10 @@ function healthWorkbookCellsRow_(add) {
   // #62) because that project owns this workbook's maintenance.
   try {
     var wbSs = openSpreadsheet_();
-    var wbTotal = 0, wbWorst = null;
+    var wbTotal = 0, wbWorst = null, dqeAlloc = null;
     wbSs.getSheets().forEach(function (sh) {
       var alloc = sh.getMaxRows() * sh.getMaxColumns();
+      if (sh.getName() === SHEETS.HISTORICAL) dqeAlloc = alloc;   // F30
       var waste = alloc - (Math.max(0, sh.getLastRow()) * Math.max(0, sh.getLastColumn()));
       wbTotal += alloc;
       if (!wbWorst || waste > wbWorst.waste) wbWorst = { name: sh.getName(), waste: waste };
@@ -1377,6 +1395,25 @@ function healthWorkbookCellsRow_(add) {
       + 'as much as a full one, so the lever is usually trimming grids, not deleting rows. '
       + 'CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim '
       + '(Operator State #62).');
+    // F30: the repair-backup workbook (cdr-report, Operator State #59). The
+    // dashboard cannot open it (its id is a cdr-report property), but every
+    // snapshot is a copy of a grid it CAN measure: a full set of DQE
+    // snapshots is KEEP x DQE's allocated grid. Past the cap the KEEPth copy
+    // fails and every bulk repair apply refuses -- safe, but unforecast.
+    if (dqeAlloc != null) {
+      var hrSet = dqeAlloc * HEALTH_HR_BACKUP_KEEP_;
+      var hrPct = Math.round((hrSet / WORKBOOK_CELL_CAP_) * 100);
+      add('sheets', 'repair-backup-cells', 'Repair-backup workbook (forecast)',
+        hrPct >= WORKBOOK_CELL_WARN_PCT_ ? 'warn' : 'ok',
+        HEALTH_HR_BACKUP_KEEP_ + ' DQE snapshots = ' + hrSet + ' cells (' + hrPct + '% of its 10M cap)',
+        (hrPct >= 100
+          ? 'Over the cap: the next bulk repair that needs a DQE snapshot will fail to copy and refuse to apply. '
+          : (hrPct >= WORKBOOK_CELL_WARN_PCT_ ? 'Near the cap: a full set of DQE snapshots will not fit soon. ' : ''))
+        + 'Every bulk repair* apply copies the sheet into cdr-report\'s backup workbook first and keeps the newest '
+        + HEALTH_HR_BACKUP_KEEP_ + ' per sheet (whole-grid copies). Levers: trim DQE\'s empty grid (Operator State #62), '
+        + 'or start a fresh backup workbook by clearing HR_BACKUP_SS_ID in cdr-report (it self-creates; Operator State #59). '
+        + 'A forecast from DQE\'s grid -- the backup workbook itself is not read.');
+    }
   } catch (e) { add('sheets', 'workbook-cells', 'Workbook cell usage (10M cap)', 'warn', 'probe failed', String(e && e.message || e)); }
 }
 

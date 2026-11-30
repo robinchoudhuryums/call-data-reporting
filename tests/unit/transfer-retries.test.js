@@ -11,7 +11,7 @@ const { loadGas } = require('../harness/loadGas');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 const { rosterGrid } = require('../harness/fixtures');
 
-const dash = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'Data.gs', 'DeptConfig.gs', 'TransferRetries.gs'] });
+const dash = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'Data.gs', 'DeptConfig.gs', 'CompanyOverview.gs', 'TransferRetries.gs'] });   // F13: CompanyOverview.gs holds OVERVIEW_PARENT_OF
 const imp = loadGas({ project: 'cdr-import', files: ['buildDQEHistoricalData.js', 'inboundCalls.js', 'transferFilter.js'] });
 
 const BY_AGENT = { 'Daniel (Dishant) Sahani': ['CSR'], 'Camila (Cheshta) Bhutani': ['CSR'], 'Rhea Power': ['Power'],
@@ -494,4 +494,43 @@ test('Transfer retries prints its times in Central, through the journey drill\'s
   const lines = block.split('\n').filter(function (l) { return /c\.senderAt|c\.(?:first|second)\.t\b|c\.start\b/.test(l); });
   assert.equal(lines.length, 3, 'the three time prints (who answered, and each list\'s When cell)');
   lines.forEach(function (l) { assert.match(l, /trWhen_\(c\.(?:senderAt|first\.t \|\| c\.start)\)/, 'a stored time printed without the Central shift: ' + l.trim()); });
+});
+
+// ── F13 (cycle 261): ONE roster through BOTH sides' REAL department lookups ──
+// The PARITY test above hands each side an equivalent hand-built lookup, so it
+// could not see that the dashboard folds the SEED sub-queue edges (PAP->Sales,
+// Spanish->CSR, PAK->Power, getOverviewParentMap_) while cdr-import read Dept
+// Config rows only. Here the dashboard reads the roster through
+// buildDeptsByAgent_ + getOverviewParentMap_ and cdr-import through
+// tfRosterFromGrid_ + tfBounceLookups_ with its roster canonicalizer.
+test('F13: one roster, both REAL lookups -- the seed sub-queue edges and the canonical names agree', function () {
+  const grid = rosterGrid({ CSR: ['Daniel (Dishant) Sahani, 352'], Spanish: ['Sofia (Ana) Uno, 501', 'Luz Dos, 502'],
+                            Power: ['Rhea Power, 401', 'Omar Power, 402'] });
+  dash.state.props = { SPREADSHEET_ID: 'fake' };
+  dash.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': grid } });
+  dash.state.cache.clear();
+  const dfn = dash.call('trDeptsOfAgentFn_', dash.call('buildDeptsByAgent_'), dash.call('getOverviewParentMap_'));
+  imp.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': grid } });
+  const rc = imp.call('loadRosterCanonicalNames_', imp.state.spreadsheet);
+  const canon = (n) => imp.call('canonicalizeAgentNameWith_', rc, n);
+  const header = grid[0].slice(5).filter(Boolean);
+  const block = grid.slice(1).map((r) => r.slice(5, 5 + header.length));
+  const lk = imp.call('tfBounceLookups_', imp.call('tfRosterFromGrid_', header, block), [], canon);
+  // The seed edge: a Spanish rep is in CSR on both sides.
+  assert.deepEqual(plain(lk.deptsOfAgent('Luz Dos')), ['CSR']);
+  assert.deepEqual(plain(dfn('Luz Dos')), ['CSR']);
+  // The canonical fallback: the capture stores the roster name (PC-1), the
+  // diagnostic canonicalizes the raw 8x8 spelling -- the same department.
+  assert.deepEqual(plain(lk.deptsOfAgent('Sofia Ana Uno')), plain(dfn('Sofia (Ana) Uno')));
+  // A CSR agent trying two Spanish reps is NOT a case (same department);
+  // trying two Power reps is. Both sides read both journeys the same way.
+  const spanish = [ans('10:00:05', 'Daniel (Dishant) Sahani', 300), att('10:02:00', 'Sofia (Ana) Uno', { secs: 3 }), att('10:02:30', 'Luz Dos', { secs: 3 })];
+  const power = [ans('10:00:05', 'Daniel (Dishant) Sahani', 300), att('10:02:00', 'Rhea Power', { secs: 3 }), att('10:02:30', 'Omar Power', { secs: 3 })];
+  [spanish, power].forEach(function (j, i) {
+    const a = plain(imp.call('tfRetriesOfJourney_', j, lk.deptsOfAgent, null));
+    const b = plain(dash.call('trRetriesOfJourney_', j, dfn, null));
+    assert.deepEqual(b, a, 'journey #' + i);
+  });
+  assert.equal(plain(dash.call('trRetriesOfJourney_', spanish, dfn, null)).cases.length, 0, 'Spanish is part of CSR');
+  assert.equal(plain(dash.call('trRetriesOfJourney_', power, dfn, null)).cases.length, 1, 'the control journey is a case');
 });

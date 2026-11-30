@@ -1761,7 +1761,11 @@ function hsBulkInProgress_(ss, nowMs) {
     var ageMin = ((nowMs || Date.now()) - newest) / 60000;
     return { since: new Date(newest).toISOString(), ageMin: ageMin,
              fresh: ageMin <= HISTORICAL_SORT_BULK_MAX_AGE_MIN_ };
-  } catch (e) { return null; }
+  } catch (e) {
+    // F28 (cycle 261): FAIL CLOSED. This guard exists to keep a sort out of a
+    // force delete; an unreadable marker is "maybe running", never "not running".
+    return { error: String(e && e.message ? e.message : e) };
+  }
 }
 
 function historicalSortCheck_(opts) {
@@ -1780,7 +1784,13 @@ function historicalSortCheck_(opts) {
                   rows: null, inversions: 0, status: 'success', notes: '', ms: 0 };
     try {
       var mine = out.resumePending.filter(function (k) { return HISTORICAL_SORT_RESUME_SHEET_[k] === spec.sheet; });
-      if (bulk && bulk.fresh) {
+      if (bulk && bulk.error) {
+        entry.action = 'skipped';
+        entry.status = 'failure';
+        entry.notes = 'BULK-MARKER-UNREADABLE -- the cdr-import bulk marker could not be read (' + bulk.error
+          + '), so the sort is skipped rather than risk landing inside a force delete (CR-5). '
+          + 'Re-checks on the next run (Operator State #61)';
+      } else if (bulk && bulk.fresh) {
         entry.action = 'skipped';
         entry.notes = 'skipped -- the cdr-import bulk chain is running (marker set ' + bulk.since
           + '); its force path deletes rows by position, so a sort now could delete other dates (CR-5). '

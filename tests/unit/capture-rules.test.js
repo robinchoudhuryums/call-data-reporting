@@ -354,3 +354,37 @@ test('CAP-5: a backfill stopped by an unreachable Neon logs FAILURE; a time-budg
     assert.ok(!/\|\| stoppedEarly\) \? 'failure'/.test(src), f + ': a time-budget stop made progress and is not a failure');
   });
 });
+
+// ── F40 (cycle 261): the CDR Historical metrics engine credits agents by ROSTER
+// name and by every roster extension ─────────────────────────────────────────
+// calculateMetricsInMemory built its "active" set from the raw 8x8 names, so the
+// ~90% INV-24 orphan shape ("Roman Robin Paulose" for "Roman (Robin) Paulose")
+// had no row in CDR Historical Data (the Custom Report Builder's source, CR-9),
+// and a second extension in a roster cell was never mapped.
+test('F40: calculateMetricsInMemory canonicalizes active names and maps every roster extension', function () {
+  const m = loadGas({ project: 'cdr-import', files: ['autoImport.js', 'directCallMetrics.js', 'buildDQEHistoricalData.js'] });
+  const roster = [
+    ['Queue', 'Ext', '', '', '', 'CSR', 'Sales'],
+    ['A_Q_CSR', '900', '', '', '', 'Roman (Robin) Paulose, 301', 'Cara, 401, 405'],
+  ];
+  m.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': roster } });
+  const configSheet = m.state.spreadsheet.getSheetByName('DO NOT EDIT!');
+  // One answered inbound call per agent: K = the agent's extension, L = the
+  // agent's name as 8x8 spells it, I = the outside caller.
+  const leg = (cid, agentExt, agentName8x8) => {
+    const r = new Array(44).fill('');
+    r[0] = cid; r[1] = '1'; r[5] = 'Incoming'; r[6] = '0:01:00';
+    r[8] = '+15551230000'; r[9] = 'Outside Caller'; r[10] = agentExt; r[11] = agentName8x8;
+    r[13] = 'Ext'; r[16] = ''; r[23] = ''; r[25] = 'Answered'; r[43] = 'N/A';
+    return r;
+  };
+  const raw = [new Array(44).fill('header'),
+    leg('c1', '301', 'Roman Robin Paulose'),   // the un-parenthesized nickname
+    leg('c2', '405', 'Cara')];                 // Cara's SECOND extension
+  const res = m.call('calculateMetricsInMemory', raw, configSheet);
+  const names = Array.from(res.Agents.Names);
+  assert.deepEqual(names.slice().sort(), ['Cara', 'Roman (Robin) Paulose']);
+  const ijk = (n) => Array.from(res.Agents.IJK[names.indexOf(n)]);
+  assert.deepEqual(ijk('Roman (Robin) Paulose'), [1, 1, 0], 'one inbound call, answered');
+  assert.deepEqual(ijk('Cara'), [1, 1, 0], 'credited through her second extension');
+});

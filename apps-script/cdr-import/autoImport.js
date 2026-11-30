@@ -2067,6 +2067,11 @@ function calculateMetricsInMemory(rawDisplayData, configSheet) {
     }
   });
 
+  // F40 (cycle 261): INV-03 -- every digit-only token after the name is one of
+  // the agent's extensions, not just the first. The first token keeps its old
+  // last-row-wins mapping; a later token never displaces anyone's first.
+  const firstExt = new Set();
+  const extraExts = [];
   configRange.forEach(row => {
     row.forEach((cell, cIdx) => {
       const s = String(cell);
@@ -2078,6 +2083,9 @@ function calculateMetricsInMemory(rawDisplayData, configSheet) {
           const dept = deptHeaders[cIdx] || "Unassigned";
 
           extToAgent[ext] = { name, dept };
+          firstExt.add(ext);
+          p.slice(2).map(t => t.trim()).filter(t => /^\d+$/.test(t))
+            .forEach(t => extraExts.push({ ext: t, name, dept }));
           if (agentsByDept[dept] && !agentsByDept[dept].includes(name)) agentsByDept[dept].push(name);
 
           if (nameToDeptMap[name]) {
@@ -2089,6 +2097,8 @@ function calculateMetricsInMemory(rawDisplayData, configSheet) {
       }
     });
   });
+
+  extraExts.forEach(x => { if (!firstExt.has(x.ext) && !extToAgent[x.ext]) extToAgent[x.ext] = { name: x.name, dept: x.dept }; });
 
   const exclusions        = new Set();
   const queueExtensionSet = new Set();
@@ -2114,10 +2124,18 @@ function calculateMetricsInMemory(rawDisplayData, configSheet) {
   const deptPaths      = {};
   deptQueues.forEach(dq => deptPaths[dq.dept] = {});
 
+  // F40 (cycle 261): an agent is "active" by their ROSTER name. 8x8 often spells
+  // it differently (the ~90% INV-24 shape: "Roman Robin Paulose" for "Roman
+  // (Robin) Paulose"), and an uncanonicalized set left that agent with no row
+  // in CDR Historical Data at all. The same rule as the DQE build and the
+  // per-call capture (dcRosterCanonicalizer_: aliases, exact, unique strip /
+  // flatten match; identity when the roster cannot be read).
+  const canonName = (typeof dcRosterCanonicalizer_ === 'function')
+    ? dcRosterCanonicalizer_(configSheet) : function (n) { return n; };
   for (let i = 1; i < rawDisplayData.length; i++) {
     const rD = rawDisplayData[i];
-    if (rD[idx.COL_J_NAME]) activeNamesSet.add(clean(rD[idx.COL_J_NAME]));
-    if (rD[idx.COL_L_NAME]) activeNamesSet.add(clean(rD[idx.COL_L_NAME]));
+    if (rD[idx.COL_J_NAME]) activeNamesSet.add(canonName(clean(rD[idx.COL_J_NAME])));
+    if (rD[idx.COL_L_NAME]) activeNamesSet.add(canonName(clean(rD[idx.COL_L_NAME])));
   }
 
   const agentData = {};

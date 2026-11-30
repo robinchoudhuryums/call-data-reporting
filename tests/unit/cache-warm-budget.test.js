@@ -90,11 +90,13 @@ test('O-1: a run that warmed nothing and failed something records FAILED-ALL, ne
   try { h.call('warmReportCaches_'); } finally { Date.now = realNow; }
   assert.match(h.state.props.CACHE_WARM_LAST_RESULT, /^FAILED-ALL \(0 warmed, \d+ failed/);
   assert.ok(h.state.props.CACHE_WARM_LAST, 'still stamped');
-  // A PARTIAL failure stays ok -- the caches that did warm are real work.
+  // F31 (cycle 261): a PARTIAL failure is PARTIAL, not ok -- one of
+  // HEALTH_BAD_PREFIXES_, so the Health row warns; the detail still counts
+  // the caches that did warm.
   h.state.props = {};
   h.ctx.getCompanyOverview = function () { h.ctx.noteReportCache_('write'); };
   try { h.call('warmReportCaches_'); } finally { Date.now = realNow; }
-  assert.match(h.state.props.CACHE_WARM_LAST_RESULT, /^ok \(1 warmed, \d+ failed/);
+  assert.match(h.state.props.CACHE_WARM_LAST_RESULT, /^PARTIAL \(1 warmed, \d+ failed/);
 });
 
 // ENG-10 (broad-scan 2026-09-23, Batch 8): the all-dept Queue report modal

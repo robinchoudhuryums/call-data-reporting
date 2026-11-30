@@ -259,11 +259,14 @@ function warmReportCaches_() {
   // Health classifier paints an `ok` prefix green -- so a run in which EVERY
   // warm threw recorded "ok (0 warmed, 16 failed …)" and rendered healthy. A
   // run that warmed nothing while something failed is FAILED-ALL (the
-  // QueueReport / Digest rule); partial failures stay ok (the detail names
-  // them) because the caches that DID warm are real work.
+  // QueueReport / Digest rule).
   // DL-9: "nothing cached" now includes payloads served but NOT written -- a
   // run whose every payload was degraded left every cache cold, and said ok.
-  var warmPrefix = (warmed === 0 && already === 0 && (failed + uncached) > 0) ? 'FAILED-ALL' : 'ok';
+  // F31 (cycle 261): a run with SOME failures is PARTIAL, not ok -- the same
+  // warms can fail every morning while the row stays green; PARTIAL is one of
+  // HEALTH_BAD_PREFIXES_, so the Health row warns and names the count.
+  var warmPrefix = (warmed === 0 && already === 0 && (failed + uncached) > 0) ? 'FAILED-ALL'
+    : (failed > 0 ? 'PARTIAL' : 'ok');
   recordCacheWarm_(warmPrefix + ' (' + warmed + ' warmed'
     + (already ? ', ' + already + ' already cached' : '')
     + (uncached ? ', ' + uncached + ' served but not cached' : '')
