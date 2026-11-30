@@ -15,7 +15,7 @@ G2 | dashboard.html, script-7-admin.html | A section after "Run alerts": a "Chec
 Tests | digest-freshness-gate.test.js | Chosen recipients: only the chosen subscriber (case/space-insensitive), the marker left alone, a stranger refused with nobody emailed. getSendRecoveryInit: active subscribers only, claimed / failed / last outcome per cadence, the alerts and queue report fields, read-only (no property written), admin-only. Client: the plan's four outcomes and wording, the three verbs wired, the danger tone on a second copy.
 Bite-checks: 4 mutations, each turns its test red and is restored -- the stranger refusal, the chosen-only send, the active-subscriber filter, the plan's not-sent branch.
 
-TEST RESULTS: passed -- `node --test` (TZ=America/Chicago) 3,264 tests, 3,263 pass, 0 fail, 1 skipped; `check-duplicated-files.sh` clean; `npm run lint:gas` clean; `module-deps.mjs --check` up to date after `--write`; `npm run ci:ui` (CI=true) -- see the STATE entry for the result. No failures met on the way (two edit anchors matched twice and were re-anchored before any write).
+TEST RESULTS: passed -- `node --test` (TZ=America/Chicago) 3,264 tests, 3,263 pass, 0 fail, 1 skipped; `check-duplicated-files.sh` clean; `npm run lint:gas` clean; `module-deps.mjs --check` up to date after `--write`; `npm run ci:ui` (CI=true) all stages passed. No failures met on the way (two edit anchors matched twice and were re-anchored before any write).
 Regression scenarios: S29 (digests), S20 (alerts), the queue report's subscriber send -- NOT APPLICABLE here (live deployment); after the deploy, open Alerts → Re-send a missed email → Check sends.
 
 REGRESSION RISKS:
