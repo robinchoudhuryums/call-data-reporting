@@ -79,6 +79,14 @@ function getCallerLookup(req) {
     },
     calls: [],
   };
+  // G4 (cycle 261 E2): a call older than the journey horizon (NEON_RETENTION
+  // clears `journey` after journeyDays) arrives with no path and the page
+  // falls back to its entry -> final summary. Say where that starts, so an
+  // old call's short card reads as "path aged out", not "path was simple".
+  try {
+    const held = (typeof neonJourneyHeldFromIso_ === 'function') ? neonJourneyHeldFromIso_(null) : '';
+    if (held && from < held) out.meta.journeyHeldFrom = held;
+  } catch (eJh) { /* best-effort disclosure */ }
 
   const secret = PropertiesService.getScriptProperties().getProperty('HMAC_SECRET');
   if (!secret) {

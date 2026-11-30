@@ -373,10 +373,12 @@ test('RH-1: every dashboard reader of the stored journey discloses the horizon, 
   const REASON = {
     'AgentDay.gs': 'its fidelity tiers + meta.degradedReason state each horizon (6d design)',
     'AgentHome.gs': 'a missed ring\'s wait / ring time is left out, never guessed, where no journey is held',
-    'OutboundReport.gs': 'the journey reads are the editor-run research probes (#64 / #65), not a report',
+    'OutboundReport.gs': 'the journey reads are the editor-run research probes (#64 / #65 / #79), not a report',
     'NeonRetention.gs': 'the prune itself',
   };
-  const reads = /c\.journey|journey LIKE|journey::json|'c\.journey'|SELECT[^"\n]*\bjourney\b/;
+  // G4 (cycle 261 E2): + a row-level read of `.journey` -- a to_jsonb(row)
+  // reader (CallerLookup) names no journey column in its SQL and slipped past.
+  const reads = /c\.journey|journey LIKE|journey::json|'c\.journey'|SELECT[^"\n]*\bjourney\b|\b(?:r|row|rec|call)\.journey\b/;
   fs.readdirSync(DASH).filter(function (f) { return /\.gs$/.test(f); }).forEach(function (f) {
     const src = fs.readFileSync(path.join(DASH, f), 'utf8');
     if (!reads.test(src) || REASON[f]) return;
