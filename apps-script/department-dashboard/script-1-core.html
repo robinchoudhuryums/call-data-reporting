@@ -1218,7 +1218,10 @@
   var EXC_INCLUDE_ = false;
   var EXC_LAST_ = null;
   function excIncludeOn_() {
-    return EXC_INCLUDE_ === true && typeof USER !== 'undefined' && !!USER && USER.role === 'admin';
+    // F16: never inside a View-as preview -- a manager cannot include them, so
+    // the preview shows (and requests) the figures a manager sees; leaving the
+    // preview brings the admin's own setting back.
+    return EXC_INCLUDE_ === true && isAdminView_();
   }
   function excReq_(req) {
     if (req && excIncludeOn_()) req.includeExceptionDays = true;

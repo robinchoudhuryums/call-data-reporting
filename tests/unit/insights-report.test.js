@@ -755,7 +755,7 @@ test('P6: the client offers both metrics, formats seconds as m:ss and never mark
   assert.match(s8, /if \(INS_QUEUE_METRICS_\.indexOf\(metric\) === -1 \|\| metric === insQueueMetric\) return;/, 'an unknown metric is refused');
   assert.match(s8, /if \(INS_QUEUE_METRICS_\.indexOf\(insQueueMetric\) === -1\) insQueueMetric = 'abandonedPct';/, 'and a bad stored one falls back');
   assert.match(s8, /if \(INS_QUEUE_METRICS_\.indexOf\(prefs\.queueMetric\) !== -1\) \{/, 'a saved choice restores');
-  assert.match(s8, /!daily && !isPct && !isTime && \(labels \|\| \[\]\)\.length === teamMonths\.length/, 'an average or a maximum is not understated by a partial month');
+  assert.match(s8, /insPartialChartBits_\(\(!daily && !isPct && !isTime\)/, 'an average or a maximum is not understated by a partial month');
   const grab = function (name) {
     const at = s8.indexOf('function ' + name + '(');
     let depth = 0;

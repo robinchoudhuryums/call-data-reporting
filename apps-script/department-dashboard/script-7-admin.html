@@ -4296,7 +4296,7 @@
     // P9: suggestions.
     if ($('pd-suggest-btn')) $('pd-suggest-btn').addEventListener('click', pdSuggestLoad_);
     if ($('pd-suggest-all')) $('pd-suggest-all').addEventListener('click', pdSuggestMarkAll_);
-    if ($('pd-dept')) $('pd-dept').addEventListener('change', pdSuggestScope_);
+    if ($('pd-dept')) $('pd-dept').addEventListener('change', pdSuggestDeptChanged_);
     const sBody = $('pd-suggest-tbody');
     if (sBody) sBody.addEventListener('click', function (e) {
       const b = e.target && e.target.closest ? e.target.closest('button[data-pd-s]') : null;
@@ -4378,6 +4378,19 @@
   // getPartialDaySuggestions only SUGGESTS. "Use" fills the form above so the
   // admin still chooses the reason and presses Save; "Whole day" stores a
   // reviewed row (credit 1 -- not a mark) so the suggestion stays away.
+  // F20: suggestions belong to the department they were read for -- a change of
+  // department clears them, so "Mark all shown" can never mark another
+  // department's agents.
+  function pdSuggestDeptChanged_() {
+    const dept = ($('pd-dept') && $('pd-dept').value) || '';
+    if (PD_STATE_.suggest && PD_STATE_.suggestDept !== dept) {
+      PD_STATE_.suggest = null;
+      PD_STATE_.suggestDept = '';
+      pdSuggestRender_();
+      pdSuggestStatus_('', '');
+    }
+    pdSuggestScope_();
+  }
   function pdSuggestScope_() {
     const el = $('pd-suggest-scope');
     const dept = ($('pd-dept') && $('pd-dept').value) || '';
@@ -4466,6 +4479,11 @@
     const res = PD_STATE_.suggest;
     const open = (res && res.available) ? pdSuggestOpen_(res.suggestions, PD_STATE_.data) : [];
     if (!open.length) return;
+    const curDept = ($('pd-dept') && $('pd-dept').value) || '';
+    if (PD_STATE_.suggestDept && curDept !== PD_STATE_.suggestDept) {   // F20: belt and braces
+      pdSuggestStatus_('error', 'These suggestions are for ' + PD_STATE_.suggestDept + '. Press Suggest again for ' + curDept + '.');
+      return;
+    }
     const reason = ($('pd-reason') && $('pd-reason').value) || '';
     if (!reason) { pdSuggestStatus_('error', 'Choose a reason in the form above first.'); return; }
     dsConfirm_({
@@ -4562,11 +4580,29 @@
     }).join('');
   }
 
+  // F21: a failed open clears what the last successful open drew, so nothing
+  // stale reads as current, and offers a Retry (C2-7's adminInitError_).
+  function pdEditorClear_() {
+    PD_STATE_.data = null;
+    PD_STATE_.suggest = null;
+    PD_STATE_.suggestDept = '';
+    ['pd-table', 'pd-empty', 'pd-suggest-table', 'pd-reviewed', 'pd-unreadable'].forEach(function (id) {
+      const el = $(id); if (el) el.style.display = 'none';
+    });
+    ['pd-tbody', 'pd-suggest-tbody', 'pd-reviewed-tbody'].forEach(function (id) {
+      const el = $(id); if (el) el.innerHTML = '';
+    });
+    pdSuggestAllSync_(0);
+    pdSuggestStatus_('', '');
+  }
   function pdEditorLoad_() {
     pdEditorStatus_('', 'Loading…');
     google.script.run
       .withSuccessHandler(function (data) { pdEditorStatus_('', ''); pdEditorRender_(data); })
-      .withFailureHandler(function (err) { pdEditorStatus_('error', 'Could not load: ' + ((err && err.message) || err)); })
+      .withFailureHandler(function (err) {
+        pdEditorClear_();
+        adminInitError_('pd-status', err, pdEditorLoad_);   // C2-7
+      })
       .getPartialDaysInit();
   }
 

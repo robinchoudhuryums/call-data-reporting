@@ -3451,7 +3451,9 @@
     const showRings = rings.length > 0 && meta.tier !== 'full';
     if (tab === 'rings' && !showRings) tab = 'in';
     const direct = (data && data.direct) || [];
-    const showDirect = !!meta.directSource;   // AC-6: admins only (the server sends none otherwise)
+    // AC-6: admins only (the server sends none otherwise). F17: and not inside a
+    // View-as preview, where the real admin still receives it.
+    const showDirect = !!meta.directSource && isAdminView_();
     if (tab === 'direct' && !showDirect) tab = 'in';
     const rec = (data && data.reconcile) || {};
     const tier = adTierNote_(meta);
@@ -3584,7 +3586,12 @@
     if (!rows.length) { apClose_(false); return; }
     const idx = Math.min(AP_.idx, rows.length - 1);
     const win = apWindow_();
-    if (win.from !== AP_.from || win.to !== AP_.to) {
+    // F18: the panel's figures are narrowed to ONE department (AP_.dept, F29);
+    // after a department switch the same agent's row belongs to another, so
+    // the panel re-opens for it rather than keep the old department's strip.
+    const rowDept = rows[idx].getAttribute('data-dept')
+      || (typeof getRequestedDept === 'function' ? getRequestedDept() : '') || '';
+    if (win.from !== AP_.from || win.to !== AP_.to || rowDept !== AP_.dept) {
       const agent = AP_.agent;
       apClose_(false);
       apOpen_(agent, idx);

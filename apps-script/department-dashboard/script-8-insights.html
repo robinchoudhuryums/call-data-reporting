@@ -1923,6 +1923,22 @@
   // hollow, the axis tick reads "<label> (to date)", and the tooltip line
   // carries the pace. The data and the labels are untouched -- the point
   // drill parses the label (insTrendLabelToRange_).
+  /**
+   * PURE (F26). The partial-month marks for a series whose month labels are
+   * `labels`, taken from the team trend's marks (`teamPartial`, aligned to
+   * `teamLabels`) by matching LABEL. A label the team trend does not have
+   * makes the whole list unmarked -- an unmarked chart is safer than a wrong mark.
+   */
+  function insPartialByLabel_(labels, teamLabels, teamPartial) {
+    var idx = {};
+    (teamLabels || []).forEach(function (l, i) { idx[l] = i; });
+    var out = [];
+    for (var i = 0; i < (labels || []).length; i++) {
+      if (idx[labels[i]] == null) return [];
+      out.push((teamPartial || [])[idx[labels[i]]] || null);
+    }
+    return out;
+  }
   function insPartialChartBits_(partial) {
     var p = partial || [];
     var any = p.some(Boolean);
@@ -2604,7 +2620,8 @@
     ].join('');
 
     insRenderLengthWarning_(data.meta);
-    insRenderQueueHealth_(data.queueHealth);
+    insRenderQueueHealth_(data.queueHealth,
+      (data.meta && data.meta.department || '') + '|' + (data.meta && data.meta.from || '') + '|' + (data.meta && data.meta.to || ''));
     insDrawQhChart_(data);   // MD4: the section's own trend chart (fold-gated)
     // UX-1: the Outbound summary + Callbacks sections moved under the outbound
     // agent table and follow the PAGE's window (obViewSync_, script-5) -- an
@@ -3473,7 +3490,7 @@
       + '</div>';
   }
 
-  function insRenderQueueHealth_(qh) {
+  function insRenderQueueHealth_(qh, scopeKey) {
     const wrap = $('ins-queue-health');
     if (!wrap) return;
     // F8: a compute failure (qh.error) is shown as an explicit "unavailable"
@@ -3717,7 +3734,13 @@
         (isEmptyQ ? qhEmptyHtml : qhLiveHtml).push(html);
       });
       // The fold row. Open / closed lives on the tbody (.is-empty-open), which
-      // survives a re-render, so a viewer who opened it keeps it open.
+      // survives a re-render, so a viewer who opened it keeps it open -- for
+      // the SAME department and window. F25: a new department or window is a
+      // new list, so the fold starts closed again.
+      if (scopeKey != null && tbody._insQhFoldScope !== scopeKey) {
+        tbody.classList.remove('is-empty-open');
+        tbody._insQhFoldScope = scopeKey;
+      }
       let qhFoldRow = '';
       if (qhEmpty.length) {
         const emptyOpen = tbody.classList.contains('is-empty-open');
@@ -4923,11 +4946,13 @@
     // month on the monthly view. The queue trend is built over the same
     // INV-29 months as the team trend; the guard skips the marking if the
     // two ever disagree in length rather than mark the wrong point.
-    const teamMonths = (data.trendData && data.trendData.months) || [];
     // P6: an average and a maximum are not counts -- a partly covered month
     // does not understate them, so the time metrics are never marked.
-    const qPart = insPartialChartBits_((!daily && !isPct && !isTime && (labels || []).length === teamMonths.length)
-      ? insPartialForData_(data) : []);
+    // F26: each queue month is paired with the team month of the SAME label
+    // (both 'MMM, yy' from generateMonthList_), never by position, so a list
+    // clamped at one end cannot mark the month beside the partial one.
+    const qPart = insPartialChartBits_((!daily && !isPct && !isTime)
+      ? insPartialByLabel_(labels, (data.trendData && data.trendData.labels) || [], insPartialForData_(data)) : []);
     if (qPart.any) {
       datasets.forEach(function (ds) {
         const base = ds.borderColor;

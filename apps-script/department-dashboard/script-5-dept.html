@@ -522,7 +522,8 @@
     // Owner round 4: the raw call-ID chip + copy button are the ADMIN
     // verification workflow (paste into raw CDR search); managers only need
     // the journey drill, so non-admins get the "↳ path" button alone.
-    if (typeof USER !== 'undefined' && USER && USER.role !== 'admin') {
+    // F17: a View-as preview shows what the manager sees.
+    if (!isAdminView_()) {
       return pathBtn ? ' <span class="' + chipCls + '">' + pathBtn + '</span>' : '';
     }
     return ' <span class="' + chipCls + '">'
@@ -2166,7 +2167,9 @@
       const detail = $('dept-missed-detail'); if (detail) detail.style.display = 'none';
       return;
     }
-    const key = dept + '|' + from + '|' + to;
+    // F19: the admin's include switch is part of the request, so it is part of
+    // the key -- a fast toggle must not let the other mode's reply paint last.
+    const key = dept + '|' + from + '|' + to + '|' + (excIncludeOn_() ? 'x' : '');
     deptMissedReqKey = key;
     // R5 (owner): the section used to sit hidden/stale with NO indication
     // while its fetch ran (a cold fetch can take seconds), which read as

@@ -134,7 +134,11 @@
     if (from > to) { inboundSetError('Start date must be on or before end date.'); return; }
     inboundSetError('');
     const dept = $('inbound-dept') ? $('inbound-dept').value : '';
-    const gen = $('inbound-generate-btn'); const prev = gen.textContent;
+    // F22 (the CL-13 rule): the idle label is captured ONCE, so a run started
+    // while another is in flight cannot capture "Generating…" as the label.
+    const gen = $('inbound-generate-btn');
+    if (!gen.dataset.idleLabel) gen.dataset.idleLabel = gen.textContent;
+    const prev = gen.dataset.idleLabel;
     gen.disabled = true; gen.innerHTML = DS_EQ_HTML_ + 'Generating…';
     const __sig = reportSig_({ from: from, to: to, department: dept, exc: excIncludeOn_() });   // D1b key (+ EXC-2: the admin include switch)
     const __rtok = ++reportReqSeq_.inb;   // C-8: stale-response guard
@@ -1474,7 +1478,11 @@
     if (from > to) { directCallSetError('Start date must be on or before end date.'); return; }
     directCallSetError('');
     const dept = $('direct-call-dept') ? $('direct-call-dept').value : '';
-    const gen = $('direct-call-generate-btn'); const prev = gen.textContent;
+    // F22 (the CL-13 rule): the idle label is captured ONCE, so a run started
+    // while another is in flight cannot capture "Generating…" as the label.
+    const gen = $('direct-call-generate-btn');
+    if (!gen.dataset.idleLabel) gen.dataset.idleLabel = gen.textContent;
+    const prev = gen.dataset.idleLabel;
     gen.disabled = true; gen.innerHTML = DS_EQ_HTML_ + 'Generating…';
     const __rtok = ++reportReqSeq_.dir;   // C-8: stale-response guard
     google.script.run
