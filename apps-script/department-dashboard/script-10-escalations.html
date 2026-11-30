@@ -1802,6 +1802,13 @@
         + (history.length ? ' plus day-level outbound summaries' : '') + '.</div>';
     }
     if (history.length) html += clHistoryHtml_(history);
+    // RC-5: the day-level history is capped; say so rather than let the oldest
+    // dates read as "no activity".
+    if (meta.historyTruncated) {
+      html += '<div class="ds-note">Only the newest ' + fmtNumber(history.length) + ' day-level outbound summaries'
+        + (meta.historyBefore ? ' before ' + escapeHtml(meta.historyBefore) : '')
+        + ' are shown — earlier ones exist. Narrow the date range to see them.</div>';
+    }
     $('cl-call-list').innerHTML = html;
     clShowOnly_('cl-results');
   }

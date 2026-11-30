@@ -1649,7 +1649,7 @@
     return 'How outside callers reached the person: dialing their own direct number, or a company main line '
       + '(typing the extension at the phone menu, or routed there by the line).'
       + (compact ? ' Answered calls.' : '')
-      + (c.unsplit ? ' ' + fmtNumber(c.unsplit) + ' call' + (c.unsplit === 1 ? '' : 's') + ' in this window came before the split was recorded.' : '');
+      + (c.unsplit ? ' ' + fmtNumber(c.unsplit) + ' call' + (c.unsplit === 1 ? '' : 's') + ' in this window came before the split was recorded, or carry no dial-in number.' : '');
   }
   function directViaLineHtml_(via, compact) {
     if (!via) return '';

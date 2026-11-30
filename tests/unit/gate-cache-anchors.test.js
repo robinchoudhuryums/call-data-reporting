@@ -208,3 +208,29 @@ test('GCA-8: the three cache puts that skip past the size guard now say so', fun
   assert.equal(Array.from(h.state.cache.keys()).filter(function (k) { return /^qcdAll:/.test(k); }).length, 0);
   assert.ok(logs.some(function (l) { return /over the 100000-byte cache guard -- NOT cached/.test(l); }), logs.join(' | '));
 });
+
+// ── RC-3 / RC-4 (broad-scan 2026-11-24, scans F45 / F43): the Inbound readers ──
+test('RC-4: inboundCacheTtlFor_ holds a window that reaches past the per-call data on the 10-minute tier', function () {
+  const ib = loadGas({ files: ['Config.gs', 'Util.gs', 'InboundReport.gs'], capture: ['REPORT_CACHE_TTL_SECONDS', 'DEGRADED_CACHE_TTL_SECONDS'] });
+  const REPORT = ib.consts.REPORT_CACHE_TTL_SECONDS, DEG = ib.consts.DEGRADED_CACHE_TTL_SECONDS;
+  ib.ctx.getLatestDataDate = function () { return '2026-11-20'; };
+  const ttl = function (thr, to) { return ib.call('inboundCacheTtlFor_', thr, to); };
+  assert.equal(ttl('2026-11-19', '2026-11-20'), DEG, 'the window needs 11-20 and the calls stop at 11-19');
+  assert.equal(ttl('2026-11-20', '2026-11-20'), REPORT);
+  assert.equal(ttl('2026-11-19', '2026-11-10'), REPORT, 'a window whose days are all loaded keeps the full tier');
+  assert.equal(ttl('2026-11-19', '2026-11-25'), DEG, 'the DQE anchor bounds what a window can need');
+  ib.ctx.getLatestDataDate = function () { return '2026-11-18'; };
+  assert.equal(ttl('2026-11-18', '2026-11-25'), REPORT, 'nothing past the DQE anchor is expected yet');
+  assert.equal(ttl(null, '2026-11-20'), REPORT, 'an unreadable through-date keeps the old behaviour');
+});
+
+test('RC-3 / RC-4: the Inbound key carries the dial-in labels; all three readers cache by their data-through', function () {
+  const s = src('InboundReport.gs');
+  assert.match(s, /reportFreshnessTag_\(\) : 'na'\)\n\s*\+ \(\(typeof dcDialInLabelsTag_ === 'function'\) \? dcDialInLabelsTag_\(\) : ''\);/,
+    'getInboundReport\'s key carries the DIAL_IN_LABELS suffix (GCA-7)');
+  assert.match(s, /cache\.put\(cacheKey, JSON\.stringify\(data\), inboundCacheTtlFor_\(data\.meta\.dataThrough, scope\.to\)\)/);
+  assert.equal((s.match(/cache\.put\(cacheKey, JSON\.stringify\(out\), inboundCacheTtlFor_\(thr, scope\.to\)\)/g) || []).length, 2,
+    'the insurer daily drill and the heatmap');
+  assert.match(s, /'dataThrough', \(SELECT MAX\(call_date\)::text FROM inbound_calls\)/);
+  assert.match(s, /Inbound calls are loaded through ' \+ obj\.dataThrough \+ ', so the days after it in this window/);
+});

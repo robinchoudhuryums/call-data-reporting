@@ -158,14 +158,18 @@ test('end to end (admin): From / To labels, insurer names, the callback cue', ()
   });
 });
 
-test('end to end (manager): no insurer read at all; the line label still shows', () => {
+// RC-7 (owner ruling 2026-11-25, scan F15): insurer labels for manager-role and
+// up -- the Missed section already showed them to every manager of the dept.
+// (Until then this test pinned the opposite: no insurer read for a manager.)
+test('end to end (manager): the insurer labels show, as on the Missed section (RC-7); the line label still shows', () => {
   const { f, rec } = fresh({ email: 'm@x', role: 'manager', department: 'CSR', departments: ['CSR'] });
   const d = J(f.call('getAgentDay', { agentName: 'Ann Agent', date: '2026-10-15' }));
-  assert.ok(!rec.sql.some((s) => /insurance_numbers/.test(s)), 'the insurer join is not even run for a manager');
+  assert.ok(rec.sql.some((s) => /insurance_numbers/.test(s)), 'the insurer join runs for a manager');
   const in1 = d.inbound.filter((c) => c.callId === 'in-1')[0];
-  assert.deepEqual(in1.from, { kind: 'outside', insurer: null, line: 'Main CSR Line' });
+  assert.deepEqual(in1.from, { kind: 'outside', insurer: 'Acme Health', line: 'Main CSR Line' });
   const ob2 = d.outbound.filter((c) => c.callId === 'ob-2')[0];
-  assert.deepEqual(ob2.to, { kind: 'outside', insurer: null });
+  assert.deepEqual(ob2.to, { kind: 'outside', insurer: 'Acme Health' });
+  assert.ok(!d.direct || !(d.direct.rows || []).length, 'the direct-call list stays admin-only');
 });
 
 test('a failing label read costs the label, never the day', () => {

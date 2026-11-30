@@ -984,7 +984,7 @@ in the response.
 > attSec}` (`directCallObExt_`) and render as a small "+N to outside numbers"
 > line -- the Outbound view owns them. Storage is unchanged (both halves are
 > still captured), the missed-while-busy rule still counts every call, and the
-> direct-LINE figures (Overview, Insights) are inbound-only. `directCall:v7`.
+> direct-LINE figures (Overview, Insights) are inbound-only. `directCall:v8`.
 
 > **An extension AND the name on the leg (DCA-1, Operator State #83).**
 > Former employees stay on `DO NOT EDIT!` with their old extension, and 8x8
@@ -1072,7 +1072,7 @@ date's sheet rows as contiguous blocks rather than one `deleteRow` per row
 `direct-call-metrics.test.js` the block delete). Dashboard read
 surface: `DirectCallReport.gs::getDirectCallReport({from,to,department?})`
 (ONE json_build_object round-trip; answer rate EXCLUDES the busy
-carve-out; cached `directCall:v7` (D1: coverage-aware); R11-M `kpisPrior`/`deptsPrior` feed
+carve-out; cached `directCall:v8` (D1: coverage-aware); R11-M `kpisPrior`/`deptsPrior` feed
 the client delta chips). **D1 (2026-10-21): the report covers only days that
 exist** -- a coverage read first (`max(call_date)` + the dates with rows), the
 window CLAMPED to the last date with data (`meta.to`, the asked end in
@@ -1228,8 +1228,10 @@ outside name exists in the capture, so a label is: a STAFF member (an internal
 call's `origin_agent`, or the colleague an internal dial's journey reached --
 named ONLY when the name is exactly a roster name, INV-04, so a masked outside
 leg like `A.P.` can never print); the INSURER the number belongs to (a join to
-`insurance_numbers`, run for ADMINS only while the Inbound report is
-admin-gated -- pass `{ insurer: true }` for managers when that gate lifts); or
+`insurance_numbers`, run for managers and admins -- RC-7, owner ruling
+2026-11-25: the Missed section already showed the label to every manager of the
+dept, so the day view no longer keeps a stricter gate; the Inbound report keeps
+its own vetting gate, and the day view's direct-call list stays admin-only); or
 "outside" plus the company line it came in on (`DIAL_IN_LABELS`). An outbound
 row with no outside number and no colleague is `unknown`, never "internal" (a
 row whose number failed to hash looks the same). The CALLBACK cue is the

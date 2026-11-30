@@ -4328,7 +4328,7 @@ When something looks wrong, before assuming a code bug, check:
     stores, on each outside inbound row of Neon `direct_calls`, `via`
     (straight / menu / colleague -- #91's rule) and `dial_in` (the COMPANY
     number dialed, never the caller's; two idempotent ADD COLUMNs). The Direct
-    Calls report (`directCall:v7`), the Team Direct Calls card and the agent
+    Calls report (`directCall:v8`), the Team Direct Calls card and the agent
     panel's Direct tab call a call **"their direct line"** only when it arrived
     straight on a number that is NOT a main line; a menu step (the caller typed
     the extension -- no menu option routes to one person), or any call on a

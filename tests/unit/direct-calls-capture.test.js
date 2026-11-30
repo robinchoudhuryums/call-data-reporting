@@ -134,6 +134,8 @@ test('DID-3: outside callers are labelled their direct line / a main line / via 
     { call_id: 'D', direction: 'in', side: 'ext', call_start: '09:30:00', talk_sec: 30, outcome: 'answered', in_window: true, via: 'colleague', dial_in: '2145550102' },
     { call_id: 'E', direction: 'in', side: 'ext', call_start: '09:40:00', talk_sec: 30, outcome: 'answered', in_window: true },
     { call_id: 'F', direction: 'out', side: 'ext', call_start: '09:50:00', talk_sec: 30, outcome: 'connected', in_window: true },
+    // RC-2 (scan F44): straight, but 8x8 recorded no dial-in number -- unknown, never "their direct line".
+    { call_id: 'G', direction: 'in', side: 'ext', call_start: '09:55:00', talk_sec: 30, outcome: 'answered', in_window: true, via: 'straight', dial_in: null },
   ] };
   const d = J(dash.call('agentDayDirect_', cap, 'Anna', '2026-11-03'));
   assert.deepEqual(d.rows.map((r) => [r.callId, r.other, r.via]), [
@@ -143,7 +145,10 @@ test('DID-3: outside callers are labelled their direct line / a main line / via 
     ['D', 'Outside caller · via a colleague', 'colleague'],
     ['E', 'Outside caller', null],
     ['F', 'Outside number', null],
+    ['G', 'Outside caller', null],
   ]);
+  assert.equal(d.summary.in.outsideVia.unsplit, 2, 'E (before the split) and G (no dial-in) both count as not split');
+  assert.equal(d.summary.in.outsideVia.line, 1);
   const gs = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'AgentDay.gs'), 'utf8');
   assert.match(gs, /to_jsonb\(d\)->>'via' AS via, to_jsonb\(d\)->>'dial_in' AS dial_in/,
     'read through to_jsonb, so the list still loads before cdr-import adds the columns');

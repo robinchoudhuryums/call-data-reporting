@@ -225,3 +225,23 @@ test('S2C-6 sample tool: same threshold and wait rule; names what it did not cou
   assert.equal(t.byQueue['a_q_service (Service)'], 2);
   assert.equal(t.byQueue['a_q_other (NO DEPT)'], 1);
 });
+
+// RC-6 / RC-4 (broad-scan 2026-11-24, scans F46 / F43): what the Inbound
+// payload does not hold is said -- a capped breakdown, and days past the
+// per-call data's last loaded day.
+test('RC-6 / RC-4: a capped breakdown keeps its top rows and is flagged; a window past the data is noted', function () {
+  const many = [];
+  for (let i = 0; i < 51; i++) many.push({ label: 'Line ' + i, calls: i + 1, answered: 0, abandoned: 0 });
+  install(Object.assign({}, PAYLOAD, { byDialIn: many, dataThrough: '2026-06-14' }));
+  const r = JSON.parse(JSON.stringify(h.call('computeInboundReport_', DEPT)));
+  assert.equal(r.byDialIn.length, 50);
+  assert.equal(Math.min.apply(null, r.byDialIn.map(function (x) { return x.calls; })), 2, 'the smallest (1 call) is the one cut');
+  assert.deepEqual(r.meta.topTruncated, { byDialIn: true });
+  assert.ok(r.meta.retentionNotes.some(function (t) { return /The By advertised line table lists only its top 50 rows by calls/.test(t); }));
+  assert.equal(r.meta.dataThrough, '2026-06-14');
+  assert.ok(r.meta.retentionNotes.some(function (t) { return /Inbound calls are loaded through 2026-06-14/.test(t); }),
+    'the window runs to 06-16, past the loaded data');
+  const f = install(PAYLOAD);
+  h.call('computeInboundReport_', DEPT);
+  assert.match(f.cap.sqls.join('\n'), /ORDER BY calls DESC LIMIT 51\) t\)/, 'one row past the cap is read');
+});
