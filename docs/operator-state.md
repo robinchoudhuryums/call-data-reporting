@@ -4523,7 +4523,12 @@ When something looks wrong, before assuming a code bug, check:
     where a caller's phone number can be shown; everywhere else a caller is a
     hash. The owner approved it on five terms, all enforced on the server
     (`CallbackWorklist.gs`):
-    **(1) Who.** Admins. A manager only for their OWN department, only while
+    **(1) Who.** Admins. A manager only for their OWN department(s) -- a
+    multi-department manager for each of theirs, and an all-departments
+    manager (Access Control department `ALL`) for EVERY department, company
+    view included, because the shared outbound resolver gives that role the
+    admin-style scope on every outbound surface (F24, cycle 261: decide
+    before the #63 release whether that breadth is wanted here) -- only while
     `CALLBACK_NUMBERS_MANAGERS` is exactly `true` (default: unset = off; flip
     it with the page's "Allow managers" button, which asks first), AND only
     once the outbound views are released to managers (#63) -- until then a

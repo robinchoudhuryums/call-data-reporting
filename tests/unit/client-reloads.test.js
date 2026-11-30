@@ -276,6 +276,7 @@ test('CCX-2: the Insights roster is asked for once per (dept, window) while that
     rosterLoaderShowLoading_: function () {},
     insRenderAgentList: function () { rendered++; },
     dsFrostHide_: function () {}, insShowForm: function () {}, escapeHtml: String,
+    excReq_: function (r) { return r; },   // FO-261-5: the picker init sends the include switch
   });
   vm.runInContext("var insLastRoster = { dept: null, agents: [], rangeKey: '' }; var insRosterReqSeq_ = 0; var insRosterInFlight_ = null;"
     + ' var insLauncherAutoRun_ = false, insAutoRunPending_ = false, insScrollPending_ = null;\n'

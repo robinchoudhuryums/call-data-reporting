@@ -397,3 +397,44 @@ test('the client\'s working-day test skips an ALL-department exception day, as t
   assert.match(code, /tmpl\.exceptionDaysJson = JSON\.stringify\(exceptionDates\)/);
   assert.match(code, /getExceptionDays_\(\)\.filter\(function \(d\) \{ return !d\.depts\.length; \}\)/);
 });
+
+// ── FO-261-5 (cycle 261): the picker init honours the ADMIN's include switch ──
+// PE-2 (F9) left exception days out of the IR / Insights picker; with an
+// admin's "include them" view on, the report body counts the day, so the
+// picker must list an agent active only that day too. A manager's flag is
+// still ignored (setExceptionIncludeFromReq_).
+const hi = loadGas({
+  files: ['Config.gs', 'Util.gs', 'Auth.gs', 'CompanyOverview.gs', 'QCDReport.gs',
+          'DeptConfig.gs', 'Data.gs', 'NeonRead.gs', 'ExceptionDays.gs', 'IndividualReport.gs'],
+});
+test('FO-261-5: the picker lists an outage-only agent for an admin who includes exception days, never for a manager', function () {
+  const dqe = [
+    dqeRow({ date: '2026-09-18', agent: 'Anna', ext: '501', rung: 5, answered: 5, missed: 0 }),
+    dqeRow({ date: '2026-09-21', agent: 'Ben', ext: '501', rung: 9, answered: 1, missed: 8 }),
+  ];
+  const run = function (email, include) {
+    hi.state.props = { SPREADSHEET_ID: 'fake', ADMIN_EMAILS: 'admin@x.com' };
+    hi.state.userEmail = email;
+    hi.state.spreadsheet = makeFakeSpreadsheet({ sheets: {
+      'DO NOT EDIT!': ROSTER, 'DQE Historical Data': dqeSheet(dqe),
+      'Exception Days': [hi.consts && hi.consts.EXCEPTION_DAYS_HEADERS ? hi.consts.EXCEPTION_DAYS_HEADERS.slice() : ['Date', 'Departments', 'Reason', 'Active', 'Added By', 'Added At'],
+        ['2026-09-21', '', '8x8 outage', 'TRUE', 'a', '']],
+      'Access Control': [['Email', 'Department', 'Role'], ['mgr@x.com', 'Alpha', 'manager']],
+    } });
+    hi.state.cache.clear();
+    const req = { department: 'Alpha', from: '2026-09-18', to: '2026-09-22' };
+    if (include) req.includeExceptionDays = true;
+    return J(hi.call('getIndividualReportInit', req)).activeAgents;
+  };
+  assert.deepEqual(run('admin@x.com', false), ['Anna'], 'left out by default (PE-2)');
+  assert.deepEqual(run('admin@x.com', true), ['Anna', 'Ben'], 'an admin who includes them sees Ben');
+  assert.deepEqual(run('mgr@x.com', true), ['Anna'], 'a manager\'s flag is ignored');
+  // The client sends the switch on every picker init (excReq_ adds it only for an admin, never in a preview).
+  const fs = require('fs');
+  const path = require('path');
+  const dir = path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
+  const s6 = fs.readFileSync(path.join(dir, 'script-6-ir.html'), 'utf8');
+  const s8 = fs.readFileSync(path.join(dir, 'script-8-insights.html'), 'utf8');
+  assert.equal((s6.match(/getIndividualReportInit\(excReq_\(\{ department: dept, from: from, to: to \}\)\)/g) || []).length, 2);
+  assert.equal((s8.match(/getInsightsReportInit\(excReq_\(\{ department: dept, from: from, to: to \}\)\)/g) || []).length, 2);
+});

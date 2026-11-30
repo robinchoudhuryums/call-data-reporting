@@ -2229,8 +2229,8 @@ INV-68 | Daily Neon writers: inline size-packed literals, the bound insert as fa
 INV-69 | A Neon retention floor must exceed the longest dashboard read window over that table | Subsystem: Department Dashboard
 INV-70 | A digest send waits for its window's data on the ACTIVE read source; one retry that replaces, never stacks | Subsystem: Department Dashboard
 INV-71 | The force-path date delete reads only the date column and removes contiguous blocks; it never rewrites a whole historical sheet | Subsystem: CDR Import
-INV-72 | A REMOVED escalation copy is read-only to every write verb | Subsystem: Department Dashboard
-INV-73 | A linked escalation group holds at most ONE copy per department, enforced by the verbs AND a partial unique index | Subsystem: Department Dashboard
+INV-72 | A REMOVED escalation copy is read-only to every per-copy write verb; the shared-field edit and delete-all reach it on purpose | Subsystem: Department Dashboard
+INV-73 | A linked escalation group holds at most ONE copy per department, enforced by the link / move verbs AND a partial unique index (which also covers removed rows) | Subsystem: Department Dashboard
 INV-74 | A linked group's thread is readable only through a copy the viewer can access -- live and in the offline snapshot | Subsystem: Department Dashboard
 INV-75 | ALL-manager dept email is opt-in; the admin copy is a separate [Copy] message, never a BCC | Subsystem: Department Dashboard + CDR Reporting Tools
 

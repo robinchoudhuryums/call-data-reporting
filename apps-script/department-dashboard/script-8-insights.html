@@ -1231,7 +1231,7 @@
         const insRetry = $('ins-roster-retry');
         if (insRetry) insRetry.addEventListener('click', function () { insEnsureRoster(); });
       })
-      .getInsightsReportInit({ department: dept, from: from, to: to });
+      .getInsightsReportInit(excReq_({ department: dept, from: from, to: to }));   // FO-261-5
   }
   function insScheduleActiveRefetch_() {
     if (insActiveFetchTimer) clearTimeout(insActiveFetchTimer);
@@ -1256,7 +1256,7 @@
           insUpdateGenerate();
         })
         .withFailureHandler(function () { /* keep existing grouping */ })
-        .getInsightsReportInit({ department: dept, from: from, to: to });
+        .getInsightsReportInit(excReq_({ department: dept, from: from, to: to }));   // FO-261-5
     }, 350);
   }
   function insRenderAgentList() {

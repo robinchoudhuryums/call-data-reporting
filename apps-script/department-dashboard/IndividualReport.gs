@@ -80,6 +80,10 @@ function getIndividualReportInit(req) {
   const dept = String((req && req.department) || '').trim();
   if (!dept) throw new Error('Department is required.');
   assertDeptAccess_(user, dept);
+  // FO-261-5 (cycle 261): the picker's active list honours an ADMIN's "include
+  // exception days" switch, as the report body does (PE-2 applies the step to
+  // the picker) -- before computeActiveAgentsInRange_ builds its cache key.
+  setExceptionIncludeFromReq_(req);
 
   const roster = getRosterForDepartment_(dept);
   const tz = TZ;
