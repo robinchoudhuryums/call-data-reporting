@@ -15,7 +15,7 @@ ST2 | tests/unit/reader-contracts.test.js | `CONTRACTS`: 34 entry points across 
 Tests | caller-lookup.test.js | G4: the REAL getCallerLookup names the horizon when its window reaches before it, not when it is inside, not when no prune is armed; the client note's wiring.
 Bite-checks: G4 server (the test AND the widened sweep both go red), G4 client; ST2 mismatch (removing setExceptionIncludeFromReq_ from the picker init fails its "honoured" contract) and ST2 completeness (a new public function naming inbound_calls with no contract fails). Each restored.
 
-TEST RESULTS: passed -- `node --test` (TZ=America/Chicago) 3,261 tests, 3,260 pass, 0 fail, 1 skipped; `check-duplicated-files.sh` clean; `npm run lint:gas` clean; `module-deps.mjs --check` up to date after `--write`; claude-md-split green (the new suite is in tests/README.md); `npm run ci:ui` (CI=true) -- see the STATE entry for the result. No failures met on the way.
+TEST RESULTS: passed -- `node --test` (TZ=America/Chicago) 3,261 tests, 3,260 pass, 0 fail, 1 skipped; `check-duplicated-files.sh` clean; `npm run lint:gas` clean; `module-deps.mjs --check` up to date after `--write`; claude-md-split green (the new suite is in tests/README.md); `npm run ci:ui` (CI=true) all stages passed. No failures met on the way.
 Regression scenarios: Caller Lookup on a number with calls older than the journey horizon (NEON_RETENTION armed) -- NOT APPLICABLE here (live deployment).
 
 REGRESSION RISKS:
