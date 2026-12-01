@@ -345,9 +345,9 @@ test('F20: the brief quotes callbacks ONLY for the window on screen', function (
   assert.equal(cbFor(store, null), null, 'no current window -> nothing');
   assert.equal(cbFor({ key: 'k', data: null }, 'k'), null);
   const brief = bodyOf(F, 'insRenderBrief_');
-  assert.match(brief, /insBriefCallbackFor_\(INS_CB_, cbw \? \[cbw\.department, cbw\.from, cbw\.to\]\.join\('\|'\) : null\)/,
+  assert.match(brief, /insBriefCallbackFor_\(INS_CB_, cbw \? \[cbw\.department, cbw\.from, cbw\.to\]\.join\('\|'\) \+ excPageKey_\(\) : null\)/,
     'the key is built exactly as insCbSync_ builds INS_CB_.key');
-  assert.match(bodyOf(F, 'insCbSync_'), /var key = \[w\.department, w\.from, w\.to\]\.join\('\|'\);/);
+  assert.match(bodyOf(F, 'insCbSync_'), /var key = \[w\.department, w\.from, w\.to\]\.join\('\|'\) \+ excPageKey_\(\);/);
   // Step 3: the row is updated IN PLACE -- a rebuild would move the sections
   // and take the focus off a row the user just opened.
   assert.match(bodyOf(F, 'insCbRender_'), /insBriefRowFromHead_\('callbacks'\)/, 'a callbacks load updates its brief row');

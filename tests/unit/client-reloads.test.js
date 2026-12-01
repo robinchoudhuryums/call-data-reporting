@@ -471,6 +471,7 @@ test('CCX-6: a failed or unavailable Callbacks load shows a Retry that clears th
     insCbWindow_: function () { return { department: 'CSR', from: '2026-11-01', to: '2026-11-05' }; },
     insCbFetch_: function (w, key) { state.fetched.push(key); },
     insCbSync_: function () { state.synced++; },
+    excPageKey_: function () { return ''; },   // FO-261-9
   });
   vm.runInContext("var INS_CB_ = { key: 'CSR|2026-11-01|2026-11-05', seq: 0, data: null, error: 'Neon down', loadingKey: null };\n"
     + extractFn(ins, 'insCbState_') + '\n' + extractFn(ins, 'insCbRetry_'), ctx);

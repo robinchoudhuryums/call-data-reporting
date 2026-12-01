@@ -3858,9 +3858,14 @@ When something looks wrong, before assuming a code bug, check:
     drill; and the five report emails (My Department, Inbound, Insights,
     Outbound, an agent's Individual Report) carry the note in their own text.
     The callback, direct-line and Overview sections say which days THEIR
-    figures leave out ("... These callback figures exclude it."), because
-    they do not follow the admin "Include them" switch; the heatmap and the
-    insurer drill do follow it. Cached reports re-key on deploy (`inbound:v18`,
+    figures leave out ("... These callback figures exclude it."); the heatmap
+    and the insurer drill follow the admin "Include them" switch, and since
+    FO-261-9 (2026-12-01) so do the outbound report, its callback /
+    direct-line sections and drills, and the department-day abandons drill
+    -- everywhere EXCEPT on the Overview, which has no switch. The report
+    emails and the all-department queue report never include them (an email
+    has no admin view to compare; the queue report shows no exception-day
+    note, so including there would change its figures unannounced -- FO-261-13). Cached reports re-key on deploy (`inbound:v18`,
     `inboundHeatmap:v5`, `outboundReport:v12`, `outboundDirect:v6`). **Still
     not covered:** the callbacks alert reason's own miss list (#78 -- it
     already skips the day as a workday), the admin-only Outbound report's

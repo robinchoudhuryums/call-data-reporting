@@ -296,6 +296,8 @@ function obStripForViewer_(payload, user) {
 
 function getOutboundReport(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
 
   const cache = CacheService.getScriptCache();
   // B1/DATA-3: + the roster (the DL-5 pattern, as outboundDirect / deptOutbound
@@ -1811,6 +1813,8 @@ function obEpNewestFirst_(a, b) {
  */
 function getOutboundUncalled(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   const out = {
     meta: {
       from: scope.from, to: scope.to, available: true,
@@ -1914,6 +1918,8 @@ var OUTBOUND_CALLED_BACK_MAX = 200;
  */
 function getOutboundCalledBack(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   const out = {
     meta: {
       from: scope.from, to: scope.to, available: true,
@@ -2471,6 +2477,8 @@ function obDirectCounts_(rows, homesOf) {
  */
 function getOutboundDirectCallbacks(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   assertReportRangeCap_(scope.from, scope.to);   // SEC-1
   const cache = CacheService.getScriptCache();
   const rosterTag = scope.companyView
@@ -2550,6 +2558,8 @@ function getOutboundDirectCallbacks(req) {
  */
 function getOutboundDirectRepeats(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   assertReportRangeCap_(scope.from, scope.to);   // SEC-1
   // DL-R1 (owner 2026-10-28): the same list for ONE line owner -- the person
   // row's drill -- with every unreturned caller (1+ attempts), not only the

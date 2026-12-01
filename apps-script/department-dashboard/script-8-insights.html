@@ -2164,7 +2164,7 @@
       rows.push({ key: 'outbound', tier: 'grey', text: insBriefRowText_(obHead ? obHead.textContent : '', 'Outbound') });
       var cbw = (typeof insCbWindow_ === 'function') ? insCbWindow_() : null;
       var cb = (typeof INS_CB_ !== 'undefined')
-        ? insBriefCallbackFor_(INS_CB_, cbw ? [cbw.department, cbw.from, cbw.to].join('|') : null) : null;   // F20
+        ? insBriefCallbackFor_(INS_CB_, cbw ? [cbw.department, cbw.from, cbw.to].join('|') + excPageKey_() : null) : null;   // F20
       rows.push({ key: 'callbacks', tier: 'grey',
         text: cb ? 'Callbacks: ' + insCbHeadText_(cb) : 'Callbacks for abandoned callers' });
     }
@@ -3167,7 +3167,7 @@
     var allowed = (typeof obAllowed_ === 'function') && obAllowed_();
     if (!w || !allowed) { fold.style.display = 'none'; clearTimeout(INS_CB_PREFETCH_T_); return; }
     fold.style.display = '';
-    var key = [w.department, w.from, w.to].join('|');
+    var key = [w.department, w.from, w.to].join('|') + excPageKey_();   // FO-261-9
     var head = $('ins-cb-fold-head');
     if (key !== INS_CB_.key) {
       // A new window / dept: drop the held payload and orphan any fetch or
@@ -3230,7 +3230,7 @@
         insCbState_('Callbacks could not be loaded: ' + INS_CB_.error, true);
         insCbScrollIfPending_();
       })
-      .getOutboundReport(w);
+      .getOutboundReport(excReqPage_(Object.assign({}, w)));   // FO-261-9
   }
 
   // CCX-6 (broad-scan 2026-11-09): `retry` adds a Retry button. A failed load
@@ -3256,7 +3256,7 @@
   function insCbRetry_() {
     var w = insCbWindow_();
     if (!w) return;
-    var key = [w.department, w.from, w.to].join('|');
+    var key = [w.department, w.from, w.to].join('|') + excPageKey_();   // FO-261-9
     INS_CB_.error = null;
     INS_CB_.data = null;
     if (key !== INS_CB_.key) { insCbSync_(); return; }   // the window moved meanwhile: the sync owns it
@@ -4130,7 +4130,7 @@
         if (el) el.innerHTML = heatCellDetailHtml_(resp, 'Abandoned calls — ' + iso);
       })
       .withFailureHandler(function (err) { failInto('inbound', err); })
-      .getDeptDayAbandons({ department: dept, date: iso });
+      .getDeptDayAbandons(excReq_({ department: dept, date: iso }));   // FO-261-9: as the missed lens beside it
   }
 
   // Violation-date drill: open the collapsed Daily breakdown, scroll the

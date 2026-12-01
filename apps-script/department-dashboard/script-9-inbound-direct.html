@@ -2758,7 +2758,7 @@
     const fold = $(prefix + '-fold');
     if (!fold || !req) return;
     const v = obDlView_(prefix);
-    const key = (req.department || '') + '|' + req.from + '|' + req.to;
+    const key = (req.department || '') + '|' + req.from + '|' + req.to + excPageKey_();   // FO-261-9
     const prefetchMs = (opts && opts.prefetchMs) || 0;
     if (key !== v.key) {
       v.key = key; v.data = null; v.inFlight = false;
@@ -2800,7 +2800,7 @@
         obDlState_(prefix, 'Direct-line callbacks could not be loaded: '
           + ((err && err.message) ? err.message : String(err)));
       })
-      .getOutboundDirectCallbacks({ from: req.from, to: req.to, department: req.department || '' });
+      .getOutboundDirectCallbacks(excReqPage_({ from: req.from, to: req.to, department: req.department || '' }));   // FO-261-9
   }
   // DL-R2 (owner 2026-10-28; replaces CE-3's two tile rows): the Direct lines
   // SUMMARY -- the unreturned count as the headline, one bar per hours group
@@ -3054,8 +3054,8 @@
           delete list.dataset.loaded;
           list.innerHTML = '<div class="al-hint">Could not load: ' + escapeHtml(err && err.message ? err.message : String(err)) + '</div>';
         })
-        .getOutboundDirectRepeats({ from: meta.from, to: meta.to,
-          department: meta.companyView ? '' : (meta.department || ''), owner: pb.getAttribute('data-owner') || '', minAttempts: 1 });
+        .getOutboundDirectRepeats(excReqPage_({ from: meta.from, to: meta.to,   // FO-261-9
+          department: meta.companyView ? '' : (meta.department || ''), owner: pb.getAttribute('data-owner') || '', minAttempts: 1 }));
     });
   }
   function obDlRender_(prefix, data) {
@@ -3229,8 +3229,8 @@
         btn.disabled = false; btn.textContent = prev;
         if (status) status.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
       })
-      .getOutboundDirectRepeats({ from: meta.from, to: meta.to,
-        department: meta.companyView ? '' : (meta.department || '') });
+      .getOutboundDirectRepeats(excReqPage_({ from: meta.from, to: meta.to,   // FO-261-9
+        department: meta.companyView ? '' : (meta.department || '') }));
   }
 
   // The called-back drill: the not-called-back drill's pattern exactly (its
@@ -3274,8 +3274,8 @@
         btn.disabled = false; btn.textContent = prev;
         if (status) status.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
       })
-      .getOutboundCalledBack({ from: meta.from, to: meta.to,
-        department: meta.companyView ? '' : (meta.department || '') });
+      .getOutboundCalledBack(excReqPage_({ from: meta.from, to: meta.to,   // FO-261-9
+        department: meta.companyView ? '' : (meta.department || '') }));
   }
 
   // v2: the not-called-back drill. Since CE-2 its rows come grouped by
@@ -3329,8 +3329,8 @@
         btn.disabled = false; btn.textContent = prev;
         if (status) status.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
       })
-      .getOutboundUncalled({ from: meta.from, to: meta.to,
-        department: meta.companyView ? '' : (meta.department || '') });
+      .getOutboundUncalled(excReqPage_({ from: meta.from, to: meta.to,   // FO-261-9
+        department: meta.companyView ? '' : (meta.department || '') }));
   }
 
   function outboundDownloadCsv_(data, cbDeptSort) {

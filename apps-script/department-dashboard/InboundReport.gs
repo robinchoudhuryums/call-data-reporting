@@ -3112,6 +3112,8 @@ function getDeptDayAbandons(req) {
   req = req || {};
   const user = resolveUser_(Session.getActiveUser().getEmail());
   assertManagerOrAdmin_(user);   // AC-3: allowlist, never a bare role-none check
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   const date = String(req.date || '').trim();
   if (!isIsoDate_(date)) throw new Error('date must be YYYY-MM-DD.');
 

@@ -111,15 +111,15 @@ const CONTRACTS = {
   'InboundReport.gs::getInboundInsurerDaily': { cap: 'own:INBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
   'InboundReport.gs::getInboundHeatmap':      { cap: 'own:INBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
   'InboundReport.gs::getInboundHeatmapCell':  { cap: 'own:INBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'none' },
-  'InboundReport.gs::getDeptDayAbandons':     { cap: 'none:one department-day', exceptions: 'applied', include: 'not read', journey: 'none', cache: 'none' },
+  'InboundReport.gs::getDeptDayAbandons':     { cap: 'none:one department-day', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'none' },
   'InboundReport.gs::getCallJourney':         { cap: 'none:one call', exceptions: 'marked', include: 'not read', journey: 'disclosed', cache: 'none' },
   'DirectCallReport.gs::getDirectCallReport': { cap: 'own:DIRECT_CALL_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
-  'OutboundReport.gs::getOutboundReport':     { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'not read', journey: 'none', cache: '6h+degraded' },
+  'OutboundReport.gs::getOutboundReport':     { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
   'OutboundReport.gs::sendOutboundReportEmail': { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'not read', journey: 'none', cache: 'none' },
-  'OutboundReport.gs::getOutboundUncalled':   { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'not read', journey: 'none', cache: 'none' },
-  'OutboundReport.gs::getOutboundCalledBack': { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'not read', journey: 'none', cache: 'none' },
-  'OutboundReport.gs::getOutboundDirectCallbacks': { cap: 'report', exceptions: 'applied', include: 'not read', journey: 'none', cache: '6h+degraded' },
-  'OutboundReport.gs::getOutboundDirectRepeats': { cap: 'report', exceptions: 'applied', include: 'not read', journey: 'none', cache: 'none' },
+  'OutboundReport.gs::getOutboundUncalled':   { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'none' },
+  'OutboundReport.gs::getOutboundCalledBack': { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'none' },
+  'OutboundReport.gs::getOutboundDirectCallbacks': { cap: 'report', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
+  'OutboundReport.gs::getOutboundDirectRepeats': { cap: 'report', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'none' },
   'OutboundReport.gs::getDeptOutboundSummary': { cap: 'report', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
   'CallerLookup.gs::getCallerLookup':         { cap: 'own:CALLER_LOOKUP_MAX_RANGE_DAYS', exceptions: 'marked', include: 'not read', journey: 'disclosed', cache: 'none' },
   // Admin pages over the per-call data.
@@ -202,6 +202,6 @@ test('ST2: the checker bites -- a contract that overstates the code is caught', 
   assert.ok(check('TransferRetries.gs::getTransferRetries', Object.assign({}, CONTRACTS['TransferRetries.gs::getTransferRetries'], { exceptions: 'applied' })).length);
   assert.ok(check('AgentDay.gs::getAgentDayStrip', Object.assign({}, CONTRACTS['AgentDay.gs::getAgentDayStrip'], { journey: 'disclosed' })).length);
   assert.ok(check('Data.gs::getDepartmentSummary', Object.assign({}, CONTRACTS['Data.gs::getDepartmentSummary'], { cache: 'none' })).length);
-  assert.ok(check('OutboundReport.gs::getOutboundReport', Object.assign({}, CONTRACTS['OutboundReport.gs::getOutboundReport'], { include: 'honoured' })).length);
+  assert.ok(check('QCDReport.gs::getQcdAllDepartments', Object.assign({}, CONTRACTS['QCDReport.gs::getQcdAllDepartments'], { include: 'honoured' })).length);
   assert.ok(check('InboundReport.gs::getInboundReport', Object.assign({}, CONTRACTS['InboundReport.gs::getInboundReport'], { cap: 'report' })).length);
 });

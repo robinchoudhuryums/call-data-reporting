@@ -1227,6 +1227,17 @@
     if (req && excIncludeOn_()) req.includeExceptionDays = true;
     return req;
   }
+  // FO-261-9: the same, for a block or drill that can also sit on the
+  // OVERVIEW -- which has no include switch and whose tiles always leave
+  // exception days out, so nothing opened there includes them.
+  function excReqPage_(req) {
+    if (document.body && document.body.getAttribute('data-page') === 'overview') return req;
+    return excReq_(req);
+  }
+  /** The client memo-key suffix that goes with excReqPage_ ('' or '|x'). */
+  function excPageKey_() {
+    return excReqPage_({}).includeExceptionDays ? '|x' : '';
+  }
   var EXC_WD_ = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var EXC_MON_ = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function excDateLabel_(iso) {
