@@ -1077,6 +1077,8 @@ var PROP_REGISTRY_ = Object.freeze({
     ANSWER_RATE_PROBE_FROM: 'tool', ANSWER_RATE_PROBE_TO: 'tool',   // DD-2: probeAnswerRateFormulas window
     BRIEF_PROBE_FROM: 'tool', BRIEF_PROBE_TO: 'tool',   // UX-2: probeBriefThresholds window
     COACHING_DELIVERY_LAST: 'engine', COACHING_DELIVERY_LAST_RESULT: 'engine', COACHING_DELIVERY_STARTED: 'engine',   // SF-4
+    OUTBOUND_VETTING_LAST: 'engine', OUTBOUND_VETTING_LAST_RESULT: 'engine',   // ST4: the vetting verdict, read by Release readiness
+    CALLBACK_PROBE_LAST: 'engine', CALLBACK_PROBE_LAST_RESULT: 'engine',       // ST4: the number-lookup probe's verdict
     COACHING_NOTIFY_PENDING: 'engine',
     COMPANY_HOLIDAYS_SHEET_COPY: 'engine',   // ENG-8: last-good Company Holidays ranges (sheet-read failure fallback)
     EXCEPTION_DAYS_SHEET_COPY: 'engine',     // last-good Exception Days list (sheet-read failure fallback, #81)

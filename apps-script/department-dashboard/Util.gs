@@ -260,6 +260,20 @@ function logStatusReturn_(out) {
  * never turn a clean verdict into a throw); logs what it cleared so the
  * operator knows to set the range again before any future run.
  */
+/**
+ * ST4 (cycle 261 E4): stamps a release-precondition tool's outcome -- when
+ * (ISO) and the verdict line, trimmed -- for the Health page's Release
+ * readiness rows. Best-effort: a property hiccup never changes the tool's own
+ * answer. Callers check the admin gate before calling.
+ */
+function releaseRecordOutcome_(whenKey, resultKey, result) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    props.setProperty(whenKey, new Date().toISOString());
+    props.setProperty(resultKey, String(result == null ? '' : result).slice(0, 500));
+  } catch (e) { /* best-effort */ }
+}
+
 function clearToolParamsAfterCleanRun_(keys, toolLabel) {
   try {
     var props = PropertiesService.getScriptProperties();

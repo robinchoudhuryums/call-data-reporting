@@ -371,6 +371,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "muted",
+    "value": "held -- next: the daily alerts trigger is not installed (#8) -- the layer only changes a running alert",
+    "hint": "Still needed: the daily alerts trigger is not installed (#8) -- the layer only changes a running alert. Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -962,6 +994,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "ok",
+    "value": "ready to switch on",
+    "hint": "Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -1543,6 +1607,38 @@
     "status": "muted",
     "value": "never run",
     "hint": ""
+   },
+   {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "ok",
+    "value": "ready to switch on",
+    "hint": "Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -2144,6 +2240,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "ok",
+    "value": "ready to switch on",
+    "hint": "Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -2735,6 +2863,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "ok",
+    "value": "ready to switch on",
+    "hint": "Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -3307,6 +3467,38 @@
     "status": "muted",
     "value": "never run",
     "hint": ""
+   },
+   {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "muted",
+    "value": "held -- next: the daily alerts trigger is not installed (#8) -- the layer only changes a running alert",
+    "hint": "Still needed: the daily alerts trigger is not installed (#8) -- the layer only changes a running alert. Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",

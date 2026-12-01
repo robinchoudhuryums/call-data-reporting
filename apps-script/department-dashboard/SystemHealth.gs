@@ -264,6 +264,7 @@ function getSystemHealth(req) {
   if (part !== 'neon') {
     healthTriggerRows_(add, ctx);
     healthOutcomeRows_(add, ctx);
+    healthReleaseRows_(add, ctx);   // ST4
     healthBackupScrubRow_(add, ctx);
     healthBeaconRow_(add);
     healthConfigRows_(add, ctx);
@@ -1603,6 +1604,133 @@ function healthRuleRegisterRow_(add) {
       + 'the ~14-day Call_Legs window it is a plain re-import, an older date needs its source re-imported first. '
       + before + '.');
   } catch (e) { add('pipeline', 'rule-register', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+/**
+ * ST4 (broad-scan cycle 261, E4): RELEASE READINESS -- the four manager
+ * surfaces that are built and held back, and which of each one's
+ * preconditions hold today. One row per surface, read from state the code
+ * already keeps (Script Properties, the trigger map, the gate constant, the
+ * two tools' recorded verdicts), so the page never runs a probe itself:
+ *   ok    -- released and every precondition holds, OR held and ready to release
+ *   muted -- held, and the hint names the next step (not a fault)
+ *   warn  -- a release switch is ON while a precondition fails
+ * The release itself stays the documented step in each item (#63 / #77 /
+ * #48 / #95); this only says whether it is safe to take.
+ */
+var RELEASE_VETTING_MAX_AGE_DAYS_ = 30;
+var RELEASE_PROBE_MAX_AGE_DAYS_ = 30;
+
+/** PURE: the rows for a state snapshot `s` (see healthReleaseRows_). */
+function releaseReadinessRows_(s) {
+  var rows = [];
+  var ageDays = function (iso) {
+    var t = Date.parse(String(iso || ''));
+    return isNaN(t) ? null : Math.floor((s.nowMs - t) / 86400000);
+  };
+  var day = function (iso) { return String(iso || '').slice(0, 10); };
+  var row = function (key, label, released, unmet, readyText, doneText, item, always) {
+    var hint = (unmet.length ? 'Still needed: ' + unmet.join('; ') + '. ' : '') + (always ? always + ' ' : '')
+      + 'Operator State ' + item + '.';
+    if (released) {
+      rows.push({ key: key, label: label, status: unmet.length ? 'warn' : 'ok',
+        value: unmet.length ? 'switched on, but: ' + unmet[0] : doneText, hint: hint });
+    } else {
+      rows.push({ key: key, label: label, status: unmet.length ? 'muted' : 'ok',
+        value: unmet.length ? 'held -- next: ' + unmet[0] : readyText, hint: hint });
+    }
+  };
+
+  // 1. The outbound views (6c, #63).
+  var ob = [];
+  if (!s.neonConfigured) ob.push('Neon is not configured on this project (#18)');
+  var vAge = ageDays(s.vettingLast);
+  // Vetting is a PRE-release check: once released, only the live wiring counts.
+  if (s.obGated === false) { /* released: the vetting record no longer gates anything */ }
+  else if (!s.vettingLast) ob.push('run runOutboundVettingCheck (#63 step 2) -- no run recorded');
+  else if (!/^ok parity/.test(String(s.vettingResult || ''))) {
+    ob.push('the last vetting run (' + day(s.vettingLast) + ') read "' + String(s.vettingResult || '').slice(0, 80)
+      + '" -- release only on ok parity');
+  } else if (vAge != null && vAge > RELEASE_VETTING_MAX_AGE_DAYS_) {
+    ob.push('the last clean vetting run is ' + vAge + ' days old -- re-run it');
+  }
+  if (s.obGated == null) {
+    rows.push({ key: 'rel-outbound', label: 'Outbound views for managers (6c)', status: 'muted', value: 'n/a (probe unavailable)', hint: 'Operator State #63.' });
+  } else {
+    row('rel-outbound', 'Outbound views for managers (6c)', !s.obGated, ob,
+      'ready to release: vetting read ok parity on ' + day(s.vettingLast),
+      'released to managers', '#63',
+      s.obGated ? 'Release is the one-commit flip in #63 step 4.' : '');
+  }
+
+  // 2. The alert + coaching manager layer (Steps 5a/5b, #77).
+  var nt = [];
+  if (!s.alertsTriggerInstalled) nt.push('the daily alerts trigger is not installed (#8) -- the layer only changes a running alert');
+  row('rel-notify', 'Manager alert layer (NOTIFY_MANAGER_EDIT)', s.notifyOn, nt,
+    'ready to switch on', 'on -- managers can make their alerts stricter', '#77',
+    s.notifyOn ? '' : 'Walk S63 first; switch it on from Admin > Alerts > Manager layer.');
+
+  // 3. Coaching for managers (#48) -- released by a code change, so it is
+  // always "held" here; ready means the engine has been running cleanly.
+  var co = [];
+  if (!s.coachingOn) co.push('arm the weekly engine (Admin > Coaching > Install weekly trigger)');
+  else if (!s.coachingTriggerInstalled) co.push('COACHING_DELIVERY_ENABLED is on but no weekly trigger is installed');
+  if (s.coachingOn && !s.coachingLast) co.push('no armed run recorded yet -- "Run now" or wait for Monday');
+  else if (s.coachingOn && !/^ok/.test(String(s.coachingResult || ''))) {
+    co.push('the last run (' + day(s.coachingLast) + ') read "' + String(s.coachingResult || '').slice(0, 80) + '"');
+  }
+  row('rel-coaching', 'Coaching for managers', false, co,
+    'ready: the engine ran cleanly on ' + day(s.coachingLast), '', '#48',
+    'Release is the gate swap in #48 (worklist gates, the menu item, the held manager email).');
+
+  // 4. Callback numbers for managers (P11, #95).
+  var cb = [];
+  if (s.obGated !== false) cb.push('release the outbound views first (#63) -- until then a manager reaches no callback surface');
+  if (!s.cdrImportIdSet) cb.push('set CDR_IMPORT_SS_ID');
+  if (!s.hmacSet) cb.push('set HMAC_SECRET (#17)');
+  if (!s.callbackLogSheet) cb.push('run setup() -- the Callback Number Log sheet is missing');
+  var pAge = ageDays(s.probeLast);
+  if (!s.probeLast) cb.push('run probeCallbackNumberLookup -- no run recorded');
+  else if (String(s.probeResult || '') !== 'GOOD') cb.push('the last lookup check (' + day(s.probeLast) + ') read ' + (s.probeResult || '?') + ' -- it must read GOOD');
+  else if (!s.callbackOn && pAge != null && pAge > RELEASE_PROBE_MAX_AGE_DAYS_) cb.push('the last GOOD lookup check is ' + pAge + ' days old -- re-run it');
+  row('rel-callback', 'Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)', s.callbackOn, cb,
+    'ready to switch on (add the manager menu item in the #63 release commit)', 'on -- managers can reveal their own departments\' numbers', '#95',
+    s.callbackOn ? '' : 'Switch it on with the worklist page\'s "Allow managers" button.');
+  return rows;
+}
+
+/** ST4: Health section -- the gated manager surfaces (fast half; no probe runs). */
+function healthReleaseRows_(add, ctx) {
+  var label = 'Release readiness';
+  try {
+    var props = ctx.props || PropertiesService.getScriptProperties();
+    var installed = ctx.installed || {};
+    var logSheet = false;
+    try {
+      var ss = openSpreadsheet_();
+      logSheet = !!(ss && ss.getSheetByName((typeof SHEETS !== 'undefined' && SHEETS.CALLBACK_NUMBER_LOG) || 'Callback Number Log'));
+    } catch (eS) { logSheet = false; }
+    var s = {
+      nowMs: Date.now(),
+      neonConfigured: !!ctx.neonConfigured,
+      obGated: (typeof OUTBOUND_VETTING_GATE_ === 'undefined') ? null : !!OUTBOUND_VETTING_GATE_,
+      vettingLast: props.getProperty('OUTBOUND_VETTING_LAST'),
+      vettingResult: props.getProperty('OUTBOUND_VETTING_LAST_RESULT'),
+      notifyOn: String(props.getProperty('NOTIFY_MANAGER_EDIT') || '') === 'true',
+      alertsTriggerInstalled: !!installed.runDailyAlerts_,
+      coachingOn: String(props.getProperty('COACHING_DELIVERY_ENABLED') || '') === 'true',
+      coachingTriggerInstalled: !!installed.runCoachingDelivery_,
+      coachingLast: props.getProperty('COACHING_DELIVERY_LAST'),
+      coachingResult: props.getProperty('COACHING_DELIVERY_LAST_RESULT'),
+      callbackOn: String(props.getProperty('CALLBACK_NUMBERS_MANAGERS') || '') === 'true',
+      cdrImportIdSet: !!props.getProperty('CDR_IMPORT_SS_ID'),
+      hmacSet: !!props.getProperty('HMAC_SECRET'),
+      callbackLogSheet: logSheet,
+      probeLast: props.getProperty('CALLBACK_PROBE_LAST'),
+      probeResult: props.getProperty('CALLBACK_PROBE_LAST_RESULT'),
+    };
+    releaseReadinessRows_(s).forEach(function (r) { add('release', r.key, r.label, r.status, r.value, r.hint); });
+  } catch (e) { add('release', 'rel-error', label, 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
 /** CH-4: Health section -- the workbook 10M-cell cap (R47). */

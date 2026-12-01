@@ -2660,7 +2660,23 @@ function getOutboundDirectRepeats(req) {
 // the un-gating decision must never be made on an INCONCLUSIVE or FAILED
 // run** (the "never flip on error/compared:0" rule, Operator State #19).
 
+/**
+ * ST4 (cycle 261 E4): records this tool's verdict where the Health page's
+ * Release readiness rows read it (`OUTBOUND_VETTING_LAST` = when, `OUTBOUND_VETTING_LAST_RESULT` = the
+ * verdict line), so "has the release precondition been met?" has an answer
+ * that outlives the editor's log. Admin-checked FIRST, so a refused caller
+ * writes nothing; a throw is recorded as `ERROR: ...` and re-thrown.
+ */
 function runOutboundVettingCheck() {
+  assertAdmin_();
+  var out;
+  try { out = outboundVettingCheckRun_(); }
+  catch (e) { releaseRecordOutcome_('OUTBOUND_VETTING_LAST', 'OUTBOUND_VETTING_LAST_RESULT', 'ERROR: ' + ((e && e.message) ? e.message : String(e))); throw e; }
+  releaseRecordOutcome_('OUTBOUND_VETTING_LAST', 'OUTBOUND_VETTING_LAST_RESULT', (out && out.result) || 'no verdict');
+  return out;
+}
+
+function outboundVettingCheckRun_() {
   assertAdmin_();
   const props = PropertiesService.getScriptProperties();
   const msDay = 24 * 3600 * 1000;

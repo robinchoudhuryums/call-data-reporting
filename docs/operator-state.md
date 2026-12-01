@@ -2663,6 +2663,10 @@ When something looks wrong, before assuming a code bug, check:
        by construction, so widen the window and re-run. FAILED and MISMATCH
        are stops. A clean run self-clears its window props
        (`clearToolParamsAfterCleanRun_`), so set them again per run.
+       Every run (and a throw) is recorded in `OUTBOUND_VETTING_LAST` /
+       `_LAST_RESULT`; the Health page's **Release readiness** row for the
+       outbound views reads it (ST4) -- "ready to release" means a run read
+       `ok parity` within the last 30 days.
     4. **Release — every piece in ONE commit.** There is no Outbound modal
        any more (G3, owner 2026-10-08: managers get the My Department
        version). Flip `OutboundReport.gs::OUTBOUND_VETTING_GATE_` to `false`
@@ -4567,6 +4571,12 @@ When something looks wrong, before assuming a code bug, check:
     manager reaches no callback surface at all, so the switch alone shows
     them nothing. **There is no manager entry point in the client yet: add
     the menu item in the same commit as the #63 release.**
+    **Readiness (ST4):** the Health page's Release readiness row checks
+    every term below that the code can see -- the #63 release,
+    `CDR_IMPORT_SS_ID`, `HMAC_SECRET`, the log sheet, and the last
+    `probeCallbackNumberLookup` verdict (recorded in `CALLBACK_PROBE_LAST` /
+    `_LAST_RESULT`, which must read GOOD) -- and warns if the switch is on
+    while one fails.
     **(2) Where.** This page only. A number is never written to Neon, a
     sheet, the cache, a Script Property, an email or a log; the client keeps
     it in one table cell, clears it when the window closes or reloads, and
