@@ -2118,6 +2118,7 @@ items for anything it flags or doesn't cover.)
 93. The `Other` roster column (P5): a home for people in no call-handling team (`CUSTODIAL_DEPTS`); header exactly `Other`, one blank column kept before the insurance block; off the Overview, coaching and cache warming, a department by name everywhere else
 94. Partial days -- the `Partial Days` sheet (Admin ▾ → Partial days): a marked day counts as its share in the DIVISOR of per-day figures only (My Department, IR, Insights; `creditedDays_`); counts and rates never change; the editor suggests likely days (P9); team-tools' matching change is PLANNED, not built
 95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's phone number can be shown, one call per click, logged to `Callback Number Log` first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release
+96. The build ledger (ST3) -- the `Build Ledger` tab cdr-import writes per rebuilt date + output; the Health `rule-register` row names dates still on an older import rule; re-import them (#56); a new non-retroactive rule bumps `BUILD_LEDGER_RULES_VERSION_` + `IMPORT_RULE_CHANGES_`
 
 ## Cycle Workflow Config
 

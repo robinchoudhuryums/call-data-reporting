@@ -4613,3 +4613,30 @@ When something looks wrong, before assuming a code bug, check:
     is a two-project edit: `callback-worklist.test.js` fails on a moved
     column and on a hashed number that is not among the candidates.
     Rendered checks in `drive-admin.js`; S74.
+
+96. **The build ledger -- which code rebuilt each date (ST3, cycle 261, owner
+    option B 2026-12-01).** cdr-import appends a row to the `Build Ledger` tab
+    of the CDR Report workbook each time it REBUILDS a date's output:
+    `Date | Output | Built At | Rules Version | Rows | Build Stamp`, Output one
+    of DQE / Direct / Inbound / Outbound (cdr-report's `runDailyDQEBuild_`
+    writes DQE rows too). The tab is created on first use, six columns wide,
+    every cell plain text; nobody edits it, and it grows by a few rows a day.
+    A no-op (the date already built) writes nothing. A failure to write a
+    ledger row never fails the import -- the date is simply not recorded.
+    The Health page's `rule-register` row (Pipeline section) reads it:
+    **muted** until the first import after the cdr-import deploy; **ok** when
+    every recorded date is on the current rules; **warn** naming each rule
+    (with its id from `IMPORT_RULE_CHANGES_`, SystemHealth.gs) and the dates
+    still built under an older version. **To bring a listed date up to date,
+    re-import it (#56): CDR Tools -> Make a date whole, or Manual Export.**
+    Inside the ~14-day `Call_Legs_*` window that is a plain re-import; an
+    older date needs its source re-imported first. Dates built before the
+    ledger began have no row: the row says so in one sentence instead of
+    listing years of history -- re-import any of them you need on the current
+    rules. **Developer rule:** a change to the DQE, Direct or per-call capture
+    rules that does not rewrite past dates bumps `BUILD_LEDGER_RULES_VERSION_`
+    (`buildDQEHistoricalData.js`, BOTH copies) and adds an
+    `IMPORT_RULE_CHANGES_` entry with that version; `build-ledger.test.js`
+    fails when they disagree. Then deploy cdr-import AND cdr-report, so both
+    writers stamp the new version. Not tracked yet: the CDR / QCD / CSR
+    Transfer sheets, and `rebuildDirectCallHeldDates()` (#90).

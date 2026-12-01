@@ -1437,6 +1437,20 @@ function icNormalizeQueue_(name, map) {
   return map[String(name).trim().toLowerCase()] || name;
 }
 
+// ST3: the build ledger's workbook for the per-call writers (this file and
+// outboundCalls.js), which hold no spreadsheet -- opened once per run.
+// recordBuildLedger_ lives in buildDQEHistoricalData.js (both INV-16 copies);
+// getTargetSsId_ exists only in cdr-import, which is why this opener is here.
+var BUILD_LEDGER_TARGET_SS_MEMO_ = null;
+function buildLedgerTargetSs_() {
+  try {
+    if (!BUILD_LEDGER_TARGET_SS_MEMO_ && typeof getTargetSsId_ === 'function') {
+      BUILD_LEDGER_TARGET_SS_MEMO_ = SpreadsheetApp.openById(getTargetSsId_());
+    }
+  } catch (e) { BUILD_LEDGER_TARGET_SS_MEMO_ = null; }
+  return BUILD_LEDGER_TARGET_SS_MEMO_;
+}
+
 function writeInboundCallsToNeon(rawRows, opts) {
   var authoritative = !!(opts && opts.authoritative);
   var expectedDateIso = (opts && opts.expectedDateIso) ? String(opts.expectedDateIso) : '';
@@ -1656,6 +1670,18 @@ function writeInboundCallsToNeon(rawRows, opts) {
       var insertMs = Date.now() - tInsert;
       Logger.log('writeInboundCallsToNeon: wrote ' + records.length + ' inbound-call records | '
         + 'build ' + buildMs + 'ms | insert ' + insertMs + 'ms (' + chunks + ' chunks).');
+      // ST3: the date's per-call rows were rebuilt under this code's rules
+      // (one date per authoritative call; a run spanning dates records none).
+      if (typeof recordBuildLedger_ === 'function') {
+        var ledgerIso = expectedDateIso;
+        if (!ledgerIso) {
+          var ledgerDates = {};
+          records.forEach(function (r) { ledgerDates[String(r.callDate)] = true; });
+          var ledgerKeys = Object.keys(ledgerDates);
+          if (ledgerKeys.length === 1) ledgerIso = ledgerKeys[0];
+        }
+        if (ledgerIso) recordBuildLedger_(buildLedgerTargetSs_(), ledgerIso, 'Inbound', records.length);
+      }
       return { inserted: records.length, skipped: 0, unparsedDropped: unparsedDropped, hashless: !secret };
     } catch (e) {
       try { conn.rollback(); } catch (re) {}

@@ -257,6 +257,7 @@ function getSystemHealth(req) {
     healthHistoricalSortRow_(add, ctx);
     healthInv16SkewRow_(add, ctx);
     healthDeployCurrencyRow_(add, ctx);   // G4
+    healthRuleRegisterRow_(add);   // ST3
     healthNeonConfigRows_(add, ctx);
   }
   if (part !== 'fast') healthNeonLiveRows_(add, ctx);
@@ -1497,6 +1498,111 @@ function healthUnmappedQueueRow_(add, ctx) {
       + 'Add the RAW name to the owning department\'s "Inbound queue aliases" in Dept Config (Operator State '
       + '#14); auditQueueSplitAttribution() (#41) shows a date\'s full picture.');
   } catch (e) { add('config', 'queue-unmapped', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+/**
+ * ST3 (broad-scan cycle 261, owner option B): the "rule changed -- dates still
+ * on the old rule" register. cdr-import (and cdr-report's DQE safety net)
+ * append a row to the `Build Ledger` tab each time they REBUILD a date's
+ * output, stamped with BUILD_LEDGER_RULES_VERSION_ (buildDQEHistoricalData.js,
+ * both INV-16 copies). This list names what each version changed.
+ *
+ * TO ADD A RULE that does not rewrite past dates: bump the version there and
+ * add an entry here with that version, the outputs it changes (DQE / Direct /
+ * Inbound / Outbound) and a sentence a manager-facing admin can act on.
+ * tests/unit/build-ledger.test.js fails when the newest version here and the
+ * build's disagree.
+ * Version 1 is the ledger's start: every rule in force when it began.
+ */
+var IMPORT_RULE_CHANGES_ = [
+  { version: 1, id: 'baseline', outputs: ['DQE', 'Direct', 'Inbound', 'Outbound'],
+    rule: 'the rules in force when the ledger began -- including this cycle\'s TT-1 (DQE talk on an '
+      + 'agent\'s own outgoing answer leg), which no date built before the ledger carries' },
+];
+var HEALTH_BUILD_LEDGER_SHEET_ = 'Build Ledger';
+var HEALTH_RULE_REGISTER_SHOW_ = 6;
+
+/**
+ * ST3 (pure): the latest version per (date, output) and, per rule after the
+ * baseline, the recorded dates still below it (newest first). A date absent
+ * from the ledger was built before it began and is reported as such, never
+ * listed (that is all history at first).
+ */
+function healthRuleRegister_(ledgerRows, changes) {
+  var latest = {};
+  var first = '', bad = 0;
+  (ledgerRows || []).forEach(function (r) {
+    var iso = String(r[0] || '').trim(), out = String(r[1] || '').trim();
+    var at = String(r[2] || '').trim(), ver = Number(String(r[3] || '').trim());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !out || !(ver >= 1)) { if (iso || out) bad++; return; }
+    var k = iso + '|' + out;
+    if (!latest[k] || at > latest[k].at) latest[k] = { iso: iso, out: out, at: at, ver: ver };
+    if (!first || iso < first) first = iso;
+  });
+  var keys = Object.keys(latest);
+  var dates = {};
+  keys.forEach(function (k) { dates[latest[k].iso] = true; });
+  var current = 0;
+  (changes || []).forEach(function (c) { if (c.version > current) current = c.version; });
+  var behind = [];
+  (changes || []).forEach(function (c) {
+    if (!(c.version > 1)) return;
+    var hit = {};
+    keys.forEach(function (k) {
+      var e = latest[k];
+      if (c.outputs.indexOf(e.out) !== -1 && e.ver < c.version) (hit[e.iso] = hit[e.iso] || []).push(e.out);
+    });
+    var isos = Object.keys(hit).sort().reverse();
+    if (isos.length) behind.push({ change: c, dates: isos.map(function (d) { return { iso: d, outputs: hit[d].sort() }; }) });
+  });
+  return { first: first, recordedDates: Object.keys(dates).length, current: current, behind: behind, unreadable: bad };
+}
+
+/** ST3: Health row -- dates still built under an older import rule. */
+function healthRuleRegisterRow_(add) {
+  var label = 'Dates on an older import rule';
+  try {
+    var ss = openSpreadsheet_();
+    var sh = ss ? ss.getSheetByName(HEALTH_BUILD_LEDGER_SHEET_) : null;
+    if (!sh) {
+      add('pipeline', 'rule-register', label, 'muted', 'build ledger not started',
+        'cdr-import writes the `' + HEALTH_BUILD_LEDGER_SHEET_ + '` tab from its first import after the ST3 deploy '
+        + '(Operator State #96). Until then nothing records which rules built a date.');
+      return;
+    }
+    var last = sh.getLastRow();
+    var rows = last > 1 ? sh.getRange(2, 1, last - 1, 6).getDisplayValues() : [];
+    var res = healthRuleRegister_(rows, IMPORT_RULE_CHANGES_);
+    var before = res.first
+      ? 'Dates before ' + res.first + ' were built before the ledger began, so they predate every rule it lists'
+      : '';
+    var base = IMPORT_RULE_CHANGES_.filter(function (c) { return c.version === 1; })[0];
+    if (!res.recordedDates) {
+      add('pipeline', 'rule-register', label, 'muted', 'build ledger empty',
+        'The tab exists but holds no readable row yet' + (res.unreadable ? ' (' + res.unreadable + ' unreadable)' : '')
+        + '. It fills from the next import (#96).');
+      return;
+    }
+    if (!res.behind.length) {
+      add('pipeline', 'rule-register', label, res.unreadable ? 'warn' : 'ok',
+        res.recordedDates + ' date(s) recorded since ' + res.first + ', all on the current rules (v' + res.current + ')'
+          + (res.unreadable ? '; ' + res.unreadable + ' unreadable ledger row(s)' : ''),
+        before + (base ? ': ' + base.rule : '') + '. Re-import such a date to bring it onto them (#56).');
+      return;
+    }
+    var parts = res.behind.map(function (b) {
+      var shown = b.dates.slice(0, HEALTH_RULE_REGISTER_SHOW_).map(function (d) {
+        return d.iso + ' (' + d.outputs.join(', ') + ')';
+      });
+      return b.change.id + ': ' + b.dates.length + ' date(s) -- ' + shown.join(', ')
+        + (b.dates.length > HEALTH_RULE_REGISTER_SHOW_ ? ' …' : '');
+    });
+    add('pipeline', 'rule-register', label, 'warn', parts.join('; '),
+      res.behind.map(function (b) { return b.change.id + ' (v' + b.change.version + '): ' + b.change.rule; }).join(' ')
+      + ' Re-import each listed date (CDR Tools -> Make a date whole, or Manual Export; Operator State #56): inside '
+      + 'the ~14-day Call_Legs window it is a plain re-import, an older date needs its source re-imported first. '
+      + before + '.');
+  } catch (e) { add('pipeline', 'rule-register', label, 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
 /** CH-4: Health section -- the workbook 10M-cell cap (R47). */

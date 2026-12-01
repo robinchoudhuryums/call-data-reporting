@@ -387,6 +387,18 @@ function writeOutboundCallsToNeon(rawRows, opts) {
       conn.commit();
       Logger.log('writeOutboundCallsToNeon: wrote ' + records.length + ' outbound-call records ('
         + batches.length + ' chunks).');
+      // ST3: the date's per-call rows were rebuilt under this code's rules
+      // (one date per authoritative call; a run spanning dates records none).
+      if (typeof recordBuildLedger_ === 'function') {
+        var ledgerIso = expectedDateIso;
+        if (!ledgerIso) {
+          var ledgerDates = {};
+          records.forEach(function (r) { ledgerDates[String(r.callDate)] = true; });
+          var ledgerKeys = Object.keys(ledgerDates);
+          if (ledgerKeys.length === 1) ledgerIso = ledgerKeys[0];
+        }
+        if (ledgerIso) recordBuildLedger_(buildLedgerTargetSs_(), ledgerIso, 'Outbound', records.length);
+      }
       return { inserted: records.length, skipped: 0, unparsedDropped: unparsedDropped, hashless: !secret };   // PC-10
     } catch (e) {
       try { conn.rollback(); } catch (re) {}

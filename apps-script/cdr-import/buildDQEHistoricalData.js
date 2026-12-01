@@ -1425,6 +1425,10 @@ function buildDQEHistoricalData(rawSheet, dqeSheet, opts) {
   } catch (pipelineLogErr) {
     Logger.log('buildDQE: pipeline-health log failed (non-fatal): %s', pipelineLogErr);
   }
+  // ST3: the date's DQE rows were rebuilt under this code's rules.
+  recordBuildLedger_(dqeSheet.getParent(), callDateObj.getFullYear() + '-'
+    + String(callDateObj.getMonth() + 1).padStart(2, '0') + '-'
+    + String(callDateObj.getDate()).padStart(2, '0'), 'DQE', outputRows.length);
 }
 
 /**
@@ -1450,6 +1454,65 @@ function logPipelineHealth_(ss, event) {
     ]);
   } catch (e) {
     try { Logger.log('logPipelineHealth_ failed: %s', e); } catch (e2) {}
+  }
+}
+
+
+// ── ST3 (broad-scan cycle 261, owner option B): the per-date BUILD LEDGER ─────
+// Nothing else records which code built a given date: a rule that is not
+// retroactive (TT-1, DCA, OBX, NX-2 ...) leaves every date built before it on
+// the old rule, and the only trace was a note on a Pipeline Health row. Each
+// writer below appends ONE row when it actually REBUILDS a date's output --
+// never on a dup-guard no-op or a refusal -- and the dashboard's Health page
+// (SystemHealth.gs, `rule-register`) compares each date's latest version per
+// output with its rule list (IMPORT_RULE_CHANGES_), naming the dates still on
+// an older rule.
+//
+// THE RULE FOR A NEW NON-RETROACTIVE RULE: bump BUILD_LEDGER_RULES_VERSION_
+// here (BOTH INV-16 copies) and add an IMPORT_RULE_CHANGES_ entry with that
+// version and the outputs it changes; tests/unit/build-ledger.test.js fails when
+// the two disagree. A version names the WHOLE code state, so a date recorded at
+// version N carries every rule up to N.
+//
+// Append-only (no read-modify-write, so the two projects can never overwrite
+// each other's row); the reader takes the latest row per (date, output).
+// Every cell is plain text (`@`) -- an ISO date string would otherwise coerce
+// to a Date (the F-3 class). Best-effort: a ledger failure never fails a build.
+// The tab is created on first use, trimmed to its six columns (#62).
+var BUILD_LEDGER_SHEET_ = 'Build Ledger';
+var BUILD_LEDGER_RULES_VERSION_ = 1;
+var BUILD_LEDGER_HEADERS_ = ['Date', 'Output', 'Built At', 'Rules Version', 'Rows', 'Build Stamp'];
+var BUILD_LEDGER_OUTPUTS_ = ['DQE', 'Direct', 'Inbound', 'Outbound'];
+
+function recordBuildLedger_(ss, iso, output, rows) {
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return false;
+    if (BUILD_LEDGER_OUTPUTS_.indexOf(output) === -1) return false;
+    if (!ss) return false;   // the per-call writers pass buildLedgerTargetSs_() (inboundCalls.js)
+    const width = BUILD_LEDGER_HEADERS_.length;
+    let sheet = ss.getSheetByName(BUILD_LEDGER_SHEET_);
+    if (!sheet) {
+      sheet = ss.insertSheet(BUILD_LEDGER_SHEET_);
+      const extra = sheet.getMaxColumns() - width;
+      if (extra > 0) sheet.deleteColumns(width + 1, extra);
+      const head = sheet.getRange(1, 1, 1, width);
+      head.setNumberFormat('@');
+      head.setValues([BUILD_LEDGER_HEADERS_]);
+    }
+    if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+    const row = sheet.getLastRow() + 1;
+    if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 200);
+    const range = sheet.getRange(row, 1, 1, width);
+    range.setNumberFormat('@');
+    range.setValues([[
+      String(iso), String(output), new Date().toISOString(), String(BUILD_LEDGER_RULES_VERSION_),
+      rows == null ? '' : String(rows),
+      typeof PROJECT_BUILD_STAMP_ !== 'undefined' ? String(PROJECT_BUILD_STAMP_) : '',
+    ]]);
+    return true;
+  } catch (e) {
+    try { Logger.log('recordBuildLedger_ failed (non-fatal): %s', e); } catch (e2) {}
+    return false;
   }
 }
 

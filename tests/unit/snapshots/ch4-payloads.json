@@ -59,6 +59,14 @@
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
    },
    {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -608,6 +616,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",
@@ -1217,6 +1233,14 @@
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
    },
    {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -1774,6 +1798,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",
@@ -2397,6 +2429,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",
@@ -3027,6 +3067,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",

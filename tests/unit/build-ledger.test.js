@@ -1,0 +1,295 @@
+'use strict';
+
+// ST3 (broad-scan cycle 261, owner option B): the per-date BUILD LEDGER and the
+// Health page's "dates on an older import rule" register.
+//
+// Writer side (cdr-import + cdr-report, buildDQEHistoricalData.js -- INV-16):
+// recordBuildLedger_ appends one plain-text row per REBUILT (date, output), and
+// the four writers call it only when they actually rebuilt the date.
+// Reader side (dashboard, SystemHealth.gs): healthRuleRegister_ takes the latest
+// row per (date, output) and names the dates below each rule's version.
+// The pin at the bottom keeps the build's version and the dashboard's rule list
+// in step -- the one hand-kept seam of the design.
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { loadGas } = require('../harness/loadGas');
+const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
+const { rosterGrid } = require('../harness/fixtures');
+
+const ROOT = path.join(__dirname, '..', '..', 'apps-script');
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+// ── the writer ──────────────────────────────────────────────────────────────
+const hb = loadGas({ project: 'cdr-import', files: ['buildDQEHistoricalData.js'] });
+hb.ctx.writeDQERowsToNeon = function () { return { skipped: 0 }; };
+hb.ctx.notifyNeonWriteFailure = function () {};
+
+test('ST3 writer: first use creates the tab trimmed to six plain-text columns and appends the row', function () {
+  const ss = makeFakeSpreadsheet({ sheets: {} });
+  const ok = hb.call('recordBuildLedger_', ss, '2026-11-27', 'DQE', 42);
+  assert.equal(ok, true);
+  const sh = ss._sheet('Build Ledger');
+  assert.ok(sh, 'the tab is created on first use');
+  assert.equal(sh.getMaxColumns(), 6, 'trimmed to its six columns (#62: the allocated grid counts)');
+  assert.deepEqual(plain(sh._data[0]), ['Date', 'Output', 'Built At', 'Rules Version', 'Rows', 'Build Stamp']);
+  const r = sh._data[1];
+  assert.equal(r[0], '2026-11-27');
+  assert.equal(r[1], 'DQE');
+  assert.match(r[2], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/, 'built-at is an ISO instant');
+  assert.equal(r[3], String(hb.ctx.BUILD_LEDGER_RULES_VERSION_));
+  assert.equal(r[4], '42');
+  const fmts = sh._numberFormats.filter(function (f) { return f.startRow === 2; });
+  assert.ok(fmts.some(function (f) { return f.format === '@' && f.startCol === 1 && f.numCols === 6; }),
+    'the data row is plain-texted BEFORE the write (an ISO date string would coerce to a Date, F-3)');
+});
+
+test('ST3 writer: an impossible date or an unknown output writes nothing', function () {
+  const ss = makeFakeSpreadsheet({ sheets: {} });
+  assert.equal(hb.call('recordBuildLedger_', ss, '11/27/2026', 'DQE', 1), false);
+  assert.equal(hb.call('recordBuildLedger_', ss, '2026-11-27', 'QCD', 1), false);
+  assert.equal(ss._sheet('Build Ledger'), null, 'no tab created for a refused row');
+});
+
+test('ST3 writer: a full tab grows before the write, and appends never overwrite', function () {
+  const ss = makeFakeSpreadsheet({ sheets: {} });
+  hb.call('recordBuildLedger_', ss, '2026-11-26', 'DQE', 1);
+  const sh = ss._sheet('Build Ledger');
+  sh._maxRows = 2;   // full: header + one row
+  hb.call('recordBuildLedger_', ss, '2026-11-27', 'Direct', 3);
+  assert.ok(sh.getMaxRows() > 2, 'rows inserted before writing past the grid');
+  assert.deepEqual(plain(sh._data.slice(1).map(function (r) { return [r[0], r[1]]; })),
+    [['2026-11-26', 'DQE'], ['2026-11-27', 'Direct']]);
+});
+
+test('ST3 writer: a failure is swallowed -- a ledger problem never fails a build', function () {
+  const ss = { getSheetByName: function () { throw new Error('quota'); } };
+  assert.equal(hb.call('recordBuildLedger_', ss, '2026-11-27', 'DQE', 1), false);
+});
+
+test('ST3 writer: with no spreadsheet it records nothing', function () {
+  assert.equal(hb.call('recordBuildLedger_', null, '2026-11-27', 'Inbound', 9), false);
+});
+
+// ── hook: the DQE build ─────────────────────────────────────────────────────
+function rawRow(o) {
+  const r = new Array(26).fill('');
+  r[0] = o.callId; r[1] = String(o.legId); r[2] = o.start; r[6] = o.talk || '';
+  r[8] = o.caller || ''; r[11] = o.calleeName || ''; r[14] = o.parentCall || '';
+  r[22] = o.callerId || ''; r[25] = o.answered ? 'Answered' : '';
+  return r;
+}
+const IN = '07/15/2026 7:00:00';
+function dqeFixture() {
+  return makeFakeSpreadsheet({
+    sheets: {
+      'Raw Data': [new Array(26).fill('')].concat([
+        rawRow({ callId: 'P1', legId: 0, start: IN, talk: '0:03:00', calleeName: 'Anna', parentCall: 'N/A' }),
+        rawRow({ callId: 'Q1', legId: 0, start: IN, caller: 'CallQueue(103)', calleeName: 'Anna', parentCall: 'P1', callerId: 'A_Q_CSR', answered: true }),
+      ]),
+      'DQE Historical Data': [new Array(37).fill('')],
+      'DO NOT EDIT!': rosterGrid({ CSR: ['Anna, 103'] }),
+    },
+  });
+}
+
+test('ST3 hook: a DQE build that writes rows records its date once; a dup-guard re-run records nothing', function () {
+  const ss = dqeFixture();
+  const build = hb.fn('buildDQEHistoricalData');
+  build(ss._sheet('Raw Data'), ss._sheet('DQE Historical Data'), { skipNeon: true });
+  const sh = ss._sheet('Build Ledger');
+  assert.ok(sh, 'the build recorded the date');
+  assert.equal(sh._data.length, 2);
+  assert.equal(sh._data[1][0], '2026-07-15');
+  assert.equal(sh._data[1][1], 'DQE');
+  assert.ok(Number(sh._data[1][4]) >= 1, 'the rows written');
+  build(ss._sheet('Raw Data'), ss._sheet('DQE Historical Data'), { skipNeon: true });
+  assert.equal(sh._data.length, 2, 'the date was already built: no rebuild, so no ledger row');
+});
+
+// ── hook: the Direct build ──────────────────────────────────────────────────
+const hd = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'directCallMetrics.js'] });
+function withDirectStubs(written, fn) {
+  const saved = {};
+  ['dcBuildExtMaps_', 'dcWriteSheet_', 'recordBuildLedger_'].forEach(function (k) { saved[k] = hd.ctx[k]; });
+  const calls = [];
+  hd.ctx.dcBuildExtMaps_ = function () {
+    return { extToAgent: { '201': { name: 'Anna', dept: 'CSR' } }, queueExtSet: new Set(), exclusions: new Set() };
+  };
+  hd.ctx.dcWriteSheet_ = function () { return { written: written, deleted: 0 }; };
+  hd.ctx.recordBuildLedger_ = function (ss, iso, out, rows) { calls.push([iso, out, rows]); return true; };
+  try { return fn(calls); } finally { Object.keys(saved).forEach(function (k) { hd.ctx[k] = saved[k]; }); }
+}
+const DIRECT_RAW = [['CALL ID', 'LEG', 'START'], ['1', '1', '03/09/2026 10:00:00']];
+
+test('ST3 hook: a Direct build records its date only when it wrote rows', function () {
+  withDirectStubs(3, function (calls) {
+    hd.fn('buildDirectCallFromRaw_')(null, DIRECT_RAW, null, { expectedDate: new Date(2026, 2, 9, 12), skipNeon: true });
+    assert.deepEqual(plain(calls), [['2026-03-09', 'Direct', 3]]);
+  });
+  withDirectStubs(0, function (calls) {
+    hd.fn('buildDirectCallFromRaw_')(null, DIRECT_RAW, null, { expectedDate: new Date(2026, 2, 9, 12), skipNeon: true });
+    assert.equal(calls.length, 0, 'nothing written, nothing recorded');
+  });
+});
+
+// ── hook: the per-call writers ──────────────────────────────────────────────
+const hp = loadGas({ project: 'cdr-import', files: ['inboundCalls.js', 'outboundCalls.js'] });
+function leg(o) {
+  const r = new Array(44).fill('');
+  r[0] = o.callId; r[1] = o.legId; r[2] = o.start; r[3] = o.connected || ''; r[4] = o.stop || '';
+  r[5] = o.direction; r[6] = o.talk || '0:00:00'; r[7] = '0:00:00';
+  r[8] = o.caller; r[9] = o.callerName || ''; r[10] = o.callee; r[11] = o.calleeName || '';
+  r[14] = 'N/A'; r[15] = 'N/A'; r[16] = o.dialIn || 'N/A';
+  r[23] = o.missed || '-'; r[24] = o.abandoned || '-'; r[25] = o.answered || '-';
+  r[32] = '0:00:00'; r[33] = 'N/A'; r[34] = 'N/A'; r[36] = o.dept || 'N/A';
+  return r;
+}
+function fakeConn() {
+  function stmt() { return { execute: function () { return true; }, close: function () {} }; }
+  return { setAutoCommit: function () {}, createStatement: stmt, commit: function () {}, rollback: function () {}, close: function () {} };
+}
+const OB_ROWS = [leg({ callId: '900001', legId: 1, start: '07/22/2026 09:00:00', connected: '07/22/2026 09:00:12',
+  stop: '07/22/2026 09:03:24', direction: 'Outgoing', talk: '0:03:12', caller: '214', callerName: 'Maria G',
+  callee: '12145550123', answered: 'Answered', dept: 'CSR' })];
+const IB_ROWS = [
+  leg({ callId: '668970', legId: 1, start: '06/04/2026 10:36:07', stop: '06/04/2026 10:36:25', direction: 'Incoming', caller: '12159998888', callee: '999', calleeName: 'Introduction - New', dialIn: '19722281820' }),
+  leg({ callId: '668970', legId: 3, start: '06/04/2026 10:37:06', stop: '06/04/2026 10:38:24', direction: 'Incoming', caller: '12159998888', callee: '108', calleeName: 'A_Q_Intake', dialIn: '19722281820', missed: 'Missed', abandoned: 'Abandoned' }),
+];
+function withPerCall(conn, fn) {
+  const calls = [];
+  hp.ctx.getReachableNeonConn_ = function () { return conn; };
+  hp.ctx.recordBuildLedger_ = function (ss, iso, out, rows) { calls.push([ss, iso, out, rows]); return true; };
+  delete hp.state.props.HMAC_SECRET;
+  try { return fn(calls); } finally { delete hp.ctx.recordBuildLedger_; }
+}
+
+test('ST3 hook: the outbound writer records the authoritative date it rebuilt', function () {
+  withPerCall(fakeConn(), function (calls) {
+    hp.call('writeOutboundCallsToNeon', OB_ROWS, { authoritative: true, expectedDateIso: '2026-07-22' });
+    assert.deepEqual(plain(calls.map(function (c) { return c.slice(1); })), [['2026-07-22', 'Outbound', 1]]);
+  });
+});
+
+test('ST3 hook: the inbound writer records its one date even without an expected date', function () {
+  withPerCall(fakeConn(), function (calls) {
+    hp.call('writeInboundCallsToNeon', IB_ROWS, { authoritative: true });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(plain(calls[0].slice(1, 3)), ['2026-06-04', 'Inbound']);
+  });
+});
+
+test('ST3 hook: the per-call writers open the target workbook once per run (they hold no spreadsheet)', function () {
+  const ss = makeFakeSpreadsheet({ sheets: {} });
+  hp.state.spreadsheet = ss;
+  const ids = [];
+  hp.ctx.getTargetSsId_ = function () { ids.push('t'); return 'target'; };
+  try {
+    hp.inExecution(function () {
+      assert.equal(hp.fn('buildLedgerTargetSs_')(), ss);
+      assert.equal(hp.fn('buildLedgerTargetSs_')(), ss);
+    });
+    assert.equal(ids.length, 1, 'opened once, then memoized');
+  } finally { delete hp.ctx.getTargetSsId_; }
+});
+
+test('ST3 hook: a per-call write that never reached Neon records nothing', function () {
+  withPerCall(null, function (calls) {
+    hp.call('writeOutboundCallsToNeon', OB_ROWS, { authoritative: true, expectedDateIso: '2026-07-22' });
+    hp.call('writeInboundCallsToNeon', IB_ROWS, { authoritative: true });
+    assert.equal(calls.length, 0);
+  });
+});
+
+// ── the Health register ─────────────────────────────────────────────────────
+const hs = loadGas({ files: ['SystemHealth.gs'] });
+const register = hs.fn('healthRuleRegister_');
+const RULES_V2 = [
+  { version: 1, id: 'baseline', outputs: ['DQE', 'Direct', 'Inbound', 'Outbound'], rule: 'the start' },
+  { version: 2, id: 'XX-1', outputs: ['DQE'], rule: 'a DQE change' },
+];
+
+test('ST3 register: the latest row per (date, output) decides; only that rule\'s outputs are listed', function () {
+  const res = plain(register([
+    ['2026-11-20', 'DQE', '2026-11-21T08:00:00Z', '1', '40', ''],
+    ['2026-11-20', 'DQE', '2026-11-29T08:00:00Z', '2', '40', ''],   // re-imported after the rule: current
+    ['2026-11-24', 'DQE', '2026-11-25T08:00:00Z', '1', '41', ''],   // still on v1
+    ['2026-11-25', 'DQE', '2026-11-26T08:00:00Z', '1', '41', ''],   // still on v1
+    ['2026-11-24', 'Direct', '2026-11-25T08:00:00Z', '1', '9', ''], // XX-1 does not touch Direct
+    ['bad', 'DQE', 'x', 'y', '', ''],
+  ], RULES_V2));
+  assert.equal(res.first, '2026-11-20');
+  assert.equal(res.recordedDates, 3);
+  assert.equal(res.current, 2);
+  assert.equal(res.unreadable, 1);
+  assert.equal(res.behind.length, 1);
+  assert.equal(res.behind[0].change.id, 'XX-1');
+  assert.deepEqual(res.behind[0].dates, [
+    { iso: '2026-11-25', outputs: ['DQE'] }, { iso: '2026-11-24', outputs: ['DQE'] }]);
+});
+
+test('ST3 register: the baseline never lists a date', function () {
+  const res = register([['2026-11-24', 'DQE', '2026-11-25T08:00:00Z', '1', '41', '']], RULES_V2.slice(0, 1));
+  assert.equal(res.behind.length, 0);
+});
+
+function healthRows(ss, rules) {
+  const rows = [];
+  const savedRules = hs.ctx.IMPORT_RULE_CHANGES_;
+  hs.ctx.openSpreadsheet_ = function () { return ss; };
+  if (rules) hs.ctx.IMPORT_RULE_CHANGES_ = rules;
+  try {
+    hs.fn('healthRuleRegisterRow_')(function (section, key, label, status, value, hint) {
+      rows.push({ section: section, key: key, status: status, value: value, hint: hint || '' });
+    });
+  } finally { hs.ctx.IMPORT_RULE_CHANGES_ = savedRules; }
+  return rows;
+}
+const LEDGER_HEAD = ['Date', 'Output', 'Built At', 'Rules Version', 'Rows', 'Build Stamp'];
+
+test('ST3 row: no ledger tab yet reads muted with the operator item, never a warning', function () {
+  const rows = healthRows(makeFakeSpreadsheet({ sheets: {} }));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].key, 'rule-register');
+  assert.equal(rows[0].status, 'muted');
+  assert.match(rows[0].hint, /#96/);
+});
+
+test('ST3 row: an empty ledger is muted; one on the current rules is ok and names the ledger\'s start', function () {
+  assert.equal(healthRows(makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD] } }))[0].status, 'muted');
+  const ok = healthRows(makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD,
+    ['2026-11-27', 'DQE', '2026-11-28T08:00:00Z', '1', '40', '']] } }))[0];
+  assert.equal(ok.status, 'ok');
+  assert.match(ok.value, /1 date\(s\) recorded since 2026-11-27, all on the current rules \(v1\)/);
+  assert.match(ok.hint, /Dates before 2026-11-27 were built before the ledger began/);
+});
+
+test('ST3 row: a date below a newer rule warns, naming the rule, the date and how to bring it up to date', function () {
+  const row = healthRows(makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD,
+    ['2026-11-27', 'DQE', '2026-11-28T08:00:00Z', '1', '40', '']] } }), RULES_V2)[0];
+  assert.equal(row.status, 'warn');
+  assert.match(row.value, /XX-1: 1 date\(s\) -- 2026-11-27 \(DQE\)/);
+  assert.match(row.hint, /XX-1 \(v2\): a DQE change/);
+  assert.match(row.hint, /Make a date whole/);
+  assert.match(row.hint, /#56/);
+});
+
+// ── the pin: one version, one list ─────────────────────────────────────────
+test('ST3 pin: the build\'s rules version equals the newest rule the dashboard lists; the list is contiguous from 1', function () {
+  const src = fs.readFileSync(path.join(ROOT, 'cdr-import', 'buildDQEHistoricalData.js'), 'utf8');
+  const ver = Number((src.match(/var BUILD_LEDGER_RULES_VERSION_ = (\d+);/) || [])[1]);
+  assert.ok(ver >= 1, 'BUILD_LEDGER_RULES_VERSION_ found');
+  const rules = plain(hs.ctx.IMPORT_RULE_CHANGES_);
+  assert.deepEqual(rules.map(function (r) { return r.version; }),
+    rules.map(function (r, i) { return i + 1; }), 'versions run 1, 2, 3 ... in order');
+  assert.equal(rules[rules.length - 1].version, ver,
+    'a new non-retroactive rule bumps BUILD_LEDGER_RULES_VERSION_ AND adds an IMPORT_RULE_CHANGES_ entry');
+  const outputs = plain(hb.ctx.BUILD_LEDGER_OUTPUTS_);
+  rules.forEach(function (r) {
+    assert.ok(r.outputs.length && r.outputs.every(function (o) { return outputs.indexOf(o) !== -1; }),
+      r.id + ' names only outputs the ledger records');
+  });
+  assert.equal(hs.ctx.HEALTH_BUILD_LEDGER_SHEET_, hb.ctx.BUILD_LEDGER_SHEET_, 'one tab name on both sides');
+});

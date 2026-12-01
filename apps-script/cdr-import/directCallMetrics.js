@@ -1647,6 +1647,10 @@ function buildDirectCallFromRaw_(ss, rawDisp, configSheet, opts) {
       neon = { inserted: 0, error: String(e && e.message ? e.message : e) };
     }
   }
+  // ST3: the date's Direct rows were rebuilt under this code's rules.
+  if (sheetRes.written > 0 && typeof recordBuildLedger_ === 'function') {
+    recordBuildLedger_(ss, isoDate, 'Direct', sheetRes.written);
+  }
   return { wrote: sheetRes.written, deletedExisting: sheetRes.deleted, strayLegsDropped: strayLegs,
            dateStr: dateStr, isoDate: isoDate, monthYear: monthYear, meta: result.meta, neon: neon };
 }
