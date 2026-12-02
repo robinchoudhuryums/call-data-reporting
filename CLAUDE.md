@@ -2082,7 +2082,7 @@ items for anything it flags or doesn't cover.)
 60. After-hours capture (DQE cols AJ/AK) -- verify the 37-wide sheet + Neon columns after the push, then backfill by force re-import; NULL and 0 are different facts
 61. Nightly historical sort check -- `HISTORICAL_SORT_ENABLED` (cdr-report) + its ~3 AM trigger, and how to read the Health page’s `historical-sort` row
 62. Workbook cell space -- Google counts the ALLOCATED grid against the 10M-cell cap; the `workbook-cells` Health row and the CDR Tools trim, whose refusals matter
-63. Outbound report RELEASE runbook (6c) -- backfill, `runOutboundVettingCheck`, release only on a CLEAN parity, then flip `OUTBOUND_VETTING_GATE_` and walk S46
+63. Outbound report RELEASE runbook (6c) -- RELEASED 2026-12-02 on a clean `ok parity`; the steps (backfill, `runOutboundVettingCheck`, the one-commit flip) stay as the record; walk S46 after the deploy
 64. Outbound answer quality -- `probeOutboundAnswerQuality`; CONCLUDED 2026-09-23 (no threshold will be set, #71), kept as a research tool; INCONCLUSIVE is a result, never a reason to guess
 65. Outbound INSTANT connects -- `probeOutboundInstantConnects`, the #64 follow-up separating a wrong CONNECTED timestamp from genuinely instant connects
 66. QCD vs DQE reconciliation -- `diagnoseQcdVsDqe` (cdr-import), the read-only tool that names the gate which dropped each leg; read its VERDICT first
@@ -2116,7 +2116,7 @@ items for anything it flags or doesn't cover.)
 94. Partial days -- the `Partial Days` sheet (Admin ▾ → Partial days): a marked day counts as its share in the DIVISOR of per-day figures only (My Department, IR, Insights; `creditedDays_`); counts and rates never change; the editor suggests likely days (P9); team-tools' matching change is PLANNED, not built
 95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's phone number can be shown, one call per click, logged to `Callback Number Log` first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release
 96. The build ledger (ST3) -- the `Build Ledger` tab cdr-import writes per rebuilt date + output; the Health `rule-register` row names dates still on an older import rule; re-import them (#56); a new non-retroactive rule bumps `BUILD_LEDGER_RULES_VERSION_` + `IMPORT_RULE_CHANGES_`
-97. `diagnoseQueueSplitTalk` (F41-0, cdr-import, read-only): how much of the per-queue split's talk would move if it followed the answering queue; runs the held Call_Legs tabs through the build's own probe mode -- read before deciding F41
+97. `diagnoseQueueSplitTalk` (F41-0, cdr-import, read-only): how much of the per-queue split's talk would move if it followed the answering queue; runs the held Call_Legs tabs through the build's own probe mode -- F41 CLOSED 2026-12-02: 0 of 3,773 calls would move, the earliest-queue rule stays
 
 ## Cycle Workflow Config
 

@@ -6,7 +6,7 @@ Phase: implement
 Scope: broad (/broad-scan, whole codebase)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-11-25
+Updated: 2026-12-02
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -22,6 +22,8 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-261-11 | SystemHealth.gs healthRuleRegisterRow_ (ST3): a date after the ledger's start with no row (a failed ledger write) reads like pre-ledger history; compare DQE's dates since the ledger began and name the unrecorded ones | -> next audit
 
 ## OPEN NOW (read this first)
+- **2026-12-02 (6) -- 6c RELEASED + F41 CLOSED (owner).** Owner ran the deployed checks: `runOutboundVettingCheck` read `ok parity` (1,162 = 1,162, 16 samples verified), `probeCallbackNumberLookup` GOOD (46 of 46), `diagnoseQueueSplitTalk` 0 of 3,773 calls would move. Owner: release the outbound views with option (a) (no callback-worklist manager entry point in this commit) and close F41 keeping the earliest-queue rule. Release commit: `OUTBOUND_VETTING_GATE_ = false` + `#dept-dir-switch` / `#ins-ob-fold` / `#ins-cb-fold` un-hidden together; five unit tests now pin the HELD state explicitly; four UI drivers assert the released state. Docs: #63 / #95 / #97, CLAUDE.md index, fix-history, next-steps. 3,309 tests + ci:ui green.
+  **Where I left off:** committed + pushed on claude/wonderful-bardeen-vcbwse (restarted from main after #424); no PR (not asked). Owner-side: deploy the dashboard, walk S46's post-release half. Open: FO-261-13; the callback worklist's manager entry point (#95, a later commit when wanted); the cycle close (/verify in a fresh session, then /health-synthesis).
 - **2026-12-02 (5) -- FO-261-12 IMPLEMENTED (block `.cycle/blocks/261-fo-261-12-broad-implement.md`).** The build ledger now covers CDR / QCD / CSR (daily blocks + one row per date the bulk batch archive wrote) and DirectCalls (the per-call direct_calls rebuild, #90 included); baseline rule names VT-1. 3,310 tests green; net 0. Open: F41 (run diagnoseQueueSplitTalk, #97, after the deploy, decide before the backfill); FO-261-13.
 - **2026-12-02 (4) -- F41-0 IMPLEMENTED (block `.cycle/blocks/261-f41-0-broad-implement.md`).** `diagnoseQueueSplitTalk` (cdr-import, read-only, Operator State #97) sizes F41 through the DQE build's new read-only probe mode (`opts.splitProbe`, both INV-16 copies). F41 stays the owner's decision -- run the tool after the deploy, decide before the backfill. Next: FO-261-12 (owner: yes, the ledger covers more outputs).
 - **2026-12-02 (3) -- FO-261-14 IMPLEMENTED (block `.cycle/blocks/261-fo-261-14-broad-implement.md`).** Owner: the nightly prune applies option (a) itself -- a split tab (SPLIT_TABS_CREATED) is removed once the build ledger shows its DQE rebuilt after the split, kept and named until then, and never gets the per-call / Direct catch-up. 3,304 tests green; net 0. Decisions still open: FO-261-12, F41.

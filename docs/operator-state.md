@@ -2676,7 +2676,18 @@ When something looks wrong, before assuming a code bug, check:
     their exporter keeps the grid column-tight itself (#49, OFB-5). Pinned by
     `tests/unit/sheet-space.test.js` + `system-health.test.js`.
 
-63. **Outbound report — the RELEASE runbook (6c).** The report is
+63. **Outbound report — the RELEASE runbook (6c).**
+    **RELEASED 2026-12-02 (owner).** The vetting run read `ok parity`: 1,162
+    abandons on both sides for 2026-11-18..2026-12-01 (every department,
+    exception days included), 8 called-back + 8 not-called-back samples
+    re-verified. The release commit set `OUTBOUND_VETTING_GATE_` to `false` and
+    dropped `data-admin-only` + `display:none` from `#dept-dir-switch`,
+    `#ins-ob-fold` and `#ins-cb-fold` together (the Direct button and
+    `#ov-cbdept-fold` stay admin-only). Owner option (a): the callback worklist
+    (#95) did NOT ride along -- its manager entry point is a later commit.
+    **Still owed after the deploy: step 5, walk S46's post-release half.** The
+    steps below are kept as the record of how it was released.
+    The report is
     feature-complete: server, client, sheet fallback, tests and a vetting
     instrument all shipped. Of its five original phases only phase 4, the
     manager un-gate, was never done — so "enhancing Outbound" is not a build,
@@ -4620,8 +4631,12 @@ When something looks wrong, before assuming a code bug, check:
     it with the page's "Allow managers" button, which asks first), AND only
     once the outbound views are released to managers (#63) -- until then a
     manager reaches no callback surface at all, so the switch alone shows
-    them nothing. **There is no manager entry point in the client yet: add
-    the menu item in the same commit as the #63 release.**
+    them nothing. **There is no manager entry point in the client yet.** The
+    #63 release shipped 2026-12-02 WITHOUT it (owner option (a): the outbound
+    views first, the worklist page for managers as its own commit -- a menu
+    entry, then `CALLBACK_NUMBERS_MANAGERS`). Since the release a manager's
+    `getCallbackWorklist` call is answered for their own dept (the callers,
+    no numbers until the switch); nothing in the client links to it yet.
     **Readiness (ST4):** the Health page's Release readiness row checks
     every term below that the code can see -- the #63 release,
     `CDR_IMPORT_SS_ID`, `HMAC_SECRET`, the log sheet, and the last
@@ -4728,6 +4743,12 @@ When something looks wrong, before assuming a code bug, check:
     - **sample call ids** to check by hand (Caller Lookup or the raw tab).
     Read it before deciding F41: a change is a DQE build edit (both INV-16
     copies) and is NOT retroactive, so decide BEFORE a long backfill (#56).
+    **F41 CLOSED 2026-12-02 (owner): keep the earliest-queue rule.** The first
+    run (7 workdays, 2026-11-18..11-30, 17 queues) read **0 of 3,773**
+    talk-bearing calls (0 of 16,503 min) would move: no agent was rung by two
+    different queues on the same call, so the alternative is identical on
+    live data. Re-run it only if queue overflow is reconfigured to re-ring
+    the same agents.
     Only `talk` / `n` would move; unique calls stay on the earliest leg's
     queue, so each call is still counted once.
 
