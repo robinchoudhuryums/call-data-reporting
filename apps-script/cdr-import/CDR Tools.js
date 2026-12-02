@@ -47,6 +47,9 @@ function onOpen() {
     .addItem('Bulk Export',                     'bulkHistoricalUpdate')
     .addItem('Resume Bulk Processing',          'processBulkQueue')
     .addSeparator()
+    .addItem('Split a multi-day sheet into daily tabs…', 'splitMultiDaySheet')   // SPL-1
+    .addItem('Remove split tabs already rebuilt',       'removeRebuiltSplitTabs')
+    .addSeparator()
     .addItem('📋 View Pending Archive Status',  'viewPendingArchiveStatus')
     .addItem('Process Batch Archive',           'processBatchArchive')
     .addItem('Clear Pending Archive',           'clearPendingArchive');

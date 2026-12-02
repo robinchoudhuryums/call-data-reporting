@@ -2278,6 +2278,32 @@ When something looks wrong, before assuming a code bug, check:
     `previewCallLegShapes` (cdr-import) and read its "DQE talk (TT-1)" line
     first; re-import dates for it only once that line says the fix reaches
     the live data (fix-history TT-1, FO-261-2).
+    **Rebuilding WEEKS of past dates from one multi-day export (SPL-1, cycle
+    261, owner 2026-12-02).** Import the 8x8 CSV for a week into a scratch
+    spreadsheet (File > Import), then CDR Tools > Bulk Export > **"Split a
+    multi-day sheet into daily tabs…"**: paste its link, name the tab. It runs
+    the CAP-3 column check, puts each call on its earliest leg's date, never
+    overwrites a day that already has a tab (it COMPARES it instead -- include
+    one recent day on a first run and expect IDENTICAL), and HOLDS BACK a
+    weekday at either end with under half a typical weekday's calls (a
+    cut-short export -- Bulk Export force-rebuilds, so a partial day would
+    replace complete history; type its date to write it anyway). It holds the
+    new tabs from the prune for 30 days and offers to queue Bulk Export.
+    **Then, per week:** let Bulk Export finish ("Resume Bulk Processing" if it
+    pauses), then **"Remove split tabs already rebuilt"** -- it deletes a split
+    tab only once the build ledger (#96) shows a DQE rebuild after the split.
+    Do it before the 30-day hold ends: the prune keeps a tab until its per-call
+    capture is whole and its last check WRITES that capture to Neon, which
+    the owner chose not to do for old dates (option a). One week at a time
+    keeps the CDR Import workbook's cell space (#62) in bounds; at most 31 days
+    per split. After a batch of weeks, `backfillDQEHistoryUpsert()`
+    (cdr-report) and `backfillDirectCallToNeon` (#26) bring the Neon copies
+    level. **Where the gains are (2026-12-02):** the per-agent numbers change
+    most before 2026-03-09 (the old pipeline) and before mid-September 2026
+    (no per-queue split, col AI, #40; the CSR family's earlier start, R49,
+    2026-09-16); TT-1 measured 1 of 615 answered calls (FO-261-2), so it is no
+    reason on its own to rebuild a date; Direct history is on older rules
+    before ~2026-11-09.
 
 57. **Neon storage cap — the phones-write gate, the weekly retention prune,
     and the one-time reclaim runbook (R27, 2026-09).** The free tier is 0.5 GB
