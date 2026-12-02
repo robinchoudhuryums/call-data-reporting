@@ -84,7 +84,8 @@ function onOpen() {
     .addItem('Outbound assist links (pick date)…',               'previewOutboundAssistLinksForDate')
     .addItem('Internal-call wait: before vs after (pick date)…', 'previewInternalWaitStartForDate')
     .addItem('Internal-call wait: before vs after (all dates)',  'previewInternalWaitStartAllDates')
-    .addItem('Transfer shapes for a dept…',                      'showTransferShapesDialog');
+    .addItem('Transfer shapes for a dept…',                      'showTransferShapesDialog')
+    .addItem('Queue split: talk if it followed the answer (F41)', 'diagnoseQueueSplitTalk');
 
   ui.createMenu("CDR Tools")
     .addItem("Manual Export", "runManualExport")

@@ -302,6 +302,14 @@ function dateAtSheetMidnight_(tz, yr, mo, da) {
 function buildDQEHistoricalData(rawSheet, dqeSheet, opts) {
   // Wall-clock start used by the Pipeline Health log entry below.
   const __pipelineStartMs = Date.now();
+  // F41-0 (cycle 261): READ-ONLY probe mode. With `opts.splitProbe` (an
+  // object) the build runs its normal per-agent pass but skips the duplicate
+  // guard, writes NOTHING (no sheet, no Neon, no Pipeline Health, no ledger)
+  // and hands back each agent's in-window queue legs and own talk per parent
+  // call -- so diagnoseQueueSplitTalk sizes a split-rule change with the
+  // build's OWN rules rather than a hand-copied mirror (the drift class
+  // CLAUDE.md warns about four times over).
+  const splitProbe = (opts && opts.splitProbe && typeof opts.splitProbe === 'object') ? opts.splitProbe : null;
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -515,7 +523,7 @@ function buildDQEHistoricalData(rawSheet, dqeSheet, opts) {
       Logger.log('DQE: expected date ' + expLabel + ' but Raw Data resolves to '
         + callDateStr + ' -- refusing to write (avoids a mis-dated/duplicate set).');
       try {
-        logPipelineHealth_(dqeSheet.getParent(), {
+        if (!splitProbe) logPipelineHealth_(dqeSheet.getParent(), {
           step:       'buildDQE',
           status:     'failure',
           rows:       0,
@@ -581,7 +589,7 @@ function buildDQEHistoricalData(rawSheet, dqeSheet, opts) {
 
   // ── Duplicate guard ────────────────────────────────────────────────────────
 
-  const dqeLastRow = dqeSheet.getLastRow();
+  const dqeLastRow = splitProbe ? 0 : dqeSheet.getLastRow();   // F41-0: a probe re-reads a built date
   if (dqeLastRow > 1) {
     const existing = dqeSheet
       .getRange(2, 2, dqeLastRow - 1, 1)
@@ -909,6 +917,16 @@ function buildDQEHistoricalData(rawSheet, dqeSheet, opts) {
     // parent-level talk figure). Keep it bound here: the split call sits in a
     // try/catch that would turn a missing binding into a silently blank AI.
     const agentTalkPerParent = talk.perParent;
+    if (splitProbe) {
+      (splitProbe.agents || (splitProbe.agents = [])).push({
+        agent: agentName,
+        legs: windowLegs.map(function (l) {
+          return { queueName: l.queueName || '', parentCallId: l.parentCallId, answered: !!l.answered,
+                   missed: !!l.missed, startPST: l.startPST };
+        }),
+        talk: Object.assign({}, agentTalkPerParent),
+      });
+    }
     const attSec = talkTimes.length
       ? talkTimes.reduce((a, b) => a + b, 0) / talkTimes.length : 0;
     // Batch 3: after-hours answered count + talk seconds (an INTEGER, not
@@ -1173,6 +1191,7 @@ function buildDQEHistoricalData(rawSheet, dqeSheet, opts) {
     refuseIfForce_('no agent rows produced for ' + callDateStr);
     return;
   }
+  if (splitProbe) { splitProbe.callDate = callDateStr; return; }   // F41-0: nothing below runs
 
   // Sub-queue Phase 1 added col AI (35). Sheets does NOT auto-expand columns --
   // getRange/setValues past getMaxColumns() throws -- so a sheet created before

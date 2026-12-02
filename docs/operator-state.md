@@ -4706,3 +4706,25 @@ When something looks wrong, before assuming a code bug, check:
     fails when they disagree. Then deploy cdr-import AND cdr-report, so both
     writers stamp the new version. Not tracked yet: the CDR / QCD / CSR
     Transfer sheets, and `rebuildDirectCallHeldDates()` (#90).
+
+97. **`diagnoseQueueSplitTalk` -- would the per-queue split's talk move if it
+    followed the ANSWER? (F41-0, cycle 261, owner 2026-12-02; cdr-import,
+    read-only.)** CDR Tools > Diagnostics (read-only) > "Queue split: talk if
+    it followed the answer (F41)", or run it from the editor. Today the split
+    (DQE col AI) gives a call's talk to the queue of the agent's EARLIEST leg
+    on it, while "answered" counts on the queue that connected -- so an
+    overflow call (Spanish rang, CSR answered) puts the talk on Spanish and
+    the answer on CSR (scan F41). The tool runs every Call_Legs tab this
+    workbook still holds (about 14 days, newest first, within the bulk time
+    budget, #70) through the DQE build's own read-only probe mode, which
+    writes nothing, and logs:
+    - **VERDICT:** how many talk-bearing calls would move to another queue,
+      and how many minutes of talk, out of the total;
+    - **per queue:** answered, talk minutes and average talk time today and
+      under the alternative, and the calls moving out and in;
+    - **sample call ids** to check by hand (Caller Lookup or the raw tab).
+    Read it before deciding F41: a change is a DQE build edit (both INV-16
+    copies) and is NOT retroactive, so decide BEFORE a long backfill (#56).
+    Only `talk` / `n` would move; unique calls stay on the earliest leg's
+    queue, so each call is still counted once.
+
