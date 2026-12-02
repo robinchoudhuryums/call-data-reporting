@@ -587,7 +587,12 @@
         <!-- DV-1 (owner 2026-11-02): back to a segmented switch, now four views --
              Inbound, Outbound, Inbound + outbound (the default), Direct. Same id,
              same data-admin-only: its visibility is still the permission. -->
-        <div id="dept-dir-switch" class="dept-dir-switch dept-qcd-period" data-admin-only role="group" aria-label="Agent table view" style="display:none;">
+        <!-- 6c RELEASED (owner 2026-12-02, Operator State #63): data-admin-only
+             and display:none dropped here and on #ins-ob-fold / #ins-cb-fold in
+             the same commit that set OUTBOUND_VETTING_GATE_ to false. Managers
+             now see the switch for their own dept; the Direct button below stays
+             admin-only (its own vetting). -->
+        <div id="dept-dir-switch" class="dept-dir-switch dept-qcd-period" role="group" aria-label="Agent table view">
           <button type="button" class="dept-qcd-period-btn" data-dir-pick="in" aria-pressed="false"
                   title="Calls that rang the agents from the department's queues">Inbound</button>
           <button type="button" class="dept-qcd-period-btn" data-dir-pick="out" aria-pressed="false"
@@ -678,7 +683,7 @@
              group, so its head says so when the table above also holds
              sub-queue agents; it has no agent table of its own (the table
              above is that). -->
-        <details id="ins-ob-fold" class="ins-fold" data-fold="ob" data-admin-only style="display:none;">
+        <details id="ins-ob-fold" class="ins-fold" data-fold="ob">
           <summary class="ins-fold-summary">
             <span class="ds-zone-label"><span class="ov-dir-pill">Outbound</span></span>
             <span class="ins-fold-head" id="ins-ob-fold-head"></span>
@@ -699,7 +704,7 @@
              it is one of the heavier Neon reads, and Insights renders with
              every dept page load. The renderers are the modal's own
              (outbound* in script-9), aimed at these elements. -->
-        <details id="ins-cb-fold" class="ins-fold" data-fold="cb" data-admin-only style="display:none;">
+        <details id="ins-cb-fold" class="ins-fold" data-fold="cb">
           <summary class="ins-fold-summary">
             <span class="ds-zone-label"><span class="ov-dir-pill">Outbound</span> Callbacks</span>
             <span class="ins-fold-head" id="ins-cb-fold-head"></span>

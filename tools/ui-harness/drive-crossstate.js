@@ -153,8 +153,10 @@ const UNMOCKED_OK = new Set(['getInboundHeatmap', 'getInboundReport',
   await page.selectOption('#view-as-select', target);
   await page.waitForTimeout(3000);
   s = await state();
-  record('view-as: the brief and the direction switch hide; the view falls back to Inbound',
-    s.viewAs === 'manager' && !s.briefShown && !s.switchShown && s.dir === 'in' && s.inShown && !s.obShown,
+  // 6c released (owner 2026-12-02): a manager has the direction switch, so the
+  // preview keeps it and the chosen view; the brief is still an admin trial.
+  record('view-as: the brief hides; the direction switch and the chosen view stay (6c released)',
+    s.viewAs === 'manager' && !s.briefShown && s.switchShown && s.dir === 'both' && !s.inShown && s.obShown,
     JSON.stringify({ viewAs: s.viewAs, brief: s.briefShown, sw: s.switchShown, dir: s.dir, i: s.inShown, o: s.obShown }));
   record('view-as: the page shows the previewed dept', s.dept === target, s.dept + ' vs ' + target);
   await page.selectOption('#view-as-select', '');

@@ -133,7 +133,7 @@ function obTodayIso_() {
 // path actually works before anyone flips it for real (a `const` in the
 // test vm is unreachable from h.ctx). Apps Script treats the two
 // identically at global scope.
-var OUTBOUND_VETTING_GATE_ = true;
+var OUTBOUND_VETTING_GATE_ = false;   // RELEASED 2026-12-02 (owner): ok parity 1162/1162 + 16 samples, 2026-11-18..12-01
 
 // (3) Time-to-callback DISTRIBUTION. ONE ordered ladder, read by the ONE
 // bucketer (outboundBucketDelays_), which both sources reach through the
