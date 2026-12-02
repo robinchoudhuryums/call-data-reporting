@@ -467,9 +467,13 @@ test('Batch D: a healthy payload is cached on the freshness-tagged, roster-hashe
 test('Batch D: the same 6c gate as the report -- a manager is refused while it stands; a company view is refused', function () {
   install({ conn: connReturning(JSON.stringify(deptBlob())) });
   h.ctx.resolveUser_ = function () { return { role: 'manager', department: 'CSR', departments: ['CSR'], email: 'm@x.com' }; };
-  assert.throws(function () {
-    h.call('getDeptOutboundSummary', { from: FROM, to: TO, department: 'CSR' });
-  }, /admin-only while it is being vetted/);
+  const gateWas = h.ctx.OUTBOUND_VETTING_GATE_;
+  h.ctx.OUTBOUND_VETTING_GATE_ = true;   // the HELD state (released 2026-12-02; the gated path stays pinned)
+  try {
+    assert.throws(function () {
+      h.call('getDeptOutboundSummary', { from: FROM, to: TO, department: 'CSR' });
+    }, /admin-only while it is being vetted/);
+  } finally { h.ctx.OUTBOUND_VETTING_GATE_ = gateWas; }
   install({ conn: connReturning(JSON.stringify(deptBlob())) });
   assert.throws(function () {
     h.call('getDeptOutboundSummary', { from: FROM, to: TO, department: 'ALL' });

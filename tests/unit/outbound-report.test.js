@@ -119,16 +119,20 @@ test('outbound resolver: admin-only while vetted; validation; ALL → company vi
     h.call('outboundResolveRequest_', { from: '2020-01-01', to: '2026-08-19' });
   }, /capped/);
 
-  // The vetting gate: manager (and none) refused — the latent per-dept path
-  // below it is release-day behavior, mirrored from directCallResolveRequest_.
-  h.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
-  assert.throws(function () {
-    h.call('outboundResolveRequest_', { from: '2026-08-01', to: '2026-08-19' });
-  }, /admin-only while it is being vetted/);
-  h.state.testUser = { email: 'n@x.com', role: 'none' };
-  assert.throws(function () {
-    h.call('outboundResolveRequest_', { from: '2026-08-01', to: '2026-08-19' });
-  }, /Not authorized/);
+  const gateWas = h.ctx.OUTBOUND_VETTING_GATE_;
+  h.ctx.OUTBOUND_VETTING_GATE_ = true;   // the HELD state (released 2026-12-02; the gated path stays pinned)
+  try {
+    // The vetting gate: manager (and none) refused — the latent per-dept path
+    // below it is release-day behavior, mirrored from directCallResolveRequest_.
+    h.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
+    assert.throws(function () {
+      h.call('outboundResolveRequest_', { from: '2026-08-01', to: '2026-08-19' });
+    }, /admin-only while it is being vetted/);
+    h.state.testUser = { email: 'n@x.com', role: 'none' };
+    assert.throws(function () {
+      h.call('outboundResolveRequest_', { from: '2026-08-01', to: '2026-08-19' });
+    }, /Not authorized/);
+  } finally { h.ctx.OUTBOUND_VETTING_GATE_ = gateWas; }
   h.state.testUser = null;
 });
 
@@ -493,9 +497,13 @@ test('CE-2: getOutboundUncalled groups the none / pending episodes, with status,
 
   // Gate: rides the same resolver (manager refused while vetted).
   h.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
-  assert.throws(function () {
-    h.call('getOutboundUncalled', { from: '2026-08-01', to: '2026-08-19' });
-  }, /admin-only while it is being vetted/);
+  const gateWas = h.ctx.OUTBOUND_VETTING_GATE_;
+  h.ctx.OUTBOUND_VETTING_GATE_ = true;   // the HELD state (released 2026-12-02; the gated path stays pinned)
+  try {
+    assert.throws(function () {
+      h.call('getOutboundUncalled', { from: '2026-08-01', to: '2026-08-19' });
+    }, /admin-only while it is being vetted/);
+  } finally { h.ctx.OUTBOUND_VETTING_GATE_ = gateWas; }
   h.state.testUser = null;
 
   // No conn → clean unavailable.
@@ -531,9 +539,13 @@ test('CE-2: getOutboundCalledBack lists the episodes a dial decided -- dialer, t
   assert.equal(by.c1.attempts, 1);
 
   h.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
-  assert.throws(function () {
-    h.call('getOutboundCalledBack', { from: '2026-08-01', to: '2026-08-19' });
-  }, /admin-only while it is being vetted/, 'the same 6c gate as the report');
+  const gateWas = h.ctx.OUTBOUND_VETTING_GATE_;
+  h.ctx.OUTBOUND_VETTING_GATE_ = true;   // the HELD state (released 2026-12-02; the gated path stays pinned)
+  try {
+    assert.throws(function () {
+      h.call('getOutboundCalledBack', { from: '2026-08-01', to: '2026-08-19' });
+    }, /admin-only while it is being vetted/, 'the same 6c gate as the report');
+  } finally { h.ctx.OUTBOUND_VETTING_GATE_ = gateWas; }
   h.state.testUser = null;
   h.ctx.getDashboardNeonConn_ = function () { return null; };
   assert.equal(h.call('getOutboundCalledBack',
@@ -3282,8 +3294,12 @@ test('CE-3: getOutboundDirectCallbacks -- the dept’s line owners only, work / 
   assert.equal(h.state.cache.size, 0);
   // The 6c gate.
   h.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
-  assert.throws(function () { h.call('getOutboundDirectCallbacks', { from: '2026-08-17', to: '2026-08-18' }); },
-    /admin-only while it is being vetted/);
+  const gateWas = h.ctx.OUTBOUND_VETTING_GATE_;
+  h.ctx.OUTBOUND_VETTING_GATE_ = true;   // the HELD state (released 2026-12-02; the gated path stays pinned)
+  try {
+    assert.throws(function () { h.call('getOutboundDirectCallbacks', { from: '2026-08-17', to: '2026-08-18' }); },
+      /admin-only while it is being vetted/);
+  } finally { h.ctx.OUTBOUND_VETTING_GATE_ = gateWas; }
   h.state.testUser = null;
 });
 

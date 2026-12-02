@@ -467,7 +467,7 @@ async function toggleColumns(page) {
   record('columns OFF again: still there', st.shown && st.inRow, JSON.stringify(st));
   record('...and the toggle never re-fetched the report', onScreen(await calls(page, 'getOutboundReport')).length === 1);
 
-  // View-as: the fold disappears with the direction switch.
+  // View-as: 6c released (owner 2026-12-02) -- a manager has the fold, so the preview keeps it.
   const opts = await page.evaluate(() => Array.from(document.querySelectorAll('#view-as-select option'))
     .map((o) => o.value).filter(Boolean));
   if (opts.length) {
@@ -477,7 +477,7 @@ async function toggleColumns(page) {
       const f = document.getElementById('ins-cb-fold');
       return { fold: !!f && getComputedStyle(f).display !== 'none', flag: document.body.getAttribute('data-view-as') };
     });
-    record('View-as: the Callbacks fold is hidden', va.flag === 'manager' && !va.fold, JSON.stringify(va));
+    record('View-as (6c released): the Callbacks fold shows', va.flag === 'manager' && va.fold, JSON.stringify(va));
     await page.selectOption('#view-as-select', '');
     await page.waitForTimeout(2000);
   } else {
@@ -521,10 +521,12 @@ async function toggleColumns(page) {
     const md = await pm.evaluate(() => ({
       page: document.body.getAttribute('data-page'), dir: document.body.getAttribute('data-dir'),
       fold: (function () { const f = document.getElementById('ins-cb-fold'); return !!f && getComputedStyle(f).display !== 'none'; })(),
-      called: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getOutboundReport' || c.fn === 'getDeptOutboundSummary').length,
+      open: (function () { const f = document.getElementById('ins-cb-fold'); return !!f && f.open; })(),
+      own: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getOutboundReport')
+        .every((c) => !c.args || !c.args[0] || !c.args[0].department || c.args[0].department === window.__USER__.department),
     }));
-    record('G3: for a manager (pre-release) the same link is a plain My Department landing -- Inbound, no fold, no outbound request',
-      md.page === 'dept' && md.dir !== 'out' && !md.fold && md.called === 0, JSON.stringify(md));
+    record('G3 (6c released): for a manager the same link lands on My Department with the Callbacks row open, for their own dept',
+      md.page === 'dept' && md.fold && md.open && md.own, JSON.stringify(md));
     await pm.close();
   }
 
@@ -545,7 +547,7 @@ async function toggleColumns(page) {
     await pn.close();
   }
 
-  // ---- manager: no fold, no fetch, even with Outbound saved -----------------
+  // ---- manager: the fold, for their own dept (6c released, owner 2026-12-02) --
   {
     const pm = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     pm.on('pageerror', (e) => errors.push('manager pageerror: ' + e.message));
@@ -554,9 +556,10 @@ async function toggleColumns(page) {
     const m = await pm.evaluate(() => {
       const f = document.getElementById('ins-cb-fold');
       return { fold: !!f && getComputedStyle(f).display !== 'none',
-        called: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getOutboundReport').length };
+        own: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getOutboundReport')
+          .every((c) => !c.args || !c.args[0] || !c.args[0].department || c.args[0].department === window.__USER__.department) };
     });
-    record('manager (outbound columns saved on): the Callbacks fold is hidden and never fetches', !m.fold && m.called === 0, JSON.stringify(m));
+    record('manager (6c released): the Callbacks fold shows, and any report it asks for is their own dept', m.fold && m.own, JSON.stringify(m));
     await pm.close();
   }
 

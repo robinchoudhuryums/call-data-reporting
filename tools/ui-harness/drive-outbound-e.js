@@ -346,7 +346,8 @@ function tileLines() {
     both.dir === 'both' && both.table > 0 && both.shown && both.bar === 1 && new Set(insCalls).size === insCalls.length,
     JSON.stringify({ both: both, refetch: insCalls }));
 
-  // View-as hides the fold, and the Overview served to View-as has no line.
+  // 6c released (owner 2026-12-02): View-as keeps the fold and the Overview line
+  // (a manager has both now); the direct-line row stays admin-only (OVD-1).
   const opts = await pg.evaluate(() => Array.from(document.querySelectorAll('#view-as-select option'))
     .map((o) => o.value).filter(Boolean));
   if (opts.length) {
@@ -357,17 +358,17 @@ function tileLines() {
       // Step 3: measured on the section ITSELF (the brief hides with it in View-as).
       return { fold: !!f && f.style.display !== 'none' && getComputedStyle(f).display !== 'none', flag: document.body.getAttribute('data-view-as') };
     });
-    record('View-as: the Insights Outbound fold is hidden', va.flag === 'manager' && !va.fold, JSON.stringify(va));
+    record('View-as (6c released): the Insights Outbound fold shows', va.flag === 'manager' && va.fold, JSON.stringify(va));
     await pg.click('#overview-btn');
     await pg.waitForTimeout(2500);
     const vaLines = (await pg.evaluate(tileLines)).filter((l) => l.shown);
-    record('View-as: no Overview tile shows the outbound line', vaLines.length === 0, vaLines.map((l) => l.dept).join(','));
+    record('View-as (6c released): the Overview tiles show the outbound line', vaLines.length > 0, vaLines.map((l) => l.dept).join(','));
     const vaDl = (await pg.evaluate(tileLines)).filter((l) => l.dl);
     record('OVD-1: View-as: no Overview tile shows the direct-line row', vaDl.length === 0, vaDl.map((l) => l.dept).join(','));
     await pg.selectOption('#view-as-select', '');
     await pg.waitForTimeout(2500);
     const back = (await pg.evaluate(tileLines)).filter((l) => l.shown).length;
-    record('leaving View-as brings the line back', back > 0, 'tiles with the line=' + back);
+    record('leaving View-as keeps the line', back > 0, 'tiles with the line=' + back);
   } else {
     record('View-as control is present', false, 'no #view-as-select options');
   }
@@ -378,7 +379,7 @@ function tileLines() {
   record('admin: no unmocked server calls', !unmocked.length, unmocked.join(', '));
   await pg.close();
 
-  // ---- manager: neither surface -------------------------------------------
+  // ---- manager: both surfaces (6c released, owner 2026-12-02) --------------
   {
     const pm = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     pm.on('pageerror', (e) => errors.push('manager pageerror: ' + e.message));
@@ -386,7 +387,7 @@ function tileLines() {
     await pm.goto('file://' + path.join(__dirname, 'site', 'index-manager.html'));
     await pm.waitForTimeout(3000);
     const mLines = (await pm.evaluate(tileLines)).filter((l) => l.shown);
-    record('manager: no Overview tile shows the outbound line', mLines.length === 0, mLines.map((l) => l.dept).join(','));
+    record('manager (6c released): the Overview tiles show the outbound line', mLines.length > 0, mLines.map((l) => l.dept).join(','));
     const mDl = (await pm.evaluate(tileLines)).filter((l) => l.dl);
     record('OVD-1: manager: no Overview tile shows the direct-line row', mDl.length === 0, mDl.map((l) => l.dept).join(','));
     await openDept(pm, meta);
@@ -395,7 +396,7 @@ function tileLines() {
       return { fold: !!f && getComputedStyle(f).display !== 'none',
         called: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDeptOutboundSummary').length };
     });
-    record('manager: the Insights Outbound fold is hidden and never fetches', !m.fold && m.called === 0, JSON.stringify(m));
+    record('manager (6c released): the Insights Outbound fold shows and fetches', m.fold && m.called > 0, JSON.stringify(m));
     await pm.close();
   }
 

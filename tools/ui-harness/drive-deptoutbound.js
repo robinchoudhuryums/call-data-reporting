@@ -47,7 +47,7 @@ async function openDept(page, meta) {
   const browser = await chromium.launch(launchOptions());
   const errors = [];
 
-  // ---- manager: no switch, inbound only -----------------------------------
+  // ---- manager: the 6c release (owner 2026-12-02) -- the switch, own dept ---
   {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     page.on('pageerror', (e) => errors.push('manager pageerror: ' + e.message));
@@ -58,11 +58,14 @@ async function openDept(page, meta) {
     await openDept(page, meta);
     const st = await page.evaluate(() => ({
       sw: getComputedStyle(document.getElementById('dept-dir-switch')).display,
+      directBtn: (function () { var b = document.querySelector('#dept-dir-switch [data-dir-pick="direct"]');
+        return !!b && getComputedStyle(b).display !== 'none'; })(),
       inShown: getComputedStyle(document.getElementById('agents-in-wrap')).display !== 'none',
       obShown: getComputedStyle(document.getElementById('agents-ob-wrap')).display !== 'none',
       called: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDeptOutboundSummary').length,
     }));
-    record('manager: the outbound columns toggle is hidden', st.sw === 'none', st.sw);
+    record('manager (6c released): the direction switch shows, its Direct button stays admin-only',
+      st.sw !== 'none' && !st.directBtn, JSON.stringify({ sw: st.sw, direct: st.directBtn }));
     // P7 (#94): a manager sees the attendance beside the per-day figure of an
     // agent with partial days -- the mark, never the reason.
     {
@@ -186,8 +189,12 @@ async function openDept(page, meta) {
       return { shown: !!el && getComputedStyle(el).display !== 'none',
                called: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDirectCallReport').length }; });
     record('manager: no Team Direct Calls card and no direct-call request (D3, admin-only)', !tdcM.shown && tdcM.called === 0, JSON.stringify(tdcM));
-    record('manager: a stored "columns on" preference still shows the INBOUND table',
-      st.inShown && !st.obShown, JSON.stringify(st));
+    record('manager (6c released): a stored "Inbound + outbound" preference shows the outbound columns and fetches them',
+      !st.inShown && st.obShown && st.called > 0, JSON.stringify(st));
+    // 6c released: the stored preference opened the outbound columns; the
+    // Transfer % checks below read the INBOUND table, so pick it first.
+    await page.click('#dept-dir-switch [data-dir-pick="in"]');
+    await page.waitForTimeout(800);
     // Owner 2026-10-22: the CSR manager's table carries Transfer % -- the same
     // data the Transfer % tile already shows them -- and sorting by it sinks
     // an agent with no transfer row in BOTH directions.
