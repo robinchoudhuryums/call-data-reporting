@@ -4684,8 +4684,11 @@ When something looks wrong, before assuming a code bug, check:
     option B 2026-12-01).** cdr-import appends a row to the `Build Ledger` tab
     of the CDR Report workbook each time it REBUILDS a date's output:
     `Date | Output | Built At | Rules Version | Rows | Build Stamp`, Output one
-    of DQE / Direct / Inbound / Outbound (cdr-report's `runDailyDQEBuild_`
-    writes DQE rows too). The tab is created on first use, six columns wide,
+    of DQE / Direct / Inbound / Outbound / CDR / QCD / CSR / DirectCalls
+    (cdr-report's `runDailyDQEBuild_` writes DQE rows too; CDR / QCD / CSR from
+    the daily blocks and, on the bulk path, one row per date the batch archive
+    wrote; DirectCalls when the per-call `direct_calls` list is rebuilt,
+    `rebuildDirectCallHeldDates()` included -- FO-261-12). The tab is created on first use, six columns wide,
     every cell plain text; nobody edits it, and it grows by a few rows a day.
     A no-op (the date already built) writes nothing. A failure to write a
     ledger row never fails the import -- the date is simply not recorded.
@@ -4704,8 +4707,8 @@ When something looks wrong, before assuming a code bug, check:
     (`buildDQEHistoricalData.js`, BOTH copies) and adds an
     `IMPORT_RULE_CHANGES_` entry with that version; `build-ledger.test.js`
     fails when they disagree. Then deploy cdr-import AND cdr-report, so both
-    writers stamp the new version. Not tracked yet: the CDR / QCD / CSR
-    Transfer sheets, and `rebuildDirectCallHeldDates()` (#90).
+    writers stamp the new version. Q Path is the one history sheet not
+    tracked: it has no reader (INV-52).
 
 97. **`diagnoseQueueSplitTalk` -- would the per-queue split's talk move if it
     followed the ANSWER? (F41-0, cycle 261, owner 2026-12-02; cdr-import,

@@ -1726,6 +1726,10 @@ function processBatchArchive(silent = false, callerHoldsLock = false) {
     if (qPathRows.length > 0 && salesHD) salesHD.getRange(salesHD.getLastRow() + 1, 1, qPathRows.length, 11).setValues(qPathRows);
     if (qcdRows.length > 0   && qcdHD)   qcdHD.getRange(qcdHD.getLastRow()     + 1, 1, qcdRows.length,   12).setValues(qcdRows);
     if (csrRows.length > 0   && csrHD)   csrHD.getRange(csrHD.getLastRow()     + 1, 1, csrRows.length,   18).setValues(csrRows);
+    // FO-261-12: the four writes above landed -- one ledger row per date per sheet.
+    if (obcHD) ledgerRecordBatch_(targetSS, cdrRows, 'CDR');
+    if (qcdHD) ledgerRecordBatch_(targetSS, qcdRows, 'QCD');
+    if (csrHD) ledgerRecordBatch_(targetSS, csrRows, 'CSR');
 
     if (cdrRows.length > 0 && obcHD) {
       // F-18: mirror the bulk-archived CDR rows to Neon (the daily path
@@ -2361,6 +2365,28 @@ function updateOutputSheet(sheet, res, dateObj) {
   });
 }
 
+// FO-261-12: the build ledger (ST3) for the history sheets this file writes.
+// The importer's dateObj is a noon LOCAL date, so its own y/m/d is the call
+// date (the same reading recordBuildLedger_'s DQE caller makes).
+function ledgerIsoOfDate_(d) {
+  return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+}
+function ledgerRecordDay_(targetSS, dateObj, output, rows) {
+  if (typeof recordBuildLedger_ !== 'function' || !dateObj || !(rows > 0)) return;
+  recordBuildLedger_(targetSS, ledgerIsoOfDate_(dateObj), output, rows);
+}
+/** The bulk batch archive writes many dates at once: one ledger row per date (col C) it wrote. */
+function ledgerRecordBatch_(targetSS, rows, output) {
+  if (typeof recordBuildLedger_ !== 'function' || !rows || !rows.length) return;
+  var tz = historySheetTz_(targetSS), perDay = {};
+  rows.forEach(function (r) {
+    var d = r[2];
+    var key = (d && typeof d.getTime === 'function') ? historyDateKey_(d, tz) : historyCellIso_(d, tz);
+    if (key) perDay[key] = (perDay[key] || 0) + 1;
+  });
+  Object.keys(perDay).sort().forEach(function (iso) { recordBuildLedger_(targetSS, iso, output, perDay[iso]); });
+}
+
 function processIntegratedHistory(targetSS, outputSheet, results, dateObj, skipCDR, skipQPath, skipQCD, skipCSR, skipDQE, rawDataSheet, force, forceDeleted) {
   // P26: which sheets the caller's force-delete ACTUALLY cleared. Defaults to
   // all-true so a caller that doesn't pass it keeps the old (over-eager but
@@ -2506,6 +2532,7 @@ if (!skipCDR && obcHD) {
         notes: dateObj.toDateString(),
       });
     } catch (logErr) { /* best-effort */ }
+    ledgerRecordDay_(targetSS, dateObj, 'CDR', cdrCount);   // FO-261-12
 
     if (neonDeferred) {
       console.log('processIntegratedHistory: CDR Neon mirror deferred (NEON_MIRROR_MODE=deferred).');
@@ -2647,6 +2674,7 @@ if (!skipCDR && obcHD) {
           notes: dateObj.toDateString(),
         });
       } catch (logErr) { /* best-effort */ }
+      ledgerRecordDay_(targetSS, dateObj, 'QCD', qcdCount);   // FO-261-12
 
             // Phase 3: mirror to Neon. Failure is logged + emailed; sheet write stands.
       if (neonDeferred) {
@@ -2758,6 +2786,7 @@ if (!skipCDR && obcHD) {
           notes: dateObj.toDateString(),
         });
       } catch (logErr) { /* best-effort */ }
+      ledgerRecordDay_(targetSS, dateObj, 'CSR', csrCount);   // FO-261-12
       // Standing guard (best-effort, non-blocking): flag a likely fan-out
       // re-inflation so it surfaces in the Alerts modal Pipeline Health
       // without failing the import. See csrTransferGuardFindings_.

@@ -1356,6 +1356,10 @@ function writeDirectCallRowsToNeon_(rows, monthYear, isoDate, events) {
     // AC-6: the per-call list, same transaction (undefined = an older caller: left alone).
     const ne = (events !== undefined) ? dcWriteEvents_(conn, isoDate, events) : null;
     conn.commit();
+    // FO-261-12: the per-call direct_calls list for isoDate was rebuilt (a quiet day included).
+    if (ne !== null && typeof recordBuildLedger_ === 'function' && typeof buildLedgerTargetSs_ === 'function') {
+      recordBuildLedger_(buildLedgerTargetSs_(), isoDate, 'DirectCalls', ne);
+    }
     return ne === null ? { inserted: n } : { inserted: n, events: ne };
   } catch (e) {
     try { conn.rollback(); } catch (rb) {}

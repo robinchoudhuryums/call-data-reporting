@@ -1495,13 +1495,15 @@ function logPipelineHealth_(ss, event) {
 //
 // Append-only (no read-modify-write, so the two projects can never overwrite
 // each other's row); the reader takes the latest row per (date, output).
+// FO-261-12: CDR / QCD / CSR Transfer (autoImport's daily blocks and the bulk
+// batch archive) and DirectCalls (the per-call direct_calls list) record too.
 // Every cell is plain text (`@`) -- an ISO date string would otherwise coerce
 // to a Date (the F-3 class). Best-effort: a ledger failure never fails a build.
 // The tab is created on first use, trimmed to its six columns (#62).
 var BUILD_LEDGER_SHEET_ = 'Build Ledger';
 var BUILD_LEDGER_RULES_VERSION_ = 1;
 var BUILD_LEDGER_HEADERS_ = ['Date', 'Output', 'Built At', 'Rules Version', 'Rows', 'Build Stamp'];
-var BUILD_LEDGER_OUTPUTS_ = ['DQE', 'Direct', 'Inbound', 'Outbound'];
+var BUILD_LEDGER_OUTPUTS_ = ['DQE', 'Direct', 'Inbound', 'Outbound', 'CDR', 'QCD', 'CSR', 'DirectCalls'];   // FO-261-12 added the last four
 
 function recordBuildLedger_(ss, iso, output, rows) {
   try {
