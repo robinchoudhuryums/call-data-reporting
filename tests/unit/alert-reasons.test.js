@@ -201,6 +201,35 @@ test('#81: agent-low\'s N workdays step over an exception day for that departmen
   assert.deepEqual(ranges, [['2026-10-09', '2026-10-14']], '10-14, 10-12, 10-09 -- 10-13 is not a workday to judge');
 });
 
+// SF-3 (broad-scan 2026-11-24, scan F32): the callbacks reason follows #81 too.
+test('SF-3: the callbacks reason is not assessed on an exception day, and its workday walk steps over one', function () {
+  install({ exc: [['2026-10-14', '', '8x8 outage', 'TRUE']],
+    props: { ALERT_REASON_RULES: JSON.stringify({ CSR: { callbacks: { minCallers: 1 } } }) } });
+  stubDays();
+  const asked = [];
+  h.ctx.alertCallbackMisses_ = function (dept, ab, thru) {
+    asked.push([dept, ab, thru]);
+    return { available: true, total: 9, missed: [{}, {}, {}], pending: 0 };
+  };
+  h.ctx.sendAlertEmail_ = function () {};
+  h.ctx.alertReasonSendCallbacks_ = function () { throw new Error('nothing is emailed on an exception day'); };
+  const res = h.call('runAlertsCore_', '2026-10-14', false, 'daily-trigger');
+  const cb = res.filter(function (r) { return r.reason === 'callbacks'; })[0];
+  assert.equal(cb.status, 'skipped');
+  assert.match(cb.notes, /Exception day \(2026-10-14\): 8x8 outage -- not assessed/);
+  assert.equal(asked.length, 0, 'the outage day is never judged');
+
+  // A one-department exception day on the PREVIOUS workday: its callers are not the ones judged.
+  install({ exc: [['2026-10-13', 'CSR', 'CSR phones down', 'TRUE']],
+    props: { ALERT_REASON_RULES: JSON.stringify({ CSR: { callbacks: { minCallers: 1 } } }) } });
+  stubDays();
+  asked.length = 0;
+  h.ctx.alertCallbackMisses_ = function (dept, ab, thru) { asked.push([dept, ab, thru]); return { available: true, total: 0, missed: [], pending: 0 }; };
+  h.call('runAlertsCore_', '2026-10-14', false, 'daily-trigger');
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [['CSR', '2026-10-12', '2026-10-14']],
+    '10-13 is CSR\'s exception day, so 10-12\'s callers are the ones judged');
+});
+
 test('a reason that throws is an error row, and the run still finishes', function () {
   install({ props: { ALERT_REASON_RULES: JSON.stringify({ CSR: { agentLow: { threshold: 50, days: 3 } }, Sales: { agentLow: { threshold: 50, days: 3 } } }) } });
   stubDays();

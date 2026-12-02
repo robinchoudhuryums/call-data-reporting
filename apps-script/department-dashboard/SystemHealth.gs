@@ -49,6 +49,23 @@ var HEALTH_PIPELINE_SCAN_ROWS = 250;
 // it logs successes, so its latest row IS the truth. Keep this list in sync
 // with the failure-only names in INV-44.
 var HEALTH_FAILURE_ONLY_MAX_AGE_MS_ = 4 * 86400000;   // Fri -> Tue morning stays visible
+// F29 (cycle 261): the nightly historical sort check runs EVERY day (cdr-report,
+// ~3 AM); past this its latest row is two missed nights old, so the row says
+// STALE instead of repeating an old verdict as current.
+var HEALTH_HISTORICAL_SORT_MAX_AGE_MS_ = 2 * 86400000;
+// G3 / G5 (cycle 261 E1): the two detector windows. The ledger spans a month of
+// workdays; the queue check spans the per-queue split's capture window (the
+// ~14-day Call_Legs horizon, Operator State #40), since an older date may
+// carry no split at all.
+var HEALTH_PERCALL_LEDGER_DAYS_ = 30;
+var HEALTH_QUEUE_UNMAPPED_DAYS_ = 14;
+
+/** PURE. 'YYYY-MM-DD' minus n calendar days (UTC noon, DST-safe). */
+function healthIsoMinusDays_(iso, n) {
+  var p = String(iso || '').split('-');
+  var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12) - n * 86400000);
+  return d.toISOString().slice(0, 10);
+}
 var HEALTH_FAILURE_ONLY_STEPS_ = [
   'processIntegratedHistory:CDR:neon',
   'processIntegratedHistory:QCD:neon',
@@ -160,6 +177,11 @@ var HEALTH_DEFERRED_MAX_MS_ = 3 * 3600000;
 // Kept in step with cdr-report/sheetSpace.js's copies by cross-file-pins.
 var WORKBOOK_CELL_CAP_ = 10000000;
 var WORKBOOK_CELL_WARN_PCT_ = 80;
+// F30 (cycle 261): cdr-report's repair-backup workbook keeps the newest
+// HR_BACKUP_KEEP_ snapshots per sheet (sheetRepairs.js; cross-file-pins keeps
+// this copy equal), each a whole-grid copy -- so a full set of DQE snapshots
+// costs KEEP x DQE's ALLOCATED grid against that workbook's own 10M cap.
+var HEALTH_HR_BACKUP_KEEP_ = 6;
 // PROPS-1 (reflect 207-211): the dashboard's Script Properties store has a
 // 500 KB TOTAL quota shared by every key -- operator config, engine stamps
 // and the escalation outage snapshots (rows + threads, ~96 KB at their
@@ -235,12 +257,14 @@ function getSystemHealth(req) {
     healthHistoricalSortRow_(add, ctx);
     healthInv16SkewRow_(add, ctx);
     healthDeployCurrencyRow_(add, ctx);   // G4
+    healthRuleRegisterRow_(add);   // ST3
     healthNeonConfigRows_(add, ctx);
   }
   if (part !== 'fast') healthNeonLiveRows_(add, ctx);
   if (part !== 'neon') {
     healthTriggerRows_(add, ctx);
     healthOutcomeRows_(add, ctx);
+    healthReleaseRows_(add, ctx);   // ST4
     healthBackupScrubRow_(add, ctx);
     healthBeaconRow_(add);
     healthConfigRows_(add, ctx);
@@ -248,8 +272,10 @@ function getSystemHealth(req) {
     healthSetupSheetsRow_(add);
     healthWorkbookCellsRow_(add);
     healthFallbackTabRows_(add, ctx);   // OFB-2
+    healthUnmappedQueueRow_(add, ctx);   // G5 (sheet read source)
     healthUsageRows_(add);
   }
+  if (part === 'neon') healthUnmappedQueueRow_(add, ctx);   // G5 (neon read source)
 
   var warnCount = rows.filter(function (r) { return r.status === 'warn'; }).length;
   return { generatedAt: new Date().toISOString(), rows: rows, warnCount: warnCount, part: part };
@@ -542,13 +568,21 @@ function healthHistoricalSortRow_(add, ctx) {
       var hsSorted  = hsKeys.filter(function (k) { return !hsIsFail(k) && /^sorted/.test(String(hsLatest[k].notes || '')); });
       var hsSkipped = hsKeys.filter(function (k) { return !hsIsFail(k) && /^skipped/.test(String(hsLatest[k].notes || '')); });
       var hsNewest  = hsKeys.map(function (k) { return String(hsLatest[k].timestamp || ''); }).sort().pop() || '';
-      if (hsFailing.length) {
+      var hsAge = healthAgeMs_(hsNewest, Date.now());
+      if (hsAge != null && hsAge > HEALTH_HISTORICAL_SORT_MAX_AGE_MS_) {
+        add('pipeline', 'historical-sort', 'Nightly historical sort check', 'warn',
+          'stale: no run recorded for ' + Math.floor(hsAge / 86400000) + ' days (latest row ' + hsNewest + ')',
+          'The check runs every night, so this is a stopped trigger, HISTORICAL_SORT_ENABLED switched off in '
+          + 'the cdr-report project, or a run killed before it wrote its rows. The last verdict was: '
+          + (hsFailing.length ? hsFailing.length + ' sheet(s) failing' : 'no failures') + '. Re-install from CDR '
+          + 'Report → CDR Tools → Nightly Historical Sort Check (Operator State #61).');
+      } else if (hsFailing.length) {
         add('pipeline', 'historical-sort', 'Nightly historical sort check', 'warn',
           hsFailing.length + ' sheet(s) the check could not fix: '
             + hsFailing.map(function (k) { return hsName(k) + ' (' + hsHead(k) + ')'; }).join('; '),
           'A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → '
           + 'the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME '
-          + 'pointer (finish that backfill or delete the property, CRT-6); a "check threw" or bulk-path '
+          + 'pointer (finish that backfill or delete the property, CRT-6); BULK-MARKER-UNREADABLE (F28) and a "check threw" or bulk-path '
           + '"sort threw" row clears on the next clean nightly run. Latest row ' + hsNewest + '. Operator State #61.');
       } else if (hsSorted.length) {
         add('pipeline', 'historical-sort', 'Nightly historical sort check', 'warn',
@@ -807,6 +841,29 @@ function healthNeonLiveRows_(add, ctx) {
         }
       }
     } catch (e) { add('neon', 'retention-risk', 'Per-call tables vs retention window', 'warn', 'probe failed', String(e && e.message || e)); }
+    // G3 (cycle 261 E1): the per-call stores lined up against EACH OTHER, per
+    // workday, over the last HEALTH_PERCALL_LEDGER_DAYS_ ending at the latest
+    // DQE date (so a morning before the import is not a gap). Rides the shared
+    // connection (R21).
+    try {
+      if (neonConfigured && typeof ncPerCallLedger_ === 'function') {
+        if (!sharedNeonConn) {
+          add('neon', 'percall-ledger', 'Per-call stores, day by day', 'muted',
+            'Neon unreachable — not measured this load');
+        } else {
+          var plTo = getLatestDataDate();
+          if (!plTo) {
+            add('neon', 'percall-ledger', 'Per-call stores, day by day', 'muted', 'no DQE date to anchor the window');
+          } else {
+            var plFrom = healthIsoMinusDays_(plTo, HEALTH_PERCALL_LEDGER_DAYS_ - 1);
+            var pl = ncPerCallLedgerRow_(ncPerCallLedger_(sharedNeonConn, plFrom, plTo, function (iso) {
+              try { return (typeof isCompanyHoliday_ === 'function') && isCompanyHoliday_(iso); } catch (e) { return false; }
+            }), plFrom, plTo);
+            add('neon', 'percall-ledger', 'Per-call stores, day by day', pl.status, pl.value, pl.hint);
+          }
+        }
+      }
+    } catch (e) { add('neon', 'percall-ledger', 'Per-call stores, day by day', 'warn', 'probe failed', String(e && e.message || e)); }
     // Storage by table (roadmap parallel track): the THIRD capacity row. The
     // egress gauge counts what we read; this one measures what we STORE --
     // the figure that reached 89% of the free tier twice with nothing on this
@@ -1051,7 +1108,8 @@ function healthOutcomeRows_(add, ctx) {
       // F-e: 'ok N new, M continuing ...' / 'skipped (...)' / 'ERROR: ...'.
       // A skip here is a genuine attention state (flags unavailable or Neon
       // down = no worklist upkeep), so the bad-word match is correct for it.
-      ['out-coaching', 'Coaching delivery — last run', 'COACHING_DELIVERY_LAST', 'COACHING_DELIVERY_LAST_RESULT', 'runCoachingDelivery_', 'COACHING_DELIVERY_ENABLED', 9 * DAY_],
+      // SF-4: + the START stamp -- a killed run records nothing, so a START newer than LAST reads INTERRUPTED.
+      ['out-coaching', 'Coaching delivery — last run', 'COACHING_DELIVERY_LAST', 'COACHING_DELIVERY_LAST_RESULT', 'runCoachingDelivery_', 'COACHING_DELIVERY_ENABLED', 9 * DAY_, 'COACHING_DELIVERY_STARTED'],
       // R27: 'ok pruned N row(s) ...' (a budget-hit backlog is still ok --
       // it continues next run) / 'FAILED n step(s) threw ...' / 'skipped (...)'.
       ['out-neonretention', 'Neon retention — last prune', 'NEON_RETENTION_LAST', 'NEON_RETENTION_LAST_RESULT', 'runNeonRetentionWeekly_', 'NEON_RETENTION_ENABLED', 9 * DAY_],
@@ -1340,6 +1398,341 @@ function healthSetupSheetsRow_(add) {
   } catch (e) { add('sheets', 'setup-sheets', 'setup()-managed sheets', 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
+/**
+ * PURE (G5, cycle 261 E1). The raw queue names in the rows' per-queue split
+ * (col AI / dqe_history.queue_split) that `mapped` (lowercased raw names ->
+ * true) does not claim, with their rings, answers, days and agents -- busiest
+ * first; queues with no ring are left out. Sentinel rows (INV-23) are skipped,
+ * as the narrowing skips them. Returns { queues, splitRows }.
+ */
+function healthUnmappedSplitQueues_(rows, mapped) {
+  var by = {}, splitRows = 0;
+  (rows || []).forEach(function (row) {
+    var agent = String((row && row.agent) || '').trim();
+    if (!agent || /^A_Q_/.test(agent) || agent === 'Backup CSR') return;
+    var raw = String(row.queueSplit == null ? '' : row.queueSplit).trim();
+    if (!raw) return;
+    var split;
+    try { split = JSON.parse(raw); } catch (e) { return; }
+    if (!split || typeof split !== 'object') return;
+    splitRows++;
+    Object.keys(split).forEach(function (q) {
+      var k = String(q).trim().toLowerCase();
+      if (!k || (mapped && mapped[k])) return;
+      var e = split[q] || {};
+      var b = by[q] = by[q] || { queue: q, rung: 0, answered: 0, days: {}, agents: {} };
+      b.rung += Number(e.r) || 0;
+      b.answered += Number(e.a) || 0;
+      if (row.dateIso) b.days[row.dateIso] = true;
+      b.agents[agent] = true;
+    });
+  });
+  var queues = Object.keys(by).map(function (q) {
+    var b = by[q];
+    return { queue: q, rung: b.rung, answered: b.answered,
+             days: Object.keys(b.days).length, agents: Object.keys(b.agents).length };
+  }).filter(function (b) { return b.rung > 0; })
+    .sort(function (a, b) { return b.rung - a.rung || (a.queue < b.queue ? -1 : 1); });
+  return { queues: queues, splitRows: splitRows };
+}
+
+/**
+ * G5 (cycle 261 E1): a raw queue name in the feed that NO department claims.
+ * Under QUEUE_SPLIT_SCOPE=dept (production, #42) its calls leave every
+ * department's per-agent figures, and its queue-only abandons reach no Missed
+ * card -- with nothing on any page saying so (the chip that once did is
+ * hidden; the audit, #41, is editor-run). Reads the DQE rows through the ACTIVE
+ * source: the sheet in the fast half, Neon in the Neon half, so the fast half
+ * never opens Neon (R21). A detector: it sees every day, exception days included.
+ */
+function healthUnmappedQueueRow_(add, ctx) {
+  var label = 'Feed queues mapped to no department';
+  var src = 'sheet';
+  try { src = (typeof getDqeReadSource_ === 'function') ? getDqeReadSource_() : 'sheet'; } catch (eS) { src = 'sheet'; }
+  var useNeon = src === 'neon';
+  if ((ctx.part === 'fast' && useNeon) || (ctx.part === 'neon' && !useNeon)) return;
+  if (typeof getLatestDataDate !== 'function' || typeof sheetFetchDqeRows_ !== 'function'
+      || typeof inboundQueuesForDept_ !== 'function') {
+    add('config', 'queue-unmapped', label, 'muted', 'n/a (probe unavailable)');
+    return;
+  }
+  try {
+    var to = getLatestDataDate();
+    if (!to) { add('config', 'queue-unmapped', label, 'muted', 'no DQE data'); return; }
+    var from = healthIsoMinusDays_(to, HEALTH_QUEUE_UNMAPPED_DAYS_ - 1);
+    var rows = null;
+    if (useNeon && typeof neonFetchDqeRows_ === 'function') {
+      rows = neonFetchDqeRows_(from, to);
+      if (typeof neonDqeRowsUsable_ === 'function' && !neonDqeRowsUsable_(rows)) rows = null;
+    }
+    if (!rows) rows = sheetFetchDqeRows_(from, to);
+    var mapped = {};
+    getAllDepartments_().forEach(function (d) {
+      var qs = [];
+      try { qs = inboundQueuesForDept_(d, { includeChildren: false }) || []; } catch (eQ) { qs = []; }
+      qs.forEach(function (q) { var k = String(q || '').trim().toLowerCase(); if (k) mapped[k] = true; });
+    });
+    var res = healthUnmappedSplitQueues_(rows, mapped);
+    var scope = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+    if (!res.splitRows) {
+      add('config', 'queue-unmapped', label, 'muted',
+        'no per-queue split in ' + from + ' to ' + to,
+        'The split (col AI) is written by the daily build; a window with none is pre-Phase-1 data or a build '
+        + 'that left it blank (Operator State #40).');
+      return;
+    }
+    if (!res.queues.length) {
+      add('config', 'queue-unmapped', label, 'ok',
+        'every queue in the per-queue split ' + from + ' to ' + to + ' maps to a department');
+      return;
+    }
+    add('config', 'queue-unmapped', label, 'warn',
+      res.queues.length + ' queue(s) mapped to no department: '
+        + res.queues.slice(0, 5).map(function (q) {
+          return q.queue + ' (' + q.rung + ' rings over ' + q.days + ' day' + (q.days === 1 ? '' : 's') + ')';
+        }).join('; ') + (res.queues.length > 5 ? ' …' : ''),
+      (scope === 'dept'
+        ? 'QUEUE_SPLIT_SCOPE=dept: these calls are left out of EVERY department\'s per-agent figures, and their '
+          + 'queue-only abandons reach no Missed card. '
+        : 'QUEUE_SPLIT_SCOPE is off, so per-agent figures still count them, but their queue-only abandons reach no '
+          + 'Missed card, and they drop out the day the scope is set to dept (#42). ')
+      + 'Add the RAW name to the owning department\'s "Inbound queue aliases" in Dept Config (Operator State '
+      + '#14); auditQueueSplitAttribution() (#41) shows a date\'s full picture.');
+  } catch (e) { add('config', 'queue-unmapped', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+/**
+ * ST3 (broad-scan cycle 261, owner option B): the "rule changed -- dates still
+ * on the old rule" register. cdr-import (and cdr-report's DQE safety net)
+ * append a row to the `Build Ledger` tab each time they REBUILD a date's
+ * output, stamped with BUILD_LEDGER_RULES_VERSION_ (buildDQEHistoricalData.js,
+ * both INV-16 copies). This list names what each version changed.
+ *
+ * TO ADD A RULE that does not rewrite past dates: bump the version there and
+ * add an entry here with that version, the outputs it changes (DQE / Direct /
+ * Inbound / Outbound) and a sentence a manager-facing admin can act on.
+ * tests/unit/build-ledger.test.js fails when the newest version here and the
+ * build's disagree.
+ * Version 1 is the ledger's start: every rule in force when it began.
+ */
+var IMPORT_RULE_CHANGES_ = [
+  { version: 1, id: 'baseline', outputs: ['DQE', 'Direct', 'Inbound', 'Outbound'],
+    rule: 'the rules in force when the ledger began -- including this cycle\'s TT-1 (DQE talk on an '
+      + 'agent\'s own outgoing answer leg), which no date built before the ledger carries' },
+];
+var HEALTH_BUILD_LEDGER_SHEET_ = 'Build Ledger';
+var HEALTH_RULE_REGISTER_SHOW_ = 6;
+
+/**
+ * ST3 (pure): the latest version per (date, output) and, per rule after the
+ * baseline, the recorded dates still below it (newest first). A date absent
+ * from the ledger was built before it began and is reported as such, never
+ * listed (that is all history at first).
+ */
+function healthRuleRegister_(ledgerRows, changes) {
+  var latest = {};
+  var first = '', bad = 0;
+  (ledgerRows || []).forEach(function (r) {
+    var iso = String(r[0] || '').trim(), out = String(r[1] || '').trim();
+    var at = String(r[2] || '').trim(), ver = Number(String(r[3] || '').trim());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !out || !(ver >= 1)) { if (iso || out) bad++; return; }
+    var k = iso + '|' + out;
+    if (!latest[k] || at > latest[k].at) latest[k] = { iso: iso, out: out, at: at, ver: ver };
+    if (!first || iso < first) first = iso;
+  });
+  var keys = Object.keys(latest);
+  var dates = {};
+  keys.forEach(function (k) { dates[latest[k].iso] = true; });
+  var current = 0;
+  (changes || []).forEach(function (c) { if (c.version > current) current = c.version; });
+  var behind = [];
+  (changes || []).forEach(function (c) {
+    if (!(c.version > 1)) return;
+    var hit = {};
+    keys.forEach(function (k) {
+      var e = latest[k];
+      if (c.outputs.indexOf(e.out) !== -1 && e.ver < c.version) (hit[e.iso] = hit[e.iso] || []).push(e.out);
+    });
+    var isos = Object.keys(hit).sort().reverse();
+    if (isos.length) behind.push({ change: c, dates: isos.map(function (d) { return { iso: d, outputs: hit[d].sort() }; }) });
+  });
+  return { first: first, recordedDates: Object.keys(dates).length, current: current, behind: behind, unreadable: bad };
+}
+
+/** ST3: Health row -- dates still built under an older import rule. */
+function healthRuleRegisterRow_(add) {
+  var label = 'Dates on an older import rule';
+  try {
+    var ss = openSpreadsheet_();
+    var sh = ss ? ss.getSheetByName(HEALTH_BUILD_LEDGER_SHEET_) : null;
+    if (!sh) {
+      add('pipeline', 'rule-register', label, 'muted', 'build ledger not started',
+        'cdr-import writes the `' + HEALTH_BUILD_LEDGER_SHEET_ + '` tab from its first import after the ST3 deploy '
+        + '(Operator State #96). Until then nothing records which rules built a date.');
+      return;
+    }
+    var last = sh.getLastRow();
+    var rows = last > 1 ? sh.getRange(2, 1, last - 1, 6).getDisplayValues() : [];
+    var res = healthRuleRegister_(rows, IMPORT_RULE_CHANGES_);
+    var before = res.first
+      ? 'Dates before ' + res.first + ' were built before the ledger began, so they predate every rule it lists'
+      : '';
+    var base = IMPORT_RULE_CHANGES_.filter(function (c) { return c.version === 1; })[0];
+    if (!res.recordedDates) {
+      add('pipeline', 'rule-register', label, 'muted', 'build ledger empty',
+        'The tab exists but holds no readable row yet' + (res.unreadable ? ' (' + res.unreadable + ' unreadable)' : '')
+        + '. It fills from the next import (#96).');
+      return;
+    }
+    if (!res.behind.length) {
+      add('pipeline', 'rule-register', label, res.unreadable ? 'warn' : 'ok',
+        res.recordedDates + ' date(s) recorded since ' + res.first + ', all on the current rules (v' + res.current + ')'
+          + (res.unreadable ? '; ' + res.unreadable + ' unreadable ledger row(s)' : ''),
+        before + (base ? ': ' + base.rule : '') + '. Re-import such a date to bring it onto them (#56).');
+      return;
+    }
+    var parts = res.behind.map(function (b) {
+      var shown = b.dates.slice(0, HEALTH_RULE_REGISTER_SHOW_).map(function (d) {
+        return d.iso + ' (' + d.outputs.join(', ') + ')';
+      });
+      return b.change.id + ': ' + b.dates.length + ' date(s) -- ' + shown.join(', ')
+        + (b.dates.length > HEALTH_RULE_REGISTER_SHOW_ ? ' …' : '');
+    });
+    add('pipeline', 'rule-register', label, 'warn', parts.join('; '),
+      res.behind.map(function (b) { return b.change.id + ' (v' + b.change.version + '): ' + b.change.rule; }).join(' ')
+      + ' Re-import each listed date (CDR Tools -> Make a date whole, or Manual Export; Operator State #56): inside '
+      + 'the ~14-day Call_Legs window it is a plain re-import, an older date needs its source re-imported first. '
+      + before + '.');
+  } catch (e) { add('pipeline', 'rule-register', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+/**
+ * ST4 (broad-scan cycle 261, E4): RELEASE READINESS -- the four manager
+ * surfaces that are built and held back, and which of each one's
+ * preconditions hold today. One row per surface, read from state the code
+ * already keeps (Script Properties, the trigger map, the gate constant, the
+ * two tools' recorded verdicts), so the page never runs a probe itself:
+ *   ok    -- released and every precondition holds, OR held and ready to release
+ *   muted -- held, and the hint names the next step (not a fault)
+ *   warn  -- a release switch is ON while a precondition fails
+ * The release itself stays the documented step in each item (#63 / #77 /
+ * #48 / #95); this only says whether it is safe to take.
+ */
+var RELEASE_VETTING_MAX_AGE_DAYS_ = 30;
+var RELEASE_PROBE_MAX_AGE_DAYS_ = 30;
+
+/** PURE: the rows for a state snapshot `s` (see healthReleaseRows_). */
+function releaseReadinessRows_(s) {
+  var rows = [];
+  var ageDays = function (iso) {
+    var t = Date.parse(String(iso || ''));
+    return isNaN(t) ? null : Math.floor((s.nowMs - t) / 86400000);
+  };
+  var day = function (iso) { return String(iso || '').slice(0, 10); };
+  var row = function (key, label, released, unmet, readyText, doneText, item, always) {
+    var hint = (unmet.length ? 'Still needed: ' + unmet.join('; ') + '. ' : '') + (always ? always + ' ' : '')
+      + 'Operator State ' + item + '.';
+    if (released) {
+      rows.push({ key: key, label: label, status: unmet.length ? 'warn' : 'ok',
+        value: unmet.length ? 'switched on, but: ' + unmet[0] : doneText, hint: hint });
+    } else {
+      rows.push({ key: key, label: label, status: unmet.length ? 'muted' : 'ok',
+        value: unmet.length ? 'held -- next: ' + unmet[0] : readyText, hint: hint });
+    }
+  };
+
+  // 1. The outbound views (6c, #63).
+  var ob = [];
+  if (!s.neonConfigured) ob.push('Neon is not configured on this project (#18)');
+  var vAge = ageDays(s.vettingLast);
+  // Vetting is a PRE-release check: once released, only the live wiring counts.
+  if (s.obGated === false) { /* released: the vetting record no longer gates anything */ }
+  else if (!s.vettingLast) ob.push('run runOutboundVettingCheck (#63 step 2) -- no run recorded');
+  else if (!/^ok parity/.test(String(s.vettingResult || ''))) {
+    ob.push('the last vetting run (' + day(s.vettingLast) + ') read "' + String(s.vettingResult || '').slice(0, 80)
+      + '" -- release only on ok parity');
+  } else if (vAge != null && vAge > RELEASE_VETTING_MAX_AGE_DAYS_) {
+    ob.push('the last clean vetting run is ' + vAge + ' days old -- re-run it');
+  }
+  if (s.obGated == null) {
+    rows.push({ key: 'rel-outbound', label: 'Outbound views for managers (6c)', status: 'muted', value: 'n/a (probe unavailable)', hint: 'Operator State #63.' });
+  } else {
+    row('rel-outbound', 'Outbound views for managers (6c)', !s.obGated, ob,
+      'ready to release: vetting read ok parity on ' + day(s.vettingLast),
+      'released to managers', '#63',
+      s.obGated ? 'Release is the one-commit flip in #63 step 4.' : '');
+  }
+
+  // 2. The alert + coaching manager layer (Steps 5a/5b, #77).
+  var nt = [];
+  if (!s.alertsTriggerInstalled) nt.push('the daily alerts trigger is not installed (#8) -- the layer only changes a running alert');
+  row('rel-notify', 'Manager alert layer (NOTIFY_MANAGER_EDIT)', s.notifyOn, nt,
+    'ready to switch on', 'on -- managers can make their alerts stricter', '#77',
+    s.notifyOn ? '' : 'Walk S63 first; switch it on from Admin > Alerts > Manager layer.');
+
+  // 3. Coaching for managers (#48) -- released by a code change, so it is
+  // always "held" here; ready means the engine has been running cleanly.
+  var co = [];
+  if (!s.coachingOn) co.push('arm the weekly engine (Admin > Coaching > Install weekly trigger)');
+  else if (!s.coachingTriggerInstalled) co.push('COACHING_DELIVERY_ENABLED is on but no weekly trigger is installed');
+  if (s.coachingOn && !s.coachingLast) co.push('no armed run recorded yet -- "Run now" or wait for Monday');
+  else if (s.coachingOn && !/^ok/.test(String(s.coachingResult || ''))) {
+    co.push('the last run (' + day(s.coachingLast) + ') read "' + String(s.coachingResult || '').slice(0, 80) + '"');
+  }
+  row('rel-coaching', 'Coaching for managers', false, co,
+    'ready: the engine ran cleanly on ' + day(s.coachingLast), '', '#48',
+    'Release is the gate swap in #48 (worklist gates, the menu item, the held manager email).');
+
+  // 4. Callback numbers for managers (P11, #95).
+  var cb = [];
+  if (s.obGated !== false) cb.push('release the outbound views first (#63) -- until then a manager reaches no callback surface');
+  if (!s.cdrImportIdSet) cb.push('set CDR_IMPORT_SS_ID');
+  if (!s.hmacSet) cb.push('set HMAC_SECRET (#17)');
+  if (!s.callbackLogSheet) cb.push('run setup() -- the Callback Number Log sheet is missing');
+  var pAge = ageDays(s.probeLast);
+  if (!s.probeLast) cb.push('run probeCallbackNumberLookup -- no run recorded');
+  else if (String(s.probeResult || '') !== 'GOOD') cb.push('the last lookup check (' + day(s.probeLast) + ') read ' + (s.probeResult || '?') + ' -- it must read GOOD');
+  else if (!s.callbackOn && pAge != null && pAge > RELEASE_PROBE_MAX_AGE_DAYS_) cb.push('the last GOOD lookup check is ' + pAge + ' days old -- re-run it');
+  row('rel-callback', 'Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)', s.callbackOn, cb,
+    'ready to switch on (add the manager menu item in the #63 release commit)', 'on -- managers can reveal their own departments\' numbers', '#95',
+    s.callbackOn ? '' : 'Switch it on with the worklist page\'s "Allow managers" button.');
+  return rows;
+}
+
+/** ST4: Health section -- the gated manager surfaces (fast half; no probe runs). */
+function healthReleaseRows_(add, ctx) {
+  var label = 'Release readiness';
+  try {
+    var props = ctx.props || PropertiesService.getScriptProperties();
+    var installed = ctx.installed || {};
+    var logSheet = false;
+    try {
+      var ss = openSpreadsheet_();
+      logSheet = !!(ss && ss.getSheetByName((typeof SHEETS !== 'undefined' && SHEETS.CALLBACK_NUMBER_LOG) || 'Callback Number Log'));
+    } catch (eS) { logSheet = false; }
+    var s = {
+      nowMs: Date.now(),
+      neonConfigured: !!ctx.neonConfigured,
+      obGated: (typeof OUTBOUND_VETTING_GATE_ === 'undefined') ? null : !!OUTBOUND_VETTING_GATE_,
+      vettingLast: props.getProperty('OUTBOUND_VETTING_LAST'),
+      vettingResult: props.getProperty('OUTBOUND_VETTING_LAST_RESULT'),
+      notifyOn: String(props.getProperty('NOTIFY_MANAGER_EDIT') || '') === 'true',
+      alertsTriggerInstalled: !!installed.runDailyAlerts_,
+      coachingOn: String(props.getProperty('COACHING_DELIVERY_ENABLED') || '') === 'true',
+      coachingTriggerInstalled: !!installed.runCoachingDelivery_,
+      coachingLast: props.getProperty('COACHING_DELIVERY_LAST'),
+      coachingResult: props.getProperty('COACHING_DELIVERY_LAST_RESULT'),
+      callbackOn: String(props.getProperty('CALLBACK_NUMBERS_MANAGERS') || '') === 'true',
+      cdrImportIdSet: !!props.getProperty('CDR_IMPORT_SS_ID'),
+      hmacSet: !!props.getProperty('HMAC_SECRET'),
+      callbackLogSheet: logSheet,
+      probeLast: props.getProperty('CALLBACK_PROBE_LAST'),
+      probeResult: props.getProperty('CALLBACK_PROBE_LAST_RESULT'),
+    };
+    releaseReadinessRows_(s).forEach(function (r) { add('release', r.key, r.label, r.status, r.value, r.hint); });
+  } catch (e) { add('release', 'rel-error', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
 /** CH-4: Health section -- the workbook 10M-cell cap (R47). */
 function healthWorkbookCellsRow_(add) {
   // R47: the workbook's 10M-CELL CAP. Google counts the ALLOCATED grid
@@ -1353,9 +1746,10 @@ function healthWorkbookCellsRow_(add) {
   // #62) because that project owns this workbook's maintenance.
   try {
     var wbSs = openSpreadsheet_();
-    var wbTotal = 0, wbWorst = null;
+    var wbTotal = 0, wbWorst = null, dqeAlloc = null;
     wbSs.getSheets().forEach(function (sh) {
       var alloc = sh.getMaxRows() * sh.getMaxColumns();
+      if (sh.getName() === SHEETS.HISTORICAL) dqeAlloc = alloc;   // F30
       var waste = alloc - (Math.max(0, sh.getLastRow()) * Math.max(0, sh.getLastColumn()));
       wbTotal += alloc;
       if (!wbWorst || waste > wbWorst.waste) wbWorst = { name: sh.getName(), waste: waste };
@@ -1376,6 +1770,25 @@ function healthWorkbookCellsRow_(add) {
       + 'as much as a full one, so the lever is usually trimming grids, not deleting rows. '
       + 'CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim '
       + '(Operator State #62).');
+    // F30: the repair-backup workbook (cdr-report, Operator State #59). The
+    // dashboard cannot open it (its id is a cdr-report property), but every
+    // snapshot is a copy of a grid it CAN measure: a full set of DQE
+    // snapshots is KEEP x DQE's allocated grid. Past the cap the KEEPth copy
+    // fails and every bulk repair apply refuses -- safe, but unforecast.
+    if (dqeAlloc != null) {
+      var hrSet = dqeAlloc * HEALTH_HR_BACKUP_KEEP_;
+      var hrPct = Math.round((hrSet / WORKBOOK_CELL_CAP_) * 100);
+      add('sheets', 'repair-backup-cells', 'Repair-backup workbook (forecast)',
+        hrPct >= WORKBOOK_CELL_WARN_PCT_ ? 'warn' : 'ok',
+        HEALTH_HR_BACKUP_KEEP_ + ' DQE snapshots = ' + hrSet + ' cells (' + hrPct + '% of its 10M cap)',
+        (hrPct >= 100
+          ? 'Over the cap: the next bulk repair that needs a DQE snapshot will fail to copy and refuse to apply. '
+          : (hrPct >= WORKBOOK_CELL_WARN_PCT_ ? 'Near the cap: a full set of DQE snapshots will not fit soon. ' : ''))
+        + 'Every bulk repair* apply copies the sheet into cdr-report\'s backup workbook first and keeps the newest '
+        + HEALTH_HR_BACKUP_KEEP_ + ' per sheet (whole-grid copies). Levers: trim DQE\'s empty grid (Operator State #62), '
+        + 'or start a fresh backup workbook by clearing HR_BACKUP_SS_ID in cdr-report (it self-creates; Operator State #59). '
+        + 'A forecast from DQE\'s grid -- the backup workbook itself is not read.');
+    }
   } catch (e) { add('sheets', 'workbook-cells', 'Workbook cell usage (10M cap)', 'warn', 'probe failed', String(e && e.message || e)); }
 }
 

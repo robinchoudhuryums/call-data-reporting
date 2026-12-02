@@ -404,3 +404,69 @@ test('F54: the Overview Window buttons sync aria-pressed (their markup), never a
 test('F58: each IR card\'s Copy data button names its agent, starting with the visible text', function () {
   assert.match(src('script-6-ir.html'), /class="ir-copy-tsv" data-agent="' \+ safeName \+ '"'\s*\+\s*' aria-label="Copy data for ' \+ safeName \+ '">Copy data<\/button>'/);
 });
+
+// ---------------------------------------------------------------------------
+// Cycle 261 Batch 7: client state + View-as parity (F16-F22, F25). Source pins
+// in this file's tradition, plus a behavioural check of the one pure helper.
+
+test('F16 / F17: isAdminView_ is the admin who is NOT previewing a manager, and the three admin-only views read it', function () {
+  const s2 = src('script-2-chrome.html');
+  const helper = between(s2, /function isAdminView_\(/, /\n  \}\n/) + '\n  }';
+  const make = (user, viewAs) => new Function('USER', 'viewAsDept_', 'return (' + helper + ');')(user, viewAs);   // eslint-disable-line no-new-func
+  assert.equal(make({ role: 'admin' }, null)(), true);
+  assert.equal(make({ role: 'admin' }, 'CSR')(), false, 'previewing a manager');
+  assert.equal(make({ role: 'manager' }, null)(), false);
+  assert.equal(make({ role: 'manager', allDepts: true }, null)(), false, 'an ALL manager is not an admin surface');
+  assert.equal(make(null, null)(), false);
+  // F16: the include switch.
+  const s1 = src('script-1-core.html');
+  assert.match(between(s1, /function excIncludeOn_\(/, /\n  \}\n/), /return EXC_INCLUDE_ === true && isAdminView_\(\);/);
+  // F17: the raw call-id chip and the agent panel's Direct tab.
+  const s5 = src('script-5-dept.html');
+  assert.match(between(s5, /function parentIdBadge\(/, /\n  \}\n/), /if \(!isAdminView_\(\)\) \{\s*return pathBtn/);
+  assert.match(src('script-10-escalations.html'), /const showDirect = !!meta\.directSource && isAdminView_\(\);/);
+});
+
+test('F18: an open agent panel re-opens when its row now belongs to another department', function () {
+  const re = between(src('script-10-escalations.html'), /function apReattach_\(/, /\n  \}\n/);
+  assert.match(re, /const rowDept = rows\[idx\]\.getAttribute\('data-dept'\)/);
+  assert.match(re, /if \(win\.from !== AP_\.from \|\| win\.to !== AP_\.to \|\| rowDept !== AP_\.dept\) \{\s*const agent = AP_\.agent;\s*apClose_\(false\);\s*apOpen_\(agent, idx\);/);
+});
+
+test('F19: the missed section\'s stale-reply key carries the include switch', function () {
+  assert.match(src('script-5-dept.html'), /const key = dept \+ '\|' \+ from \+ '\|' \+ to \+ '\|' \+ \(excIncludeOn_\(\) \? 'x' : ''\);\s*(\/\/[^\n]*\n\s*)?deptMissedReqKey = key;/);
+});
+
+test('F20 / F21: partial-day suggestions follow the department; a failed open clears and offers Retry', function () {
+  const s7 = src('script-7-admin.html');
+  assert.match(s7, /\$\('pd-dept'\)\.addEventListener\('change', pdSuggestDeptChanged_\);/);
+  assert.doesNotMatch(s7, /\$\('pd-dept'\)\.addEventListener\('change', pdSuggestScope_\);/);
+  const changed = between(s7, /function pdSuggestDeptChanged_\(/, /\n  \}\n/);
+  assert.match(changed, /if \(PD_STATE_\.suggest && PD_STATE_\.suggestDept !== dept\) \{\s*PD_STATE_\.suggest = null;/);
+  assert.match(changed, /pdSuggestRender_\(\);/);
+  const markAll = between(s7, /function pdSuggestMarkAll_\(/, /\n  function /);
+  assert.match(markAll, /if \(PD_STATE_\.suggestDept && curDept !== PD_STATE_\.suggestDept\) \{[\s\S]*?return;\s*\}/,
+    'Mark all refuses suggestions read for another department');
+  const load = between(s7, /function pdEditorLoad_\(/, /\n  \}\n/);
+  assert.match(load, /pdEditorClear_\(\);\s*adminInitError_\('pd-status', err, pdEditorLoad_\);/);
+  const clear = between(s7, /function pdEditorClear_\(/, /\n  \}\n/);
+  ['pd-table', 'pd-suggest-table', 'pd-reviewed', 'pd-unreadable'].forEach(function (id) {
+    assert.ok(clear.indexOf("'" + id + "'") >= 0, id + ' is hidden on a failed open');
+  });
+});
+
+test('F22: the Inbound and Direct run buttons capture their idle label ONCE (the CL-13 rule)', function () {
+  const s9 = src('script-9-inbound-direct.html');
+  ['inbound-generate-btn', 'direct-call-generate-btn'].forEach(function (id) {
+    const re = new RegExp("const gen = \\$\\('" + id + "'\\);\\s*if \\(!gen\\.dataset\\.idleLabel\\) gen\\.dataset\\.idleLabel = gen\\.textContent;\\s*const prev = gen\\.dataset\\.idleLabel;");
+    assert.match(s9, re, id);
+  });
+  assert.doesNotMatch(s9, /const prev = gen\.textContent;/);
+});
+
+test('F25: the "queues with no calls" fold starts closed for a new department or window', function () {
+  const s8 = src('script-8-insights.html');
+  assert.match(s8, /function insRenderQueueHealth_\(qh, scopeKey\)/);
+  assert.match(s8, /if \(scopeKey != null && tbody\._insQhFoldScope !== scopeKey\) \{\s*tbody\.classList\.remove\('is-empty-open'\);\s*tbody\._insQhFoldScope = scopeKey;/);
+  assert.match(s8, /insRenderQueueHealth_\(data\.queueHealth,\s*\(data\.meta && data\.meta\.department \|\| ''\) \+ '\|' \+ \(data\.meta && data\.meta\.from \|\| ''\) \+ '\|' \+ \(data\.meta && data\.meta\.to \|\| ''\)\);/);
+});

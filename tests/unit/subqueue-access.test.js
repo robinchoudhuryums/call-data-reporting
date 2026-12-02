@@ -389,7 +389,7 @@ test('combine: the QCD snapshot comes from the PRIMARY dept only', function () {
 // A sub-queue is a full DEPARTMENT, so its agents get their own picker group
 // rather than being folded in as floaters. Deliberately a separate helper from
 // computeActiveAgentsInRange_: that function's {agents, floaters} shape is
-// pinned by individual_active:v2 and consumed by both report pickers, so
+// pinned by individual_active:v3 and consumed by both report pickers, so
 // leaving it untouched means no cache bump and no risk to its INV-53 gate.
 // Each child is computed with ITS OWN roster, so a sub-queue's active set in
 // the parent's picker is identical to what its own report would show.

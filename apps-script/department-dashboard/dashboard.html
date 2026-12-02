@@ -2724,6 +2724,7 @@
           </div>
         </div>
         <div id="exc-status" role="status" class="status" style="display:none;"></div>
+        <div id="exc-unreadable" class="ds-note" role="status" style="display:none;"></div>
         <table class="al-config-table" id="exc-table" style="display:none;">
           <thead><tr><th>Date</th><th>Departments</th><th>Reason</th><th>Added</th><th></th></tr></thead>
           <tbody id="exc-tbody"></tbody>
@@ -2776,6 +2777,7 @@
           </div>
         </div>
         <div id="pd-status" role="status" class="status" style="display:none;"></div>
+        <div id="pd-unreadable" class="ds-note" role="status" style="display:none;"></div>
         <table class="al-config-table" id="pd-table" style="display:none;">
           <thead><tr><th>Date</th><th>Agent</th><th>Counts as</th><th>Reason</th><th>Added</th><th></th></tr></thead>
           <tbody id="pd-tbody"></tbody>
@@ -3372,6 +3374,23 @@
               <tbody id="al-results-tbody"></tbody>
             </table>
           </div>
+        </div>
+
+        <!-- G2 (cycle 261 E3): one place to re-send a missed email. Read-only
+             until a re-send is confirmed; loads on demand (getSendRecoveryInit). -->
+        <div class="al-section" id="al-resend-section">
+          <h3 class="al-section-title">Re-send a missed email</h3>
+          <p class="al-hint">Each row shows the last run and what a re-send would do. Nothing is sent until you confirm.</p>
+          <div class="al-run-row">
+            <button class="btn btn-secondary" id="al-resend-load" type="button">Check sends</button>
+            <label for="al-resend-qdate">Queue report date</label>
+            <input type="date" id="al-resend-qdate">
+          </div>
+          <div id="al-resend-status" role="status" class="status" style="display:none;"></div>
+          <table class="al-config-table" id="al-resend-table" style="display:none;">
+            <thead><tr><th>Email</th><th>Last run</th><th>What a re-send does</th><th></th></tr></thead>
+            <tbody id="al-resend-tbody"></tbody>
+          </table>
         </div>
 
         <div class="al-section">

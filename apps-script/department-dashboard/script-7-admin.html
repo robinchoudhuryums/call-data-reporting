@@ -408,10 +408,150 @@
       .removeDigestConfigRow({ email: c.email, department: c.department });
   }
 
+  // ── G2 (cycle 261 E3): re-send a missed email ─────────────────────────
+  // One admin surface over the existing send verbs: resendDigests (window
+  // rules: whole window if nobody got it, the recorded failures if some did,
+  // Force for everyone again, or chosen subscribers), the queue report's
+  // subscriber send for a date, and -- for alerts -- the Run alerts controls
+  // above (no second copy of that flow). Loaded on demand.
+  var AL_RESEND_ = null;
+  var AL_RESEND_LABEL_ = { daily: 'Daily digest', weekly: 'Weekly digest', monthly: 'Monthly digest' };
+  function alResendStatus_(kind, text) {
+    const s = $('al-resend-status');
+    if (!s) return;
+    s.className = 'status' + (kind === 'error' ? ' status-error' : '');
+    s.textContent = text || '';
+    s.style.display = text ? '' : 'none';
+  }
+  /** PURE. What a re-send of one digest cadence would do, in a sentence. */
+  function alResendDigestPlan_(d) {
+    if (!d || !d.window) return { text: 'No window to send.', action: '' };
+    const w = d.window.fromIso + (d.window.fromIso === d.window.toIso ? '' : ' to ' + d.window.toIso);
+    if (!(d.subscribers && d.subscribers.length)) return { text: w + ': nobody subscribes to this digest.', action: '' };
+    if (!d.claimed) return { text: w + ': not sent yet -- goes to all ' + d.subscribers.length + ' subscriber(s).', action: 'whole' };
+    if (d.failedEmails && d.failedEmails.length) {
+      return { text: w + ': sent, but ' + d.failedEmails.length + ' recipient(s) failed -- goes to those only.', action: 'failed' };
+    }
+    return { text: w + ': already sent -- a re-send sends everyone a second copy.', action: 'force' };
+  }
+  function alResendRender_(d) {
+    AL_RESEND_ = d || null;
+    const body = $('al-resend-tbody'), table = $('al-resend-table');
+    if (!body || !table || !d) return;
+    const last = function (res, at) {
+      return res ? escapeHtml(res) + (at ? '<br><span class="al-hint">' + escapeHtml(String(at).slice(0, 16).replace('T', ' ')) + '</span>' : '')
+        : '<span class="al-hint">never run</span>';
+    };
+    let html = '';
+    (d.digests || []).forEach(function (g) {
+      const plan = alResendDigestPlan_(g);
+      html += '<tr><td>' + escapeHtml(AL_RESEND_LABEL_[g.cadence] || g.cadence) + '</td><td>' + last(g.lastResult, g.last) + '</td>'
+        + '<td>' + escapeHtml(plan.text) + '</td><td>'
+        + (plan.action ? '<button type="button" class="link-btn" data-al-resend="' + escapeHtml(g.cadence) + '">Re-send…</button>' : '')
+        + (g.subscribers && g.subscribers.length ? ' <button type="button" class="link-btn" data-al-resend-chosen="' + escapeHtml(g.cadence) + '">To chosen…</button>' : '')
+        + '</td></tr>';
+    });
+    const q = d.queueReport || {};
+    html += '<tr><td>Daily Call Queue Report</td><td>' + last(q.lastResult, q.last) + '</td><td>'
+      + escapeHtml('Sends the date chosen above to every subscriber' + (q.lastSent ? ' (last sent for ' + q.lastSent + ')' : '') + '.')
+      + '</td><td><button type="button" class="link-btn" data-al-resend-queue>Send…</button></td></tr>';
+    const a = d.alerts || {};
+    html += '<tr><td>Low answer rate alerts</td><td>' + last(a.lastResult, a.last) + '</td><td>'
+      + escapeHtml('Use Run alerts above: pick the date' + (a.assessedThrough ? ' (assessed through ' + a.assessedThrough + ')' : '')
+        + ', Preview, then Send.') + '</td><td></td></tr>';
+    body.innerHTML = html;
+    table.style.display = '';
+    const qd = $('al-resend-qdate');
+    if (qd && !qd.value && q.suggestedDate) qd.value = q.suggestedDate;
+  }
+  function alResendLoad_() {
+    alResendStatus_('', 'Checking…');
+    google.script.run
+      .withSuccessHandler(function (d) { alResendStatus_('', ''); alResendRender_(d); })
+      .withFailureHandler(function (err) { alResendStatus_('error', 'Could not check: ' + ((err && err.message) || err)); })
+      .getSendRecoveryInit();
+  }
+  function alResendDigest_(cadence, emails) {
+    const g = ((AL_RESEND_ && AL_RESEND_.digests) || []).filter(function (x) { return x.cadence === cadence; })[0];
+    if (!g) return;
+    const plan = alResendDigestPlan_(g);
+    const label = AL_RESEND_LABEL_[cadence] || cadence;
+    const go = function (req) {
+      alResendStatus_('', 'Sending…');
+      google.script.run
+        .withSuccessHandler(function (out) { alResendStatus_('', (out && out.message) || 'Done.'); alResendLoad_(); })
+        .withFailureHandler(function (err) { alResendStatus_('error', (err && err.message) || String(err)); })
+        .resendDigests(req);
+    };
+    if (emails) { go({ cadence: cadence, emails: emails }); return; }
+    dsConfirm_({
+      title: 'Re-send the ' + label.toLowerCase() + '?',
+      message: plan.text,
+      confirmLabel: plan.action === 'force' ? 'Send everyone again' : 'Re-send',
+      tone: plan.action === 'force' ? 'danger' : undefined,
+    }).then(function (ok) { if (ok) go({ cadence: cadence, force: plan.action === 'force' }); });
+  }
+  function alResendChosen_(cadence) {
+    const g = ((AL_RESEND_ && AL_RESEND_.digests) || []).filter(function (x) { return x.cadence === cadence; })[0];
+    if (!g) return;
+    const subs = {};
+    (g.subscribers || []).forEach(function (e) { subs[String(e).toLowerCase()] = true; });
+    dsPrompt_({
+      title: 'Re-send the ' + (AL_RESEND_LABEL_[cadence] || cadence).toLowerCase() + ' to chosen subscribers',
+      message: 'Only these addresses get a copy for ' + (g.window ? g.window.fromIso + ' to ' + g.window.toIso : 'the latest window')
+        + '. Each must already subscribe to this digest: ' + (g.subscribers || []).join(', ') + '.',
+      label: 'Email addresses (comma-separated)',
+      confirmLabel: 'Send',
+      validate: function (v) {
+        const list = String(v || '').split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+        if (!list.length) return 'Enter at least one address.';
+        const bad = list.filter(function (e) { return !subs[e]; });
+        return bad.length ? 'Not a subscriber of this digest: ' + bad.join(', ') : '';
+      },
+    }).then(function (v) {
+      if (!v) return;
+      alResendDigest_(cadence, String(v).split(',').map(function (s) { return s.trim(); }).filter(Boolean));
+    });
+  }
+  function alResendQueue_() {
+    const date = ($('al-resend-qdate') && $('al-resend-qdate').value) || '';
+    if (!date) { alResendStatus_('error', 'Choose the queue report date first.'); return; }
+    const q = (AL_RESEND_ && AL_RESEND_.queueReport) || {};
+    const again = q.lastSent && q.lastSent === date;
+    dsConfirm_({
+      title: 'Send the ' + date + ' queue report to subscribers?',
+      message: again ? 'It was already sent for this date; every subscriber gets a second copy.'
+        : 'Every subscriber gets the report for this date.',
+      confirmLabel: again ? 'Send again' : 'Send',
+      tone: again ? 'danger' : undefined,
+    }).then(function (ok) {
+      if (!ok) return;
+      alResendStatus_('', 'Sending…');
+      google.script.run
+        .withSuccessHandler(function (r) {
+          alResendStatus_('', r && r.noRecipients ? 'Nobody subscribes to the queue report.'
+            : 'Sent the ' + date + ' report to ' + ((r && r.count) || 0) + ' subscriber(s)'
+              + (r && r.failed && r.failed.length ? ', ' + r.failed.length + ' failed' : '') + '.');
+          alResendLoad_();
+        })
+        .withFailureHandler(function (err) { alResendStatus_('error', (err && err.message) || String(err)); })
+        .sendQcdAllDeptToSubscribers({ date: date, force: true });
+    });
+  }
+
   function initAlerts() {
     const btn = $('alerts-btn');
     const modal = $('alerts-modal');
     if (!btn || !modal) return;
+    // G2: the re-send console (loads on demand).
+    if ($('al-resend-load')) $('al-resend-load').addEventListener('click', alResendLoad_);
+    if ($('al-resend-tbody')) $('al-resend-tbody').addEventListener('click', function (e) {
+      const d = e.target.closest('[data-al-resend]');
+      if (d) { alResendDigest_(d.getAttribute('data-al-resend')); return; }
+      const c = e.target.closest('[data-al-resend-chosen]');
+      if (c) { alResendChosen_(c.getAttribute('data-al-resend-chosen')); return; }
+      if (e.target.closest('[data-al-resend-queue]')) alResendQueue_();
+    });
 
     const closeBtn = modal.querySelector('.modal-close');
     const backdrop = modal.querySelector('[data-close]');
@@ -3814,6 +3954,13 @@
         + escapeHtml(fmtNumber(bo.quickDecline || 0)) + ' declined quickly, ' + escapeHtml(fmtNumber(bo.rangOut || 0)) + ' rang out, '
         + escapeHtml(fmtNumber(bo.voicemail || 0)) + ' went to voicemail' + (bo.unknown ? ', ' + escapeHtml(fmtNumber(bo.unknown)) + ' not timed' : '') + '.'
       : 'No transfer was tried again in the same department in these dates' + deptNote + '.';
+    // RH-1: the stored call paths behind these cases are kept a limited time.
+    if (m.journeyHeldFrom) {
+      $('tr-summary').innerHTML += ' <span class="al-hint">Call paths are kept for '
+        + escapeHtml(m.journeyHorizonDays ? m.journeyHorizonDays + ' days' : 'a limited time')
+        + ', so dates before ' + escapeHtml(m.journeyHeldFrom) + ' could not be read'
+        + (m.fromAsked ? ' (you asked from ' + escapeHtml(m.fromAsked) + ')' : '') + '.</span>';
+    }
     // P10: the availability columns show only when at least one attempt is known.
     const av = sum.avail || null;
     const hasAvail = !!(n && av && Number(av.known) > 0);
@@ -4142,7 +4289,25 @@
     s.style.display = text ? '' : 'none';
   }
 
+  // F10: rows whose date cell the server could not read apply nowhere -- say
+  // which rows, in the sheet's own numbering, and how to fix them.
+  function dayEditorUnreadableNote_(hostId, sheetName, list) {
+    const el = $(hostId);
+    if (!el) return;
+    const rows = Array.isArray(list) ? list : [];
+    if (!rows.length) { el.style.display = 'none'; el.textContent = ''; return; }
+    const shown = rows.slice(0, 5).map(function (r) {
+      return 'row ' + r.row + (r.value ? ' ("' + r.value + '")' : '');
+    }).join(', ') + (rows.length > 5 ? ' and ' + (rows.length - 5) + ' more' : '');
+    el.textContent = rows.length + (rows.length === 1 ? ' row' : ' rows') + ' in the ' + sheetName
+      + ' sheet ' + (rows.length === 1 ? 'has' : 'have') + ' a date this app cannot read, so '
+      + (rows.length === 1 ? 'it is' : 'they are') + ' not applied anywhere: ' + shown
+      + '. Type the date as YYYY-MM-DD (for example 2026-09-21), or delete the row.';
+    el.style.display = '';
+  }
+
   function excEditorRender_(data) {
+    dayEditorUnreadableNote_('exc-unreadable', 'Exception Days', data && data.unreadable);
     const sel = $('exc-depts');
     if (sel && data && data.departments) {
       const chosen = {};
@@ -4271,7 +4436,7 @@
     // P9: suggestions.
     if ($('pd-suggest-btn')) $('pd-suggest-btn').addEventListener('click', pdSuggestLoad_);
     if ($('pd-suggest-all')) $('pd-suggest-all').addEventListener('click', pdSuggestMarkAll_);
-    if ($('pd-dept')) $('pd-dept').addEventListener('change', pdSuggestScope_);
+    if ($('pd-dept')) $('pd-dept').addEventListener('change', pdSuggestDeptChanged_);
     const sBody = $('pd-suggest-tbody');
     if (sBody) sBody.addEventListener('click', function (e) {
       const b = e.target && e.target.closest ? e.target.closest('button[data-pd-s]') : null;
@@ -4310,6 +4475,7 @@
 
   function pdEditorRender_(data) {
     PD_STATE_.data = data || {};
+    dayEditorUnreadableNote_('pd-unreadable', 'Partial Days', data && data.unreadable);
     const deptSel = $('pd-dept');
     if (deptSel && data && data.rosters) {
       const keep = deptSel.value || getRequestedDept() || '';
@@ -4352,6 +4518,19 @@
   // getPartialDaySuggestions only SUGGESTS. "Use" fills the form above so the
   // admin still chooses the reason and presses Save; "Whole day" stores a
   // reviewed row (credit 1 -- not a mark) so the suggestion stays away.
+  // F20: suggestions belong to the department they were read for -- a change of
+  // department clears them, so "Mark all shown" can never mark another
+  // department's agents.
+  function pdSuggestDeptChanged_() {
+    const dept = ($('pd-dept') && $('pd-dept').value) || '';
+    if (PD_STATE_.suggest && PD_STATE_.suggestDept !== dept) {
+      PD_STATE_.suggest = null;
+      PD_STATE_.suggestDept = '';
+      pdSuggestRender_();
+      pdSuggestStatus_('', '');
+    }
+    pdSuggestScope_();
+  }
   function pdSuggestScope_() {
     const el = $('pd-suggest-scope');
     const dept = ($('pd-dept') && $('pd-dept').value) || '';
@@ -4380,7 +4559,8 @@
     const found = (res.suggestions || []).length;
     const parts = [shown ? shown + ' day' + (shown === 1 ? '' : 's') + ' to look at'
                          : (found ? 'Nothing left to look at' : 'Nothing stands out')];
-    parts.push(res.from + ' to ' + res.to);
+    parts.push(res.from + ' to ' + res.to
+      + (res.journeyHeldFrom ? ' (call paths are kept a limited time, so earlier days are not judged)' : ''));   // RH-1
     parts.push((Number(res.judged) || 0) + ' agent' + (Number(res.judged) === 1 ? '' : 's') + ' checked');
     const skip = res.notJudged || [];
     if (skip.length) {
@@ -4439,6 +4619,11 @@
     const res = PD_STATE_.suggest;
     const open = (res && res.available) ? pdSuggestOpen_(res.suggestions, PD_STATE_.data) : [];
     if (!open.length) return;
+    const curDept = ($('pd-dept') && $('pd-dept').value) || '';
+    if (PD_STATE_.suggestDept && curDept !== PD_STATE_.suggestDept) {   // F20: belt and braces
+      pdSuggestStatus_('error', 'These suggestions are for ' + PD_STATE_.suggestDept + '. Press Suggest again for ' + curDept + '.');
+      return;
+    }
     const reason = ($('pd-reason') && $('pd-reason').value) || '';
     if (!reason) { pdSuggestStatus_('error', 'Choose a reason in the form above first.'); return; }
     dsConfirm_({
@@ -4535,11 +4720,29 @@
     }).join('');
   }
 
+  // F21: a failed open clears what the last successful open drew, so nothing
+  // stale reads as current, and offers a Retry (C2-7's adminInitError_).
+  function pdEditorClear_() {
+    PD_STATE_.data = null;
+    PD_STATE_.suggest = null;
+    PD_STATE_.suggestDept = '';
+    ['pd-table', 'pd-empty', 'pd-suggest-table', 'pd-reviewed', 'pd-unreadable'].forEach(function (id) {
+      const el = $(id); if (el) el.style.display = 'none';
+    });
+    ['pd-tbody', 'pd-suggest-tbody', 'pd-reviewed-tbody'].forEach(function (id) {
+      const el = $(id); if (el) el.innerHTML = '';
+    });
+    pdSuggestAllSync_(0);
+    pdSuggestStatus_('', '');
+  }
   function pdEditorLoad_() {
     pdEditorStatus_('', 'Loading…');
     google.script.run
       .withSuccessHandler(function (data) { pdEditorStatus_('', ''); pdEditorRender_(data); })
-      .withFailureHandler(function (err) { pdEditorStatus_('error', 'Could not load: ' + ((err && err.message) || err)); })
+      .withFailureHandler(function (err) {
+        pdEditorClear_();
+        adminInitError_('pd-status', err, pdEditorLoad_);   // C2-7
+      })
       .getPartialDaysInit();
   }
 

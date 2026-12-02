@@ -713,7 +713,7 @@
         const irRetry = $('ir-roster-retry');
         if (irRetry) irRetry.addEventListener('click', function () { ensureIrRoster(); });
       })
-      .getIndividualReportInit({ department: dept, from: from, to: to });
+      .getIndividualReportInit(excReq_({ department: dept, from: from, to: to }));   // FO-261-5
   }
 
   /**
@@ -754,7 +754,7 @@
           updateIrGenerateEnabled();
         })
         .withFailureHandler(function () { /* keep existing grouping */ })
-        .getIndividualReportInit({ department: dept, from: from, to: to });
+        .getIndividualReportInit(excReq_({ department: dept, from: from, to: to }));   // FO-261-5
     }, 350);
   }
 

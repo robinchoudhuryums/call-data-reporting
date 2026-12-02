@@ -49,7 +49,7 @@
 // last date with data, workdays with no rows are listed, the prior comparison
 // is dropped when either window has a gap, and the full int/ext split ships.
 // v7 (DID-2): the outside inbound calls split by how they arrived (`via`).
-const DIRECT_CALL_CACHE_KEY_PREFIX = 'directCall:v7';   // DID-2: their line vs a main line
+const DIRECT_CALL_CACHE_KEY_PREFIX = 'directCall:v8';   // v8: RC-2 a call with no dial-in recorded is `unsplit`, never their line. v7: DID-2: their line vs a main line
 const DIRECT_CALL_MAX_RANGE_DAYS = 366;
 
 /**
@@ -266,8 +266,12 @@ function getDirectCallReport(req) {
   // payloads, same as the heatmap fallback).
   // D1: a clamped window or one with a missing workday is never cached --
   // the import filling it in must show at once, not after the TTL.
+  // RC-1 (broad-scan 2026-11-24, scan F42): nor is a window wholly past the
+  // last day with data -- `dcCoverage_` reports it `noDataInRange` with no
+  // clamp and no missing day, so it slipped through and a "yesterday" asked
+  // before the Direct rows landed showed an empty day for 6 h.
   if (data.meta.available && !data.meta.fallbackSource && !data.meta.clampedTo
-      && !data.meta.missingCount && !data.meta.priorMissingCount) {
+      && !data.meta.missingCount && !data.meta.priorMissingCount && !data.meta.noDataInRange) {
     // GCA-7: a payload whose direct-line / main-line split could not be read
     // is held briefly -- pinned for 6 h it kept showing no split after the
     // read came back.
@@ -518,7 +522,12 @@ function directCallShapePayload_(scope, obj) {
 // plus every number seen with a menu step in the last DIRECT_VIA_MAIN_LOOKBACK_DAYS
 // (a personal number has no menu). Work-window calls only, so the split
 // reconciles with the report's outside figures. Calls captured before DID-1
-// have no `via` and count as `unsplit`. Admin-only, like the report.
+// have no `via` and count as `unsplit`. RC-2 (broad-scan 2026-11-24, scan F44):
+// so does a call 8x8 recorded with NO dial-in number -- the writer stores that
+// when the call's legs were not found or none carried col Q, and a NULL is
+// unknown (INV-63), never "their direct line". Both columns are cdr-import's,
+// so they are read through to_jsonb (missing column = NULL = unsplit).
+// Admin-only, like the report.
 var DIRECT_VIA_MAIN_LOOKBACK_DAYS = 120;
 var DIRECT_VIA_CLASSES_ = ['line', 'main', 'colleague', 'unsplit'];
 
@@ -530,12 +539,14 @@ function directCallViaRows_(conn, scope, from, to) {
       ? 'ARRAY[' + labels.map(function (n) { return directCallSqlLit_(String(n).replace(/\D/g, '')); }).join(',') + ']::text[]'
       : 'ARRAY[]::text[]';
     var deptPred = scope.companyView ? '' : ' AND c.department = ' + directCallSqlLit_(scope.dept);
-    var sql = 'WITH m AS (SELECT DISTINCT dial_in AS n FROM direct_calls '
-      + "WHERE via = 'menu' AND dial_in IS NOT NULL AND call_date >= '" + to + "'::date - " + DIRECT_VIA_MAIN_LOOKBACK_DAYS + '), '
+    var sql = "WITH m AS (SELECT DISTINCT to_jsonb(d)->>'dial_in' AS n FROM direct_calls d "
+      + "WHERE to_jsonb(d)->>'via' = 'menu' AND COALESCE(to_jsonb(d)->>'dial_in', '') <> '' AND d.call_date >= '" + to + "'::date - " + DIRECT_VIA_MAIN_LOOKBACK_DAYS + '), '
       + 'k AS (SELECT c.agent_name, c.department, c.outcome, CASE '
-      +   "WHEN c.via IS NULL THEN 'unsplit' WHEN c.via = 'colleague' THEN 'colleague' WHEN c.via = 'menu' THEN 'main' "
-      +   "WHEN c.dial_in = ANY(" + labelArr + ") OR c.dial_in IN (SELECT n FROM m) THEN 'main' ELSE 'line' END AS cls "
-      +   "FROM direct_calls c WHERE c.call_date BETWEEN '" + from + "'::date AND '" + to + "'::date"
+      +   "WHEN j.via IS NULL THEN 'unsplit' WHEN j.via = 'colleague' THEN 'colleague' WHEN j.via = 'menu' THEN 'main' "
+      +   "WHEN COALESCE(j.dial_in, '') = '' THEN 'unsplit' "   // RC-2: no dial-in recorded is unknown
+      +   "WHEN j.dial_in = ANY(" + labelArr + ") OR j.dial_in IN (SELECT n FROM m) THEN 'main' ELSE 'line' END AS cls "
+      +   "FROM direct_calls c CROSS JOIN LATERAL (SELECT to_jsonb(c)->>'via' AS via, to_jsonb(c)->>'dial_in' AS dial_in) j "
+      +   "WHERE c.call_date BETWEEN '" + from + "'::date AND '" + to + "'::date"
       +   " AND c.direction = 'in' AND c.side = 'ext' AND c.in_window" + deptPred
       +   dcExcSql_(from, to, scope.companyView ? null : scope.dept) + ') '   // EXC-2
       + "SELECT COALESCE(json_agg(t), '[]')::text AS j FROM ("

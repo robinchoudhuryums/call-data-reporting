@@ -307,6 +307,48 @@ function pipelineNoteForDisplay_(notes) {
     + ' (Admin → Outlier Fix)';
 }
 
+/**
+ * G2 (cycle 261 E3): the "re-send a missed email" console's read. Admin-only,
+ * READ-ONLY: per send engine, its last recorded outcome and what a re-send
+ * would do. The sends themselves are the existing verbs -- resendDigests
+ * (Digest.gs), sendAlerts (below), sendQcdAllDeptToSubscribers
+ * (QueueReportEmail.gs) -- each with its own claim / marker rules.
+ */
+function getSendRecoveryInit() {
+  assertAdmin_();
+  const props = PropertiesService.getScriptProperties();
+  const now = new Date();
+  const get = function (k) { try { return props.getProperty(k) || ''; } catch (e) { return ''; } };
+  let cfg = [];
+  try { cfg = (typeof readDigestConfig_ === 'function') ? (readDigestConfig_() || []) : []; } catch (eC) { cfg = []; }
+  const digests = ['daily', 'weekly', 'monthly'].map(function (c) {
+    let w = null;
+    try { w = (typeof digestWindowFor_ === 'function') ? digestWindowFor_(c, now) : null; } catch (eW) { w = null; }
+    let failed = null;
+    try { failed = JSON.parse(get('DIGEST_FAILED_' + c) || 'null'); } catch (eF) { failed = null; }
+    const subs = {};
+    cfg.forEach(function (e) {
+      if (e.active && e.cadence === c && !e.duplicateRow) subs[String(e.email).trim().toLowerCase()] = true;
+    });
+    return {
+      cadence: c, window: w,
+      claimed: !!(w && get('DIGEST_RUN_MARKER_' + c) === w.toIso),
+      failedEmails: (failed && w && failed.toIso === w.toIso && Array.isArray(failed.emails)) ? failed.emails : [],
+      last: get('DIGEST_LAST_' + c), lastResult: get('DIGEST_LAST_RESULT_' + c),
+      subscribers: Object.keys(subs).sort(),
+    };
+  });
+  let target = '';
+  try { target = (typeof prevBusinessDayIso_ === 'function') ? prevBusinessDayIso_(now) : ''; } catch (eT) { target = ''; }
+  return {
+    digests: digests,
+    alerts: { last: get('ALERTS_LAST'), lastResult: get('ALERTS_LAST_RESULT'),
+              assessedThrough: get('ALERTS_RUN_MARKER'), suggestedDate: target },
+    queueReport: { last: get('QUEUE_REPORT_LAST'), lastResult: get('QUEUE_REPORT_LAST_RESULT'),
+                   lastSent: get('QUEUE_REPORT_LAST_SENT'), suggestedDate: target },
+  };
+}
+
 function previewAlerts(req) {
   assertAdmin_();
   const dateIso = String((req && req.date) || '').trim();
@@ -508,6 +550,7 @@ function alertsGatedAttempt_(now, source) {
       if (alertConfigFellBack_()) finalOpts.configFellBack = true;   // RUN-10
       recordAlertsOutcome_(alertsOutcomeString_(dateIso, results, finalOpts));
       if (results.logFailures && results.logFailures.length) alertsNotifyLogFailures_(dateIso, results);   // ENG-7
+      alertsNotifyDeptErrors_(dateIso, results);   // SF-5
       alertsClearRetryTriggers_();
       return { decision: late ? 'run-late' : 'run' };
     } catch (e) {
@@ -712,6 +755,47 @@ function alertsNotifyLogFailures_(dateIso, results) {
         + '\nDo not re-send: only the log append failed.',
     });
   } catch (e) { Logger.log('alertsNotifyLogFailures_: ' + (e && e.message ? e.message : e)); }
+}
+
+/**
+ * SF-5 (broad-scan 2026-11-24, scan F34): a department whose alert could not
+ * be assessed or SENT (a quota, a malformed address in ADMIN_EMAILS used as
+ * Cc) logged an `error` row and turned the outcome FAILED-PARTIAL -- but
+ * nobody was told, and the run marker was set, so nothing retried. The
+ * digests and the queue report email the admins on the same failure; alerts
+ * now do too. Trigger path only (a manual Send shows its results on screen).
+ * Best-effort, never throws.
+ */
+function alertsNotifyDeptErrors_(dateIso, results) {
+  try {
+    var errs = (results || []).filter(function (r) { return r && !r.reason && r.status === 'error'; });
+    if (!errs.length) return;
+    var to = getAdminEmails_().join(',');
+    if (!to) return;
+    var sent = (results || []).filter(function (r) { return r && !r.reason && r.status === 'sent'; })
+      .map(function (r) { return r.department; });
+    var lines = errs.map(function (r) { return r.department + ': ' + String(r.notes || '').slice(0, 300); });
+    sendAppEmail_({
+      to: to,
+      subject: '[Dashboard] Daily alerts: ' + errs.length + ' department(s) not alerted for ' + dateIso,
+      notice: {
+        tone: 'bad', kicker: 'Admin notice · Daily alerts', title: errs.length + ' department alert(s) failed',
+        subtitle: 'The rest of the run finished; these departments were not alerted',
+        tiles: [{ label: 'Date assessed', value: dateIso },
+                { label: 'Failed', value: String(errs.length), tone: 'bad' },
+                { label: 'Alerts sent', value: String(sent.length), sub: sent.join(', ') || 'none' }],
+        callout: { kicker: 'To re-send', html: 'Fix the cause below, then open Alerts and use Preview for ' + appEsc_(dateIso)
+          + ' to see who is below the threshold. Send emails every below-threshold department again, '
+          + 'including the ones already sent above.', tone: 'warn' },
+        mono: { title: 'Failed departments', text: lines.join('\n') },
+        ctaUrl: appDashUrl_('#/admin/alerts'), ctaLabel: 'Open Alerts',
+        footerHtml: 'Sent by the daily alerts trigger when a department errors (SF-5).',
+      },
+      body: 'Daily alerts for ' + dateIso + ': ' + errs.length + ' department(s) could not be alerted:\n'
+        + lines.join('\n') + '\n\nAlerts sent: ' + (sent.join(', ') || 'none')
+        + '\nFix the cause, then use Alerts -> Preview / Send for ' + dateIso + ' (Send re-emails every below-threshold department).',
+    });
+  } catch (e) { Logger.log('alertsNotifyDeptErrors_: ' + (e && e.message ? e.message : e)); }
 }
 
 /** O-5: the *_LAST / *_LAST_RESULT pair the Health page's outcome table reads. */

@@ -87,6 +87,7 @@ function cbSandbox(win) {
     insCbResetUncalled_: function () {}, insCbState_: function () {},
     insCbScrollIfPending_: function () {}, insBriefRowFromHead_: function () {},
     insCbRender_: function (d) { rendered.push(d); },
+    excPageKey_: function () { return ''; }, excReqPage_: function (r) { return r; },   // FO-261-9
   };
   vm.runInNewContext(extractFn(S8, 'insCbSync_') + '\n' + extractFn(S8, 'insCbFetch_') + '\n' + extractFn(S8, 'insCbOnDeptPage_'), sb);
   return { sb: sb, f: f, t: t, els: els, rendered: rendered };
@@ -175,6 +176,7 @@ function dlSandbox() {
     OB_DL_VIEWS_: {},
     obDlResetRepeats_: function () {}, obDlState_: function () {},
     obDlRender_: function (p, d) { rendered.push(d); },
+    excPageKey_: function () { return ''; }, excReqPage_: function (r) { return r; },   // FO-261-9
   };
   vm.runInNewContext([extractFn(S9, 'obDlView_'), extractFn(S9, 'obDlSync_'), extractFn(S9, 'obDlFetch_')].join('\n'), sb);
   return { sb: sb, f: f, t: t, els: els, rendered: rendered };

@@ -28,6 +28,12 @@ var DQE_DD_WINDOW_END   = 15 * 60 * 60;
 // the build's numbers and has contradicted them three times by drifting.
 var DQE_DD_EARLY_WINDOW_START = 6 * 60 * 60;
 var DQE_DD_EARLY_QUEUES = ["A_Q_CSR", "A_Q_Intake", "Backup CSR", "A_Q_Spanish"];
+// F39 (cycle 261): the K..AC half-hour slots, mirroring the build's
+// DQE_TIME_SLOTS -- slot i (col 11 + i) is [6:00 + 30i min, +30 min) PST.
+// Drilling a slot cell lists only the missed legs that START in it; the build
+// fills the cell from its in-window missed legs the same way.
+var DQE_DD_SLOT_FIRST = 6 * 60 * 60;
+var DQE_DD_SLOT_SEC   = 30 * 60;
 
 
 // -- Menu --------------------------------------------------------------------
@@ -206,6 +212,10 @@ function getDQEDrilldownRows(params) {
 
   var metricType = columnToMetric(column);
   if (!metricType) return { error: 'This column is not drillable.' };
+  // F39: a K..AC slot cell is the missed legs of ONE half hour, not the day.
+  var colNum = parseInt(column, 10);
+  var slotIdx = (colNum >= 11 && colNum <= 29) ? colNum - 11 : null;
+  var slotStart = slotIdx === null ? null : DQE_DD_SLOT_FIRST + slotIdx * DQE_DD_SLOT_SEC;
 
   // Does this metric apply a time window? F-13: the build windows Unique
   // (uniqueParentCalls from windowLegs), TTT and ATT too (the Bug 1/2
@@ -232,8 +242,15 @@ function getDQEDrilldownRows(params) {
     var pcall      = timeToSecLocal(timeVals[p] ? timeVals[p][1] : '');
     var pabn       = String(data[p][24]).trim() === 'Abandoned';
     var pCalleeNm  = canonicalize_(String(data[p][11]).trim());   // F24: match canonical roster form
+    // TT-1: the build's S2C-1 fallback reads the CALLER side of an
+    // external-callee leg -- keep the same three facts here.
+    var pCallerNm  = canonicalize_(String(data[p][9]).trim());
+    var pCalleeExt = String(data[p][10]).replace(/\D/g, '').length >= 10;
+    var pCallerExt = String(data[p][8]).replace(/\D/g, '').length >= 10;
     if (!parentMap[pcid]) parentMap[pcid] = { legs: [], abandoned: false };
-    parentMap[pcid].legs.push({ legId: plid, talkSec: ptalk, callSec: pcall, calleeName: pCalleeNm, abandoned: pabn });
+    parentMap[pcid].legs.push({ legId: plid, talkSec: ptalk, callSec: pcall, calleeName: pCalleeNm,
+                                callerName: pCallerNm, calleeExternal: pCalleeExt, callerExternal: pCallerExt,
+                                abandoned: pabn });
     if (pabn) parentMap[pcid].abandoned = true;
   }
   for (var pk in parentMap) {
@@ -266,6 +283,16 @@ function getDQEDrilldownRows(params) {
       var leg = parent.legs[i];
       if (leg.calleeName === agent && leg.talkSec > maxTalk) {
         maxTalk = leg.talkSec;
+      }
+    }
+    if (maxTalk > 0) return maxTalk;
+    // TT-1: the build's FALLBACK (buildDQEHistoricalData.js) -- the agent's own
+    // Outgoing leg to an external number, only where the callee rule found no
+    // talk. Parity-pinned by dqe-drilldown-parity.test.js.
+    for (var j = 0; j < parent.legs.length; j++) {
+      var fl = parent.legs[j];
+      if (fl.calleeExternal && !fl.callerExternal && fl.callerName === agent && fl.talkSec > maxTalk) {
+        maxTalk = fl.talkSec;
       }
     }
     return maxTalk;
@@ -382,6 +409,13 @@ function getDQEDrilldownRows(params) {
         nearMisses.push(partial);
         continue;
       }
+      // F39: inside the window but in another half hour of the day.
+      if (slotStart !== null && (startPST < slotStart || startPST >= slotStart + DQE_DD_SLOT_SEC)) {
+        addRejected(rejected, rejectReasons, partial, 'Another half-hour slot (this cell is '
+          + secToHMSLocal(slotStart + 2 * 3600).slice(0, -3) + '–'
+          + secToHMSLocal(slotStart + DQE_DD_SLOT_SEC + 2 * 3600).slice(0, -3) + ' CST)');
+        continue;
+      }
     }
 
     matches.push(partial);
@@ -452,7 +486,8 @@ function getDQEDrilldownRows(params) {
     summary:          summary,
     groups:           groups,
     showAllRejects:   showAllRejects,
-    usesWindow:       usesWindow
+    usesWindow:       usesWindow,
+    slotStartPST:     slotStart   // F39: null unless a K..AC slot cell was drilled
   };
 }
 

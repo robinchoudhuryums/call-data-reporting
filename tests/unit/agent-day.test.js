@@ -572,3 +572,21 @@ test('F29: the strip and the day view narrow to the row\'s dept when the viewer 
   f.call('getAgentDayStrip', { agentName: 'Nobody Rostered', from: '2026-08-01', to: '2026-09-01' });
   assert.deepEqual(narrowed, []);
 });
+
+// RC-7 (owner ruling 2026-11-25, scan F15): insurer labels for manager-role and
+// up, matching the Missed section; agentDayAuthorize_ has refused every other role.
+test('RC-7: insurer labels reach managers on the day view -- the gate is manager-or-admin, not admin-only', function () {
+  h.ctx.agentDayRosterMap_ = function () { return {}; };
+  const cap = { insurerIn: [{ id: 'c1', n: 'Aetna' }], insurerOut: [{ id: 'o1', n: 'Cigna' }] };
+  const open = plain(h.call('agentDayLabelContext_', { agentName: 'Ann Agent', dept: 'CSR' }, cap, true));
+  assert.deepEqual(open.inbound.insurer, { c1: 'Aetna' });
+  assert.deepEqual(open.outbound.insurer, { o1: 'Cigna' });
+  const shut = plain(h.call('agentDayLabelContext_', { agentName: 'Ann Agent', dept: 'CSR' }, cap, false));
+  assert.deepEqual(shut.inbound.insurer, {});
+  delete h.ctx.agentDayRosterMap_;
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'AgentDay.gs'), 'utf8');
+  assert.match(src, /var insurerOk = isAdmin \|\| !!\(scope\.user && scope\.user\.role === 'manager'\);/);
+  assert.match(src, /agentDayFetchCapture_\(scope\.agentName, scope\.date, \{ insurer: insurerOk \}\)/);
+  assert.match(src, /agentDayLabelContext_\(scope, cap, insurerOk\)/);
+  assert.match(src, /var dir = isAdmin \? agentDayDirect_/, 'the admin-only direct-call list keeps its own gate');
+});

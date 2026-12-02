@@ -181,6 +181,9 @@ test('emails: every report email whose figures leave days out carries the note r
    ['InsightsReport.gs', /ekExceptionNoteRow_\(data && data\.meta && data\.meta\.exceptionDays\)/],
    ['IndividualReport.gs', /ekExceptionNoteRow_\(f\.exceptionDays, /],
    ['OutboundReport.gs', /ekExceptionNoteRow_\(cb\.exceptionDays, /],
+   // SF-2 (broad-scan 2026-11-24, scan F33): the digests and the Daily Call Queue Report.
+   ['Digest.gs', /ekExceptionNoteRow_\(\(typeof exceptionDaysNoteFor_ === 'function'\) \? exceptionDaysNoteFor_\(opts\.fromIso, opts\.toIso, dept\)/],
+   ['QueueReportEmail.gs', /exceptionNoteText_\(exceptionDaysNoteFor_\(targetIso, targetIso, null, true\)\)/],
   ].forEach(function (p) { assert.match(src(p[0]), p[1], p[0]); });
   // An agent's copy names the day and its reason, never the department's volume on it.
   assert.match(src('IndividualReport.gs'), /\.map\(function \(e\) \{ return \{ date: e\.date, reason: e\.reason \}; \}\)/);
@@ -199,4 +202,73 @@ test('client: the part-of-page note is wired on each surface, and the inbound dr
   const core = src('script-1-core.html');
   const i = core.indexOf('function excPartHtml_(');
   assert.doesNotMatch(core.slice(i, i + 300), /class="[^"]*\bexc-note\b/);
+});
+
+// ── FO-261-9 (owner 2026-12-01): the include switch reaches the outbound report,
+// its drills and the department-day abandons drill; emails, the Overview and the
+// all-department queue report (no exception-day note to say so) stay excluded.
+function fnBody_(text, name) {
+  const at = text.indexOf('function ' + name + '(');
+  assert.ok(at >= 0, name + ' found');
+  const open = text.indexOf('{', at);
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}') { depth--; if (depth === 0) return text.slice(at, i + 1); }
+  }
+  return text.slice(at);
+}
+
+test('FO-261-9 server: each surface sets the switch before its cache key and its first read', function () {
+  [['OutboundReport.gs', 'getOutboundReport'], ['OutboundReport.gs', 'getOutboundUncalled'],
+   ['OutboundReport.gs', 'getOutboundCalledBack'], ['OutboundReport.gs', 'getOutboundDirectCallbacks'],
+   ['OutboundReport.gs', 'getOutboundDirectRepeats'], ['InboundReport.gs', 'getDeptDayAbandons'],
+  ].forEach(function (p) {
+    const body = fnBody_(src(p[0]), p[1]);
+    const at = body.indexOf('setExceptionIncludeFromReq_(req)');
+    assert.ok(at > 0, p[1] + ' reads the admin switch');
+    ['reportFreshnessTag_(', 'CacheService', 'inboundAbandonList_(', 'getReachableNeonConn_(', 'obConn', 'Neon'].forEach(function (m) {
+      const j = body.indexOf(m);
+      if (j >= 0) assert.ok(at < j, p[1] + ': the switch is set before ' + m);
+    });
+  });
+  // The emails and the all-department queue report deliberately do not read it.
+  ['sendOutboundReportEmail', 'getQcdAllDepartments'].forEach(function (fn) {
+    const file = fn === 'getQcdAllDepartments' ? 'QCDReport.gs' : 'OutboundReport.gs';
+    assert.doesNotMatch(fnBody_(src(file), fn), /setExceptionIncludeFromReq_/, fn + ' stays excluded');
+  });
+});
+
+test('FO-261-9 client: excReqPage_ follows the switch everywhere but the Overview, and its key suffix agrees', function () {
+  const core = src('script-1-core.html');
+  const ctx = { EXC_INCLUDE_: true, page: 'dept', isAdminView_: function () { return true; } };
+  ctx.document = { body: { getAttribute: function () { return ctx.page; } } };
+  require('node:vm').runInNewContext(['excIncludeOn_', 'excReq_', 'excReqPage_', 'excPageKey_']
+    .map(function (n) { return fnBody_(core, n); }).join('\n'), ctx);
+  assert.equal(ctx.excReqPage_({ a: 1 }).includeExceptionDays, true);
+  assert.equal(ctx.excPageKey_(), '|x');
+  ctx.page = 'overview';
+  assert.equal(ctx.excReqPage_({ a: 1 }).includeExceptionDays, undefined, 'the Overview has no switch');
+  assert.equal(ctx.excPageKey_(), '');
+  ctx.page = 'dept'; ctx.EXC_INCLUDE_ = false;
+  assert.equal(ctx.excReqPage_({ a: 1 }).includeExceptionDays, undefined);
+  assert.equal(ctx.excPageKey_(), '');
+});
+
+test('FO-261-9 client: every wired call sends the switch, and every memo key that holds its answer carries it', function () {
+  const s8 = src('script-8-insights.html');
+  const s9 = src('script-9-inbound-direct.html');
+  assert.match(s8, /\.getOutboundReport\(excReqPage_\(Object\.assign\(\{\}, w\)\)\)/, 'Insights callbacks');
+  assert.match(s8, /\.getDeptDayAbandons\(excReq_\(\{ department: dept, date: iso \}\)\)/, 'the day drill, as the missed lens beside it');
+  assert.match(s9, /\.getOutboundDirectCallbacks\(excReqPage_\(/, 'direct-line callbacks');
+  assert.equal((s9.match(/\.getOutboundDirectRepeats\(excReqPage_\(/g) || []).length, 2, 'both repeat drills');
+  assert.match(s9, /\.getOutboundCalledBack\(excReqPage_\(/);
+  assert.match(s9, /\.getOutboundUncalled\(excReqPage_\(/);
+  // A memo keyed without the switch would serve the other answer after a toggle.
+  assert.match(fnBody_(s8, 'insCbSync_'), /join\('\|'\) \+ excPageKey_\(\)/);
+  assert.match(fnBody_(s8, 'insCbRetry_'), /join\('\|'\) \+ excPageKey_\(\)/);
+  assert.match(fnBody_(s9, 'obDlSync_'), /req\.to \+ excPageKey_\(\)/);
+  // Decision: the Overview's callbacks-by-department and the queue report do not send it.
+  assert.match(src('script-3-overview.html'), /\.getOutboundReport\(\{ from: r\.from, to: r\.to, department: '' \}\)/);
+  assert.match(src('script-11-qcd-boot.html'), /\.getQcdAllDepartments\(\{ from: from, to: to \}\)/);
 });

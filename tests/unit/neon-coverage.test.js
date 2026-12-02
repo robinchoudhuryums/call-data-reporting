@@ -302,3 +302,85 @@ test('OD-6: ncSheetDateCounts_ tallies unparsed date cells instead of dropping t
   assert.equal(counts._unparsed, 1, 'the junk cell is tallied (blank is not)');
   assert.deepEqual(Object.keys(counts), ['2026-07-15'], 'the tally is non-enumerable: the counts map stays a map');
 });
+
+// ── G3 (cycle 261 E1): the per-call completeness ledger ─────────────────────
+// The four per-call stores lined up against EACH OTHER per workday, each
+// floored at its own capture start. F1 (PCC-1) was a day the inbound and
+// outbound stores held while direct_calls had none -- no signal said so.
+function ledgerConn_(countsByTable, minByTable, throwFor) {
+  const base = rrConn_(countsByTable, throwFor);
+  base.createStatement = function () {
+    return {
+      executeQuery: function (sql) {
+        const table = /FROM (\w+)/.exec(sql)[1];
+        if (throwFor && throwFor[table]) throw new Error(throwFor[table]);
+        const d = minByTable[table] || null;
+        return { next: function () { return true; }, getString: function () { return d; }, close: function () {} };
+      },
+      close: function () {},
+    };
+  };
+  return base;
+}
+const WEEK_ = { '2026-08-10': 4, '2026-08-11': 4, '2026-08-12': 4, '2026-08-13': 4, '2026-08-14': 4 };   // Mon-Fri
+
+test('G3: the ledger names the workday a store missed while the others hold it, floors each store at its capture start', function () {
+  const conn = ledgerConn_({
+    inbound_calls: WEEK_, outbound_calls: WEEK_, direct_call_history: WEEK_,
+    direct_calls: { '2026-08-10': 2, '2026-08-11': 2, '2026-08-13': 2, '2026-08-14': 2 },   // the 12th is missing (F1 shape)
+  }, { inbound_calls: '2026-07-01', outbound_calls: '2026-08-12', direct_calls: '2026-07-01', direct_call_history: '2026-01-01' });
+  const L = JSON.parse(JSON.stringify(h.ctx.ncPerCallLedger_(conn, '2026-08-10', '2026-08-16', null)));
+  assert.deepEqual(L.dates, [{ date: '2026-08-12', missing: ['direct_calls'],
+    present: ['inbound_calls', 'outbound_calls', 'direct_call_history'] }],
+    'outbound_calls began on the 12th: the 10th and 11th are before its capture, not gaps; the weekend is not a workday');
+  const row = JSON.parse(JSON.stringify(h.ctx.ncPerCallLedgerRow_(L, '2026-08-10', '2026-08-16')));
+  assert.equal(row.status, 'warn');
+  assert.match(row.value, /^1 workday\(s\) with a per-call store empty: 2026-08-12 direct_calls empty/);
+  assert.match(row.hint, /rebuildDirectCallHeldDates/);
+  assert.match(row.hint, /F1 shape/);
+});
+
+test('G3: a day NO store holds is a missing import; an empty or absent store is "not captured yet"; a read error is never ok', function () {
+  const conn = ledgerConn_({
+    inbound_calls: { '2026-08-10': 1, '2026-08-12': 1 }, outbound_calls: { '2026-08-10': 1, '2026-08-12': 1 },
+  }, { inbound_calls: '2026-08-01', outbound_calls: '2026-08-01' }, { direct_call_history: 'relation "direct_call_history" does not exist' });
+  const L = JSON.parse(JSON.stringify(h.ctx.ncPerCallLedger_(conn, '2026-08-10', '2026-08-12', null)));
+  assert.deepEqual(L.dates.map(function (d) { return d.date; }), ['2026-08-11']);
+  const row = JSON.parse(JSON.stringify(h.ctx.ncPerCallLedgerRow_(L, '2026-08-10', '2026-08-12')));
+  assert.match(row.value, /2026-08-11 no per-call data at all/, 'every captured store missed it: a missing import');
+  assert.match(row.hint, /Not captured yet: direct_calls, direct_call_history/, 'direct_calls has no rows at all; the other table is not created');
+  // Every captured store whole -> ok, naming the stores and the window.
+  const ok = JSON.parse(JSON.stringify(h.ctx.ncPerCallLedgerRow_(
+    h.ctx.ncPerCallLedger_(ledgerConn_({ inbound_calls: WEEK_ }, { inbound_calls: '2026-08-01' }), '2026-08-10', '2026-08-14', null),
+    '2026-08-10', '2026-08-14')));
+  assert.equal(ok.status, 'ok');
+  assert.match(ok.value, /every workday 2026-08-10 to 2026-08-14 is in every captured store \(inbound_calls\)/);
+  // A store that cannot be read is a warn, never a green "every workday".
+  const bad = JSON.parse(JSON.stringify(h.ctx.ncPerCallLedgerRow_(
+    h.ctx.ncPerCallLedger_(ledgerConn_({ inbound_calls: WEEK_ }, { inbound_calls: '2026-08-01' }, { outbound_calls: 'canceling statement due to statement timeout' }),
+      '2026-08-10', '2026-08-14', null), '2026-08-10', '2026-08-14')));
+  assert.equal(bad.status, 'warn');
+  assert.match(bad.hint, /Could not check: outbound_calls: canceling statement/);
+});
+
+test('G3: the Health page carries the ledger row in its Neon half, on the shared connection', function () {
+  const hs = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'DeptConfig.gs', 'SystemHealth.gs', 'NeonCoverage.gs'] });
+  hs.state.props = { SPREADSHEET_ID: 'fake', ADMIN_EMAILS: 'admin@x.com', NEON_HOST: 'h' };
+  hs.state.userEmail = 'admin@x.com';
+  hs.state.spreadsheet = makeFakeSpreadsheet({ sheets: {} });
+  const conn = ledgerConn_({ inbound_calls: WEEK_ }, { inbound_calls: '2026-08-10' });   // captured from the 10th
+  let opened = 0;
+  hs.ctx.getDashboardNeonConn_ = function () { opened++; return conn; };
+  hs.ctx.getLatestDataDate = function () { return '2026-08-14'; };
+  const rows = hs.call('getSystemHealth', { part: 'neon' }).rows;
+  const row = rows.filter(function (r) { return r.key === 'percall-ledger'; })[0];
+  assert.ok(row, 'the row is on the page');
+  assert.equal(row.section, 'neon');
+  assert.match(row.value, /2026-07-16 to 2026-08-14/, 'a 30-day window ending at the latest DQE date');
+  assert.equal(opened, 1, 'one shared connection for the Neon half');
+  // Neon unreachable: muted, not measured.
+  hs.ctx.getDashboardNeonConn_ = function () { return null; };
+  const r2 = hs.call('getSystemHealth', { part: 'neon' }).rows.filter(function (r) { return r.key === 'percall-ledger'; })[0];
+  assert.equal(r2.status, 'muted');
+  assert.match(r2.value, /Neon unreachable/);
+});

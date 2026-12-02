@@ -738,17 +738,37 @@ function tfBounceOfJourney_(journey, deptsOfQueue, deptsOfAgent) {
 }
 
 /** PURE. Department lookups from the roster (tfRosterFromGrid_) + the Dept Config rows. */
+/**
+ * F13 (cycle 261): the dashboard's seed sub-queue edges, mirrored (cdr-import
+ * cannot read the dashboard's Config). The dashboard's getOverviewParentMap_
+ * starts from OVERVIEW_PARENT_OF and lets the FIRST active Dept Config row per
+ * department override it with a non-empty Overview Parent; TR-0 here and TR-1
+ * there must fold departments the same way, or a CSR agent trying two Spanish
+ * reps is a case in one and not the other. cross-file-pins keeps this equal to
+ * OVERVIEW_PARENT_OF.
+ */
+var TF_SEED_PARENT_OF_ = {
+  'PAP':     'Sales',
+  'PAP Q':   'Sales',
+  'Spanish': 'CSR',
+  'PAK':     'Power',
+};
+
 function tfBounceLookups_(roster, configRows, canon) {
   // XB-0c (owner 2026-10-29: "PAP is a part of Sales"): a sub-queue folds into
   // the department its Dept Config row names as Overview Parent (col C), ONE
   // level, exactly as the dashboard nests it (INV-38) -- so Sales <-> PAP is
   // no move, and an agent on the Sales and PAP rosters is on one department.
-  // A sub-queue with no row of its own keeps its own name (cdr-import cannot
-  // read the dashboard's seed map).
+  // F13: the seed edges first, then the FIRST active row per department (an
+  // empty Overview Parent keeps the seed) -- the dashboard accessor's rule.
   var parentOf = {};
+  Object.keys(TF_SEED_PARENT_OF_).forEach(function (k) { parentOf[k] = TF_SEED_PARENT_OF_[k]; });
+  var seenRow = {};
   (configRows || []).forEach(function (r) {
     var d = String(r[0] == null ? '' : r[0]).trim(), p = String(r[2] == null ? '' : r[2]).trim();
-    if (d && p && p !== d) parentOf[d] = p;
+    if (!d || seenRow[d]) return;
+    seenRow[d] = true;
+    if (p && p !== d) parentOf[d] = p;
   });
   var fold = function (d) { return parentOf[d] || d; };
   var add = function (map, key, d) {

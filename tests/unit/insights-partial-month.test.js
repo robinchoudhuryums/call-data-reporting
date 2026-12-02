@@ -136,8 +136,29 @@ test('wiring: COUNT charts mark the partial month; rates and talk time never do'
     'the team chart: monthly counts only');
   // MD4: the queue chart is the Queue health section's own renderer now.
   const queue = fnSource('insRenderQhChart_');
-  assert.match(queue, /insPartialChartBits_\(\(!daily && !isPct && !isTime && \(labels \|\| \[\]\)\.length === teamMonths\.length\)/,
-    'the queue chart: monthly counts only, and only when its months line up with the team trend');
+  // F26: paired with the team trend by month LABEL, never by equal length.
+  assert.match(queue, /insPartialChartBits_\(\(!daily && !isPct && !isTime\)\s*\? insPartialByLabel_\(labels, \(data\.trendData && data\.trendData\.labels\) \|\| \[\], insPartialForData_\(data\)\) : \[\]\)/,
+    'the queue chart: monthly counts only, each month matched to the team month of the same label');
+  assert.doesNotMatch(queue, /\.length === teamMonths\.length/, 'no equal-length pairing');
   // The labels themselves stay untouched -- the point drill parses them.
   assert.doesNotMatch(cards + team + queue, /labels\s*=\s*labels\.map\([^)]*to date/);
+});
+
+// F26 (cycle 261): the queue chart's months are matched to the team trend's by
+// LABEL. Equal length alone paired a list clamped at one end a month off.
+// eslint-disable-next-line no-new-func
+const byLabel = new Function('return (' + fnSource('insPartialByLabel_') + ');')();
+
+test('F26: queue months take the team month of the SAME label, never the one at the same position', function () {
+  const part = { from: '2026-11-01', to: '2026-11-20', elapsed: 14, total: 20 };
+  const teamLabels = ['Sep, 26', 'Oct, 26', 'Nov, 26'];
+  const teamPartial = [null, null, part];
+  assert.deepEqual(byLabel(['Sep, 26', 'Oct, 26', 'Nov, 26'], teamLabels, teamPartial), [null, null, part]);
+  // The same length, shifted a month: by position the partial mark would land
+  // on Oct; by label it lands on Nov, and Dec (unknown to the team) unmarks all.
+  assert.deepEqual(byLabel(['Oct, 26', 'Nov, 26'], teamLabels, teamPartial), [null, part]);
+  assert.deepEqual(byLabel(['Oct, 26', 'Nov, 26', 'Dec, 26'], teamLabels, teamPartial), [],
+    'a month the team trend does not have: nothing is marked rather than a wrong month');
+  assert.deepEqual(byLabel([], teamLabels, teamPartial), []);
+  assert.deepEqual(byLabel(['Nov, 26'], teamLabels, null), [null], 'no team marks: nothing marked');
 });

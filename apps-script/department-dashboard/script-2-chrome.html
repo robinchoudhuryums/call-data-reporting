@@ -20,6 +20,15 @@
   function isAllDeptViewer_() {
     return isAllDeptRole_() && !(typeof viewAsDept_ !== 'undefined' && viewAsDept_);
   }
+  // F16 / F17 (cycle 261): an admin SURFACE that a View-as preview must hide
+  // because a manager would not see it -- the admin's own comparison switches
+  // and admin-only detail inside a shared view (raw call ids, the Direct tab).
+  // The real role still authorizes every server call; this only decides what
+  // the preview SHOWS, so the admin sees the manager's page.
+  function isAdminView_() {
+    return typeof USER !== 'undefined' && !!USER && USER.role === 'admin'
+      && !(typeof viewAsDept_ !== 'undefined' && viewAsDept_);
+  }
   // Tier C: who gets the header dept SELECTOR. Admins + all-dept managers pick
   // any dept; a MULTI-dept manager (>1 assigned dept, allDepts false) picks
   // among their assigned subset. A single-dept manager has no selector (their

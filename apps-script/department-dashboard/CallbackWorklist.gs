@@ -461,7 +461,23 @@ function setCallbackNumbersForManagers(on) {
  * raw tab exists were found AND confirmed against the stored hash), PARTIAL,
  * POOR, INCONCLUSIVE (under 10 such calls) or NOT CONFIGURED.
  */
+/**
+ * ST4 (cycle 261 E4): records this tool's verdict where the Health page's
+ * Release readiness rows read it (`CALLBACK_PROBE_LAST` = when, `CALLBACK_PROBE_LAST_RESULT` = the
+ * verdict line), so "has the release precondition been met?" has an answer
+ * that outlives the editor's log. Admin-checked FIRST, so a refused caller
+ * writes nothing; a throw is recorded as `ERROR: ...` and re-thrown.
+ */
 function probeCallbackNumberLookup() {
+  assertAdmin_();
+  var out;
+  try { out = callbackNumberLookupProbe_(); }
+  catch (e) { releaseRecordOutcome_('CALLBACK_PROBE_LAST', 'CALLBACK_PROBE_LAST_RESULT', 'ERROR: ' + ((e && e.message) ? e.message : String(e))); throw e; }
+  releaseRecordOutcome_('CALLBACK_PROBE_LAST', 'CALLBACK_PROBE_LAST_RESULT', (out && out.verdict) || 'no verdict');
+  return out;
+}
+
+function callbackNumberLookupProbe_() {
   assertAdmin_();
   var w = cbwWindow_();
   var out = { from: w.from, to: w.to, verdict: 'FAILED', rows: 0, counts: {}, samples: {} };

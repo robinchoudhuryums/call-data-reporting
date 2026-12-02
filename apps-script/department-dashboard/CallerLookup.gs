@@ -52,6 +52,8 @@
 
 const CALLER_LOOKUP_MAX_RANGE_DAYS = 366;
 const CALLER_LOOKUP_MAX_CALLS = 200;
+// RC-5: the day-level outbound history's row cap (newest kept, meta.historyTruncated past it).
+const CALLER_LOOKUP_HISTORY_MAX_ = 1000;
 
 function getCallerLookup(req) {
   assertAdmin_();
@@ -77,6 +79,14 @@ function getCallerLookup(req) {
     },
     calls: [],
   };
+  // G4 (cycle 261 E2): a call older than the journey horizon (NEON_RETENTION
+  // clears `journey` after journeyDays) arrives with no path and the page
+  // falls back to its entry -> final summary. Say where that starts, so an
+  // old call's short card reads as "path aged out", not "path was simple".
+  try {
+    const held = (typeof neonJourneyHeldFromIso_ === 'function') ? neonJourneyHeldFromIso_(null) : '';
+    if (held && from < held) out.meta.journeyHeldFrom = held;
+  } catch (eJh) { /* best-effort disclosure */ }
 
   const secret = PropertiesService.getScriptProperties().getProperty('HMAC_SECRET');
   if (!secret) {
@@ -189,6 +199,23 @@ function getCallerLookup(req) {
     // them -- the data was only ever day-level). Same hash space again.
     out.meta.historyAvailable = true;
     out.outboundHistory = [];
+    // RC-5 (broad-scan 2026-11-24, scan F12): the read stopped at the NEWEST
+    // 1000 rows with nothing said -- for a busy line (an insurer many agents
+    // dial) that was ~a month, all of it after the per-call capture began, so
+    // the pre-capture dates this section exists for never arrived and it read
+    // "no earlier activity". It now reads ONLY the dates before the outbound
+    // capture (the client already drops covered dates) and says when its cap
+    // still bites.
+    let captureStart = null;
+    try {
+      const cs = conn.prepareStatement('SELECT MIN(call_date)::text AS s FROM outbound_calls');
+      try { cs.setQueryTimeout(30); } catch (te) { /* best-effort */ }
+      const csRs = cs.executeQuery();
+      captureStart = csRs.next() ? csRs.getString('s') : null;
+      csRs.close(); cs.close();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(captureStart || ''))) captureStart = null;
+    } catch (csErr) { captureStart = null; }
+    if (captureStart) out.meta.historyBefore = captureStart;
     try {
       const hSql =
         "SELECT COALESCE(json_agg(t.j ORDER BY t.j->>'call_date', t.j->>'agent_name'), '[]')::text AS j " +
@@ -198,18 +225,26 @@ function getCallerLookup(req) {
             "'occurrences', p.occurrences) AS j " +
           "FROM call_history_phones p JOIN call_history_dept d ON d.id = p.call_history_id " +
           "WHERE p.phone_hash IN (" + inList + ") AND d.call_date BETWEEN ?::date AND ?::date " +
-          "ORDER BY d.call_date DESC LIMIT 1000) t";
+          (captureStart ? "AND d.call_date < ?::date " : "") +
+          "ORDER BY d.call_date DESC LIMIT " + (CALLER_LOOKUP_HISTORY_MAX_ + 1) + ") t";
       const hStmt = conn.prepareStatement(hSql);
       let hp = 0;
       hashes.forEach(function (h) { hStmt.setString(++hp, h); });
       hStmt.setString(++hp, from);
       hStmt.setString(++hp, to);
+      if (captureStart) hStmt.setString(++hp, captureStart);
       const hRs = hStmt.executeQuery();
       const hJson = hRs.next() ? hRs.getString('j') : '[]';
       if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(hJson ? hJson.length : 0, 'caller-lookup');
       hRs.close(); hStmt.close();
       let hRows = JSON.parse(hJson || '[]');
       if (!Array.isArray(hRows)) hRows = [];
+      // RC-5: one row past the cap says the cap bit; the rows are date-ascending
+      // after json_agg, so the OLDEST is dropped -- the newest 1000 are kept.
+      if (hRows.length > CALLER_LOOKUP_HISTORY_MAX_) {
+        out.meta.historyTruncated = true;
+        hRows = hRows.slice(hRows.length - CALLER_LOOKUP_HISTORY_MAX_);
+      }
       out.outboundHistory = callerLookupShapeHistory_(hRows);
     } catch (hErr) {
       Logger.log('getCallerLookup history section unavailable (best-effort): '

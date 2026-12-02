@@ -310,8 +310,15 @@ test('DID-2: the report reads the split from direct_calls -- work window, outsid
   assert.equal(res.agents.find((a) => a.agent === 'Anna').via.line.answered, 4);
   const sql = conn.sql.find((x) => x.indexOf('WITH m AS') === 0);
   assert.match(sql, /c\.direction = 'in' AND c\.side = 'ext' AND c\.in_window/);
-  assert.match(sql, /WHEN c\.via = 'menu' THEN 'main'/);
-  assert.match(sql, /c\.dial_in = ANY\(ARRAY\[\]::text\[\]\) OR c\.dial_in IN \(SELECT n FROM m\)/, 'labelled main lines + every number seen with a menu');
+  assert.match(sql, /WHEN j\.via = 'menu' THEN 'main'/);
+  assert.match(sql, /j\.dial_in = ANY\(ARRAY\[\]::text\[\]\) OR j\.dial_in IN \(SELECT n FROM m\)/, 'labelled main lines + every number seen with a menu');
+  // RC-2 (broad-scan 2026-11-24, scan F44): a call with no dial-in recorded is
+  // unknown, never "their direct line"; both cdr-import columns via to_jsonb.
+  assert.match(sql, /WHEN COALESCE\(j\.dial_in, ''\) = '' THEN 'unsplit'/);
+  assert.ok(sql.indexOf("WHEN COALESCE(j.dial_in, '') = '' THEN 'unsplit'") < sql.indexOf("ELSE 'line'"), 'decided before the line default');
+  assert.match(sql, /CROSS JOIN LATERAL \(SELECT to_jsonb\(c\)->>'via' AS via, to_jsonb\(c\)->>'dial_in' AS dial_in\) j/);
+  assert.match(sql, /WITH m AS \(SELECT DISTINCT to_jsonb\(d\)->>'dial_in' AS n FROM direct_calls d WHERE to_jsonb\(d\)->>'via' = 'menu'/);
+  assert.doesNotMatch(sql, /\bc\.via\b|\bc\.dial_in\b/, 'never the bare columns (INV-63)');
   // The default fake throws on the via SQL: the report still comes back from Neon, split marked unavailable.
   installAdmin(function () { return fakeConn(PAYLOAD); });
   const res2 = JSON.parse(JSON.stringify(h.call('getDirectCallReport', REQ)));
@@ -319,4 +326,20 @@ test('DID-2: the report reads the split from direct_calls -- work window, outsid
   assert.ok(!res2.meta.fallbackSource, 'not knocked onto the sheet fallback');
   assert.equal(res2.meta.viaAvailable, false);
   assert.equal(res2.kpis.via, null);
+});
+
+// RC-1 (broad-scan 2026-11-24, scan F42): a window wholly past the last day
+// with Direct data is never cached at the 6 h tier -- the import filling it in
+// must show at once (D1's rule; `noDataInRange` had slipped past it).
+test('RC-1: a "no data in range" payload is not cached; the day shows once its rows land', function () {
+  installAdmin(function () { return fakeConn(PAYLOAD, { mx: '2026-05-15', days: [] }); });
+  const out = h.call('getDirectCallReport', REQ);
+  assert.equal(out.meta.noDataInRange, true);
+  assert.equal(Array.from(h.state.cache.keys()).filter(function (k) { return /^directCall:/.test(k); }).length, 0,
+    'nothing was cached');
+  h.ctx.getDashboardNeonConn_ = function () { return fakeConn(PAYLOAD); };
+  const out2 = h.call('getDirectCallReport', REQ);
+  assert.equal(out2.meta.cacheHit, false);
+  assert.ok(!out2.meta.noDataInRange, 'the landed day is read, not the pinned empty one');
+  assert.equal(out2.kpis.ibAnswered, 30);
 });

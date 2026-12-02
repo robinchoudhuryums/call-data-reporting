@@ -296,6 +296,8 @@ function obStripForViewer_(payload, user) {
 
 function getOutboundReport(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
 
   const cache = CacheService.getScriptCache();
   // B1/DATA-3: + the roster (the DL-5 pattern, as outboundDirect / deptOutbound
@@ -1811,6 +1813,8 @@ function obEpNewestFirst_(a, b) {
  */
 function getOutboundUncalled(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   const out = {
     meta: {
       from: scope.from, to: scope.to, available: true,
@@ -1914,6 +1918,8 @@ var OUTBOUND_CALLED_BACK_MAX = 200;
  */
 function getOutboundCalledBack(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   const out = {
     meta: {
       from: scope.from, to: scope.to, available: true,
@@ -2471,6 +2477,8 @@ function obDirectCounts_(rows, homesOf) {
  */
 function getOutboundDirectCallbacks(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   assertReportRangeCap_(scope.from, scope.to);   // SEC-1
   const cache = CacheService.getScriptCache();
   const rosterTag = scope.companyView
@@ -2550,6 +2558,8 @@ function getOutboundDirectCallbacks(req) {
  */
 function getOutboundDirectRepeats(req) {
   const scope = outboundResolveRequest_(req);
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   assertReportRangeCap_(scope.from, scope.to);   // SEC-1
   // DL-R1 (owner 2026-10-28): the same list for ONE line owner -- the person
   // row's drill -- with every unreturned caller (1+ attempts), not only the
@@ -2650,7 +2660,23 @@ function getOutboundDirectRepeats(req) {
 // the un-gating decision must never be made on an INCONCLUSIVE or FAILED
 // run** (the "never flip on error/compared:0" rule, Operator State #19).
 
+/**
+ * ST4 (cycle 261 E4): records this tool's verdict where the Health page's
+ * Release readiness rows read it (`OUTBOUND_VETTING_LAST` = when, `OUTBOUND_VETTING_LAST_RESULT` = the
+ * verdict line), so "has the release precondition been met?" has an answer
+ * that outlives the editor's log. Admin-checked FIRST, so a refused caller
+ * writes nothing; a throw is recorded as `ERROR: ...` and re-thrown.
+ */
 function runOutboundVettingCheck() {
+  assertAdmin_();
+  var out;
+  try { out = outboundVettingCheckRun_(); }
+  catch (e) { releaseRecordOutcome_('OUTBOUND_VETTING_LAST', 'OUTBOUND_VETTING_LAST_RESULT', 'ERROR: ' + ((e && e.message) ? e.message : String(e))); throw e; }
+  releaseRecordOutcome_('OUTBOUND_VETTING_LAST', 'OUTBOUND_VETTING_LAST_RESULT', (out && out.result) || 'no verdict');
+  return out;
+}
+
+function outboundVettingCheckRun_() {
   assertAdmin_();
   const props = PropertiesService.getScriptProperties();
   const msDay = 24 * 3600 * 1000;
@@ -6313,11 +6339,11 @@ function probeOutboundSourceAgreement() {
 // per-call table whatever the probe says; a CLEAN verdict would only let
 // PLACED move, which is not worth a second definition beside the report's.
 //
-// Cached on the 6 h tier under `deptOutbound:v1:` with the freshness tag and a
+// Cached on the 6 h tier under `deptOutbound:v2:` with the freshness tag and a
 // roster hash (DL-5: attribution changes when a roster does). A sheet-served
 // or unavailable payload is never cached. No prior-window chips yet.
 
-const DEPT_OUTBOUND_CACHE_KEY_PREFIX = 'deptOutbound:v1:';
+const DEPT_OUTBOUND_CACHE_KEY_PREFIX = 'deptOutbound:v2:';   // v2: F8 the team obPerDay is null below one credited agent-day
 
 /**
  * PURE. Totals for a list of shaped agent rows, plus the team "per day"
@@ -6345,7 +6371,7 @@ function deptObTotals_(agents, excl) {
   t.obPerDayAgentDays = Math.round(t.obPerDayAgentDays * 100) / 100;
   t.obConnectRate = t.obTotal ? Math.round(t.obConnected / t.obTotal * 1000) / 10 : null;
   t.obAttSec = t.obConnected ? Math.round(t.obTalkSec / t.obConnected) : 0;
-  t.obPerDay = t.obPerDayAgentDays ? Math.round(t.obPerDayPlaced / t.obPerDayAgentDays * 10) / 10 : null;
+  t.obPerDay = perCreditedDay_(t.obPerDayPlaced, t.obPerDayAgentDays);   // F8: the per-agent floor (one credited day)
   return t;
 }
 

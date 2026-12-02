@@ -1437,6 +1437,20 @@ function icNormalizeQueue_(name, map) {
   return map[String(name).trim().toLowerCase()] || name;
 }
 
+// ST3: the build ledger's workbook for the per-call writers (this file and
+// outboundCalls.js), which hold no spreadsheet -- opened once per run.
+// recordBuildLedger_ lives in buildDQEHistoricalData.js (both INV-16 copies);
+// getTargetSsId_ exists only in cdr-import, which is why this opener is here.
+var BUILD_LEDGER_TARGET_SS_MEMO_ = null;
+function buildLedgerTargetSs_() {
+  try {
+    if (!BUILD_LEDGER_TARGET_SS_MEMO_ && typeof getTargetSsId_ === 'function') {
+      BUILD_LEDGER_TARGET_SS_MEMO_ = SpreadsheetApp.openById(getTargetSsId_());
+    }
+  } catch (e) { BUILD_LEDGER_TARGET_SS_MEMO_ = null; }
+  return BUILD_LEDGER_TARGET_SS_MEMO_;
+}
+
 function writeInboundCallsToNeon(rawRows, opts) {
   var authoritative = !!(opts && opts.authoritative);
   var expectedDateIso = (opts && opts.expectedDateIso) ? String(opts.expectedDateIso) : '';
@@ -1656,6 +1670,18 @@ function writeInboundCallsToNeon(rawRows, opts) {
       var insertMs = Date.now() - tInsert;
       Logger.log('writeInboundCallsToNeon: wrote ' + records.length + ' inbound-call records | '
         + 'build ' + buildMs + 'ms | insert ' + insertMs + 'ms (' + chunks + ' chunks).');
+      // ST3: the date's per-call rows were rebuilt under this code's rules
+      // (one date per authoritative call; a run spanning dates records none).
+      if (typeof recordBuildLedger_ === 'function') {
+        var ledgerIso = expectedDateIso;
+        if (!ledgerIso) {
+          var ledgerDates = {};
+          records.forEach(function (r) { ledgerDates[String(r.callDate)] = true; });
+          var ledgerKeys = Object.keys(ledgerDates);
+          if (ledgerKeys.length === 1) ledgerIso = ledgerKeys[0];
+        }
+        if (ledgerIso) recordBuildLedger_(buildLedgerTargetSs_(), ledgerIso, 'Inbound', records.length);
+      }
       return { inserted: records.length, skipped: 0, unparsedDropped: unparsedDropped, hashless: !secret };
     } catch (e) {
       try { conn.rollback(); } catch (re) {}
@@ -2939,6 +2965,16 @@ function previewCallLegShapes(dateIso) {
     + out.answer.onlyExternalCallee + ' only an answer leg whose CALLEE is an external number ('
     + out.answer.onlyExternalCalleeCallerExt + ' of them with an extension in CALLER); '
     + out.answer.other + ' neither.');
+  // TT-1: does the DQE talk-time fallback reach those calls?
+  say('    DQE talk (TT-1): ' + out.answer.onlyExternalCalleeTopLevelNamed + ' of the '
+    + out.answer.onlyExternalCallee + ' carry that leg at the TOP level with a caller name -- the shape the DQE '
+    + 'build now credits talk for. ' + (out.answer.onlyExternalCallee
+      ? (out.answer.onlyExternalCalleeTopLevelNamed === out.answer.onlyExternalCallee
+        ? 'VERDICT: all reached -- re-import the dates you report on (Operator State #56).'
+        : (out.answer.onlyExternalCalleeTopLevelNamed
+          ? 'VERDICT: partly reached -- the rest keep no talk; report the counts.'
+          : 'VERDICT: none reached -- the fix changes nothing on this date; report this.'))
+      : 'VERDICT: no such calls on this date.'));
   say('    answer-leg shapes (direction | callee | caller: legs): '
     + Object.keys(out.answer.shapes).sort().map(function (k) { return k + ': ' + out.answer.shapes[k]; }).join('; '));
   out.lines = lines;
@@ -3018,7 +3054,8 @@ function callLegShapeTally_(legs, maps) {
   });
 
   // (B) answered EXTERNAL inbound calls (the records the matchers index).
-  var answer = { calls: 0, calleeExtAnswer: 0, onlyExternalCallee: 0, onlyExternalCalleeCallerExt: 0, other: 0, shapes: {} };
+  var answer = { calls: 0, calleeExtAnswer: 0, onlyExternalCallee: 0, onlyExternalCalleeCallerExt: 0,
+                 onlyExternalCalleeTopLevelNamed: 0, other: 0, shapes: {} };
   var records = buildInboundCallRecords_(legs);
   records.forEach(function (rec) {
     if (rec.isInternal || rec.disposition !== 'answered') return;
@@ -3027,18 +3064,27 @@ function callLegShapeTally_(legs, maps) {
       return str(l[IC_COL.ANSWERED]) === 'Answered' && icTimeToSec_(l[IC_COL.TALK]) > 0;
     });
     answer.calls++;
-    var hasExtCallee = false, externalCallee = [];
+    var hasExtCallee = false, externalCallee = [], topNamed = false;
     ans.forEach(function (l) {
       var ck = kind(l[IC_COL.CALLEE]), rk = kind(l[IC_COL.CALLER]);
       var key = str(l[IC_COL.DIRECTION]) + ' | ' + ck + ' | ' + rk;
       answer.shapes[key] = (answer.shapes[key] || 0) + 1;
       if (ck === 'ext') hasExtCallee = true;
-      else if (ck === 'external') externalCallee.push(rk);
+      else if (ck === 'external') {
+        externalCallee.push(rk);
+        // TT-1 (broad-scan 2026-11-24): the DQE build reads only TOP-LEVEL legs
+        // (no parent call id) and matches the agent by NAME, so its S2C-1
+        // fallback reaches this call only when the leg is top-level and names
+        // a caller. Counted, never printed.
+        var par = str(l[IC_COL.PARENT_CALL_ID]);
+        if (rk === 'ext' && (!par || par.toUpperCase() === 'N/A') && str(l[IC_COL.CALLER_NAME])) topNamed = true;
+      }
     });
     if (hasExtCallee) answer.calleeExtAnswer++;
     else if (externalCallee.length) {
       answer.onlyExternalCallee++;
       if (externalCallee.indexOf('ext') !== -1) answer.onlyExternalCalleeCallerExt++;
+      if (topNamed) answer.onlyExternalCalleeTopLevelNamed++;
     } else answer.other++;
   });
   return { direct: direct, answer: answer };

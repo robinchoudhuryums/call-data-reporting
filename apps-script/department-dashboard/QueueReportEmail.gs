@@ -1184,6 +1184,23 @@ function buildQueueReportEmailHtml_(data, targetIso, isPreview) {
       + 'department with no calls.</div></td></tr>')
     : '';
 
+  // SF-2 (broad-scan 2026-11-24, scan F33): EmailKit's contract -- a report
+  // email whose figures leave days out names them. The queue grid drops an
+  // exception day's queues (readQcdGrid_ -> qcdGridWithoutExceptions_), and a
+  // ONE-department day is not caught by the poll's all-department check, so a
+  // department missing below read as "no queue activity". Company view, so a
+  // one-department day is named with the departments it leaves out. This
+  // shell is pinned local (not ekShellHtml_), so the row is styled here.
+  let excText = '';
+  try {
+    excText = (targetIso && typeof exceptionDaysNoteFor_ === 'function' && typeof exceptionNoteText_ === 'function')
+      ? exceptionNoteText_(exceptionDaysNoteFor_(targetIso, targetIso, null, true)) : '';
+  } catch (eX) { excText = ''; }
+  const excBar = excText
+    ? ('<tr><td style="padding:14px 26px 0;"><div style="font:400 12px Arial,sans-serif;color:' + C.mut
+      + ';border-left:3px solid ' + C.line + ';padding:2px 0 2px 10px;">' + esc(excText) + '</div></td></tr>')
+    : '';
+
   return ''
     + preheader
     + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:' + C.page + ';"><tr><td align="center" style="padding:24px 12px;">'
@@ -1196,6 +1213,7 @@ function buildQueueReportEmailHtml_(data, targetIso, isPreview) {
     + '</td></tr>'
     + previewBar
     + partialBar
+    + excBar   // SF-2
     + kpiRow
     + tableBlock
     + ctaBlock

@@ -413,6 +413,22 @@ test('CR-5: a marker older than the bulk budget (a killed run) is ignored -- the
   assert.equal(sortCalls(ss, 'QCD Historical Data'), 1);
 });
 
+test('F28: an UNREADABLE bulk marker fails closed -- every sheet skipped with a failure row, nothing sorted', function () {
+  const ss = install(fiveSheets({
+    'QCD Historical Data': colCSheet([dateCell(2026, 6, 3), dateCell(2026, 6, 1)]),
+  }), { HISTORICAL_SORT_ENABLED: 'true' });
+  ss.createDeveloperMetadataFinder = function () { throw new Error('Service Spreadsheets timed out'); };
+  const res = h.call('runHistoricalSortCheck_');
+  assert.match(String(res.bulkInProgress && res.bulkInProgress.error), /timed out/);
+  const rows = phRows(ss);
+  assert.equal(rows.length, 5);
+  rows.forEach(function (r) {
+    assert.equal(r.status, 'failure', r.step + ': a guard that cannot read is a failure the Health page shows');
+    assert.match(String(r.notes), /^BULK-MARKER-UNREADABLE -- /, r.step);
+  });
+  NAMES.forEach(function (n) { assert.equal(sortCalls(ss, n), 0, n + ' not sorted'); });
+});
+
 test('CR-5: cdr-import sets the marker once the workbook is open and clears it in the bulk finally (pause included)', function () {
   const imp = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'autoImport.js'), 'utf8');
   const rep = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'cdr-report', 'sheetRepairs.js'), 'utf8');

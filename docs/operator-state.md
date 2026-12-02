@@ -211,12 +211,13 @@ When something looks wrong, before assuming a code bug, check:
     inbox for a `notifyDigestFailure_` email if the run threw -- since EN-4
     the "Last runs" line / Health row also read `FAILED (threw): …`, and the
     next SCHEDULED run does not retry that window (it assesses the next one):
-    re-run the cadence's handler from the editor before then,
+    run `resendDailyDigests()` / `resendWeeklyDigests()` / `resendMonthlyDigests()`
+    from the editor's Run menu before then (SF-1, below),
     (e) the Alerts modal's Manager-digest "Last runs" line (the
     `DIGEST_LAST_RESULT_<cadence>` Script Properties via
     `getDigestsInit.lastResults`) -- a `FAILED-ALL` entry means every send
-    in that run failed AND the run-claim marker was cleared, so a same-day
-    re-run of `sendDigestsForCadence_` will retry; also check (f) the row's
+    in that run failed AND the run-claim marker was cleared, so the cadence's
+    `resend…Digests()` sends the whole window; also check (f) the row's
     Department matches a `DO NOT EDIT!` header exactly (an unknown dept is
     skipped + admin-notified instead of sending an all-zero digest, O-3) and
     (g) it isn't a flagged `duplicateRow` copy (first row wins, O-4).
@@ -231,8 +232,26 @@ When something looks wrong, before assuming a code bug, check:
     **INTERRUPTED** when a send started (`DIGEST_STARTED_<cadence>`) after the
     last recorded outcome (`DIGEST_LAST_<cadence>`) and never finished, which
     is the 6-minute-kill signature. Some recipients got theirs and the rest
-    did not; the run marker is claimed, so re-send by hand only to the ones
-    who missed it. It warns **STALE** past 4 / 9 / 35 days while the trigger
+    did not; the run marker is claimed and who received it is not known, so
+    the plain re-send refuses -- `resendDigests({ cadence: '<cadence>', force:
+    true })` sends everyone a copy again.
+    **SF-1 (broad-scan 2026-11-24): the recovery is one editor run.**
+    `resendDailyDigests()` / `resendWeeklyDigests()` / `resendMonthlyDigests()`
+    (admin, no arguments, re-send-safe) send the cadence's latest window: the
+    whole window when nobody received it (skipped, failed, threw), only the
+    recipients the run recorded as failed (`DIGEST_FAILED_<cadence>`) when it
+    partly went out, and nothing otherwise. A run that loses the script lock
+    (`SKIPPED-LOCK`) now RETRIES itself, up to twice, an hour apart
+    (`DIGEST_LOCK_RETRY_<cadence>`), and emails the admins only when those run
+    out. For an older window use `resendDigests({ cadence, fromIso, toIso })`.
+    **G2 (cycle 261 E3): the same recovery has a page** -- Alerts modal →
+    "Re-send a missed email" → Check sends lists each digest cadence, the Daily
+    Call Queue Report and the alerts with their last outcome and what a
+    re-send would do, then re-sends through the same verbs (a digest to all,
+    to its failed recipients, to everyone again with Force, or to chosen
+    subscribers -- `resendDigests({ cadence, emails })`, active subscribers
+    only; the queue report for a chosen date; the alerts through Run alerts).
+    It warns **STALE** past 4 / 9 / 35 days while the trigger
     is installed. The queue report has the same pair (`QUEUE_REPORT_STARTED`
     / `QUEUE_REPORT_LAST`, 4 days).
     (h) **R31/R32 -- every digest cadence is FRESHNESS-GATED.** The 8 AM run
@@ -476,7 +495,9 @@ When something looks wrong, before assuming a code bug, check:
     ingest can't warm it. "Warm now" (`warmReportCachesNow`, admin) primes on
     demand. Reuses `script.scriptapp`; independent of `DQE_READ_SOURCE`
     (helps the sheet path too). Best-effort: per-dept failures are logged,
-    last outcome shown in the modal.
+    last outcome shown in the modal. The outcome reads `ok`, `PARTIAL` (F31:
+    some warms failed -- the Health `out-warm` row warns, so warms that fail
+    every morning are seen) or `FAILED-ALL` (nothing warmed).
 22. Deferred Neon mirror (optional; `NeonMirror.js`, CDR Import). Defaults OFF
     -- the daily import mirrors to Neon inline as before until you opt in.
     To move the mirror off the synchronous import path: (a) run **CDR Tools →
@@ -701,7 +722,11 @@ When something looks wrong, before assuming a code bug, check:
     `DIRECT_UPSERT_SINCE` (YYYY-MM-DD date floor, so you mirror only the
     recently-rebuilt dates). Idempotent (re-run safe); reuses the same `NEON_*`
     props the inline mirror uses (#16). The daily import already mirrors Direct
-    inline, so this is ONLY for the bulk path. Recommended only after the busy
+    inline, so this is ONLY for the bulk path. **It restores the COUNTS only
+    (`direct_call_history`), never the per-call list (`direct_calls`, #90)**,
+    which comes back only from the date's Call_Legs tab: CDR Tools -> Make a
+    date whole (#56), `rebuildDirectCallHeldDates()`, or the retention prune,
+    which rebuilds it before the tab goes (PCC-1, #43). Recommended only after the busy
     carve-out numbers are spot-checked (the report stays admin-only while
     vetted, and this writes Direct history across all backfilled dates).
 27. Company holidays -- the `Company Holidays` SHEET (dashboard-managed,
@@ -1232,6 +1257,17 @@ When something looks wrong, before assuming a code bug, check:
     (366 days) and `runNeonCoverageCheckQuarter()` (90 days) run it from the
     editor without touching `NEON_COVERAGE_DAYS`, whose store is past the
     settings page's display cap (#53).
+    **G3 (cycle 261 E1) -- the always-on cross-store view.** The Health
+    page's `percall-ledger` row (Neon section) lines the four per-call stores
+    (`inbound_calls`, `outbound_calls`, `direct_calls`, `direct_call_history`)
+    up against EACH OTHER for every workday of the last 30 days ending at the
+    latest DQE date, each floored at its own capture start and skipping
+    company holidays. "X empty" on a day the others hold is a write that
+    missed (the F1 shape -- `direct_calls` is the one this check covers and
+    nothing else did); "no per-call data at all" is a missing import. The hint
+    names each store's backfill. It reads on every Health load (four small
+    count queries on the shared connection); this check stays the deep,
+    per-date sheet-vs-Neon reconciliation.
 36. `EMAIL_ALIASES` Script Property (dashboard; optional, Tier C) -- maps
     sign-in alias addresses to a canonical identity so several Workspace
     addresses that route to one person resolve to the SAME role + departments.
@@ -1506,6 +1542,14 @@ When something looks wrong, before assuming a code bug, check:
     Data. **Scope trap:** it reads the `Raw Data` tab, which holds only the MOST
     RECENTLY IMPORTED date — to sample an older date, re-import it first, and
     its `Call_Legs` source must still exist (pruned at 14 days).
+    **G5 (cycle 261 E1) -- the standing signal.** This audit is editor-run, so
+    the Health page's `queue-unmapped` row (Config section) does its first
+    step every load: over the last 14 days of per-queue split it lists each
+    RAW queue name that no department claims (`inboundQueuesForDept_`, matched
+    as the narrowing matches), with its rings and days. Warn = a queue whose
+    calls `QUEUE_SPLIT_SCOPE=dept` leaves out of every department; fix it in
+    Dept Config's "Inbound queue aliases" (#14), then run this audit for the
+    date's full picture. It reads through the active DQE source (#19).
 
 42. **`QUEUE_SPLIT_SCOPE` — the per-dept queue-narrowing switch (dashboard
     project). Default `off`.**
@@ -1571,7 +1615,7 @@ When something looks wrong, before assuming a code bug, check:
     the same window, so Spanish's OFF-mode figures run roughly **8.6x** its
     real volume; 14 crossable agents span 6 department pairs. CSR/Spanish is
     the canonical pair to spot-check. Reversible
-    either way with no redeploy — the scope is part of the `summary:v27` cache
+    either way with no redeploy — the scope is part of the `summary:v29` cache
     key — and since the adoption round, of EVERY narrowed surface's cache key
     (missed / individual / insights / companyOverview / overviewChartYtd /
     agentHome / agentHist carry the scope suffix, the CORE-3 pattern) — so a
@@ -1695,7 +1739,10 @@ When something looks wrong, before assuming a code bug, check:
     every check above is now looked at once more: DQE must hold the date, or
     Pipeline Health must show its newest DQE build for that date as a success
     (a rows:0 success is a day with nothing to build); Direct is rebuilt from
-    the tab if its sheet lacks the date; the per-call backfill is run for the
+    the tab if its sheet lacks the date -- or, since PCC-1 (2026-11-24), if
+    Neon lacks the date's `direct_call_history` rows, or holds counts with
+    calls on them but no `direct_calls` row (the per-call Direct list, whose
+    ONLY source is this tab); the per-call backfill is run for the
     date if Neon lacks it. The tab is deleted only when all three are whole,
     else it is kept and named in the row with what it owes ("KEPT N still owed
     something built from the tab"). **To clear one:** CDR Tools -> Make a date
@@ -1902,6 +1949,10 @@ When something looks wrong, before assuming a code bug, check:
     answer %** gate instead of the team-relative pair -- flag anyone under
     that share of their rings, plus the missed-rings gate (`flatRatePct` in
     `COACHING_DEPT_RULES`); the manager layer does not apply to the floor.
+    **SF-4 (cycle 261):** the trigger and "Run now" stamp
+    `COACHING_DELIVERY_STARTED`; the Health row compares it with
+    `COACHING_DELIVERY_LAST`, so a run killed at the execution ceiling reads
+    INTERRUPTED instead of leaving last week's ok green.
 49. **Inbound Calls tab export trigger — the heatmap's sheet fallback stays
     fresh only if this runs.** The abandon heatmap degrades to the
     `Inbound Calls` tab when Neon is unreachable
@@ -2222,6 +2273,11 @@ When something looks wrong, before assuming a code bug, check:
     sheet writes never reached. A step that cannot finish keeps the date pending
     under the same ledger and park. Seeing a `runPendingImportCatchUp_` trigger
     in the cdr-import triggers list for a few minutes is normal.
+    **TT-1 (cycle 261):** the DQE talk fix for an agent's own outgoing
+    answer leg is NOT retroactive and its live shape is unverified -- run
+    `previewCallLegShapes` (cdr-import) and read its "DQE talk (TT-1)" line
+    first; re-import dates for it only once that line says the fix reaches
+    the live data (fix-history TT-1, FO-261-2).
 
 57. **Neon storage cap — the phones-write gate, the weekly retention prune,
     and the one-time reclaim runbook (R27, 2026-09).** The free tier is 0.5 GB
@@ -2348,6 +2404,11 @@ When something looks wrong, before assuming a code bug, check:
        trends up, the remaining growth is `call_history_dept` /
        `direct_call_history` (small, unpruned by design) — revisit the
        horizons before the plan upgrade.
+    **RH-1 (cycle 261):** `journeyDays` is also a READ horizon -- past it the
+    stored `journey` is gone, and the readers that use it (the Inbound
+    report's transfer figures, Transfer retries, the partial-day suggestions,
+    Caller Lookup) start at or name `neonJourneyHeldFromIso_`'s date; INV-69's
+    sweep fails a new journey reader that does not.
 
 58. **`EMAIL_BCC` + `ACCESS_WELCOME_EMAIL` + `ALL_DEPT_NOTIFY_OPT_IN`
     (dashboard) — the admin copy of every app email, the new-grant welcome
@@ -2430,6 +2491,14 @@ When something looks wrong, before assuming a code bug, check:
     relevant `preview*` afterwards and, if the sheet feeds Neon, the matching
     re-mirror (`backfillDQEHistoryUpsert()` for DQE). Delete the copied tab from
     CDR Report when done. Pinned by `tests/unit/sheet-repairs-backup.test.js`.
+    **Capacity (F30, cycle 261):** the backup workbook has its own 10M-cell cap
+    and every snapshot is a WHOLE-GRID copy, so a full set of DQE snapshots is
+    6 × DQE's allocated grid. The dashboard Health page's `repair-backup-cells`
+    row (Sheets section) forecasts that from DQE's grid -- it cannot open the
+    backup workbook -- and warns from 80%. Past 100% the next bulk repair's
+    snapshot fails and the apply refuses (safe, but blocking). Levers: trim
+    DQE's empty grid (#62), or clear `HR_BACKUP_SS_ID` so the next apply
+    creates a fresh workbook (the old one stays in Drive until you delete it).
 
 60. **After-hours capture (roadmap Batch 3, 2026-09) — verifying the deploy,
     and the backfill, cheapest inside the Call_Legs window.** The daily build now
@@ -2491,6 +2560,9 @@ When something looks wrong, before assuming a code bug, check:
     scrolled out; ok = none needed sorting; warn "needed sorting" = a writer
     appended out of order (ONE night after a reprocess, #56, is expected —
     every night is a writer regressing: find the writer, not the sort); warn
+    "stale" (F29) = no run recorded for over two days -- a stopped trigger, the
+    flag off, or a killed run (the check runs every night, so silence is the
+    signal); warn
     "could not fix" = refused or threw → the repair above; muted "deferred" = a
     backfill `*_RESUME` pointer INTO THAT SHEET is set (CRT-6: only the
     indexed sheet waits; the others are still checked). The check defers so a
@@ -2505,7 +2577,10 @@ When something looks wrong, before assuming a code bug, check:
     DeveloperMetadata marker on the CDR Report workbook and removes it when the
     invocation ends (a pause included), because its force path deletes rows by
     position and a sort in between would delete other dates. A marker older
-    than 45 minutes is a killed run's leftover and is ignored. **PIPE-5
+    than 45 minutes is a killed run's leftover and is ignored. **F28 (cycle
+    261):** a marker that cannot be READ fails closed -- every sheet is skipped
+    with a `failure` row, "BULK-MARKER-UNREADABLE", and re-checked on the next
+    run. **PIPE-5
     (2026-10-12):** a force Manual Export raises the same marker for its run
     (its force-delete has the same read-then-delete window), and the
     STANDALONE DQE build (cdr-report's daily trigger, `runDailyDQEBuild_`)
@@ -2602,6 +2677,10 @@ When something looks wrong, before assuming a code bug, check:
        by construction, so widen the window and re-run. FAILED and MISMATCH
        are stops. A clean run self-clears its window props
        (`clearToolParamsAfterCleanRun_`), so set them again per run.
+       Every run (and a throw) is recorded in `OUTBOUND_VETTING_LAST` /
+       `_LAST_RESULT`; the Health page's **Release readiness** row for the
+       outbound views reads it (ST4) -- "ready to release" means a run read
+       `ok parity` within the last 30 days.
     4. **Release — every piece in ONE commit.** There is no Outbound modal
        any more (G3, owner 2026-10-08: managers get the My Department
        version). Flip `OutboundReport.gs::OUTBOUND_VETTING_GATE_` to `false`
@@ -3762,7 +3841,12 @@ When something looks wrong, before assuming a code bug, check:
     like a holiday; daily alerts log it `skipped` ("Exception day ... -- not
     assessed"); alert reasons and coaching do not count it as a workday. A
     ONE-department day leaves that department's figures and its OWN queues
-    (`getDeptQcdQueues_`) only; the company line keeps it. **An admin can
+    (`getDeptQcdQueues_`) only; the company line keeps it. Since PE-5 (owner
+    ruling 2026-11-25) it is also a non-working day for THAT department's
+    comparison windows and workday counts (the E5 chips, IR's previous period,
+    Insights' prior and length flag, the queue MTD per-workday figures), so a
+    department's comparison holds the same number of days its figures count.
+    **An admin can
     compare:** the note's "Include them" switch re-asks the same report with
     the day counted (admins only -- a manager's request is ignored
     server-side, and View-as hides it). **Timing:** a save busts the list's
@@ -3792,9 +3876,14 @@ When something looks wrong, before assuming a code bug, check:
     drill; and the five report emails (My Department, Inbound, Insights,
     Outbound, an agent's Individual Report) carry the note in their own text.
     The callback, direct-line and Overview sections say which days THEIR
-    figures leave out ("... These callback figures exclude it."), because
-    they do not follow the admin "Include them" switch; the heatmap and the
-    insurer drill do follow it. Cached reports re-key on deploy (`inbound:v17`,
+    figures leave out ("... These callback figures exclude it."); the heatmap
+    and the insurer drill follow the admin "Include them" switch, and since
+    FO-261-9 (2026-12-01) so do the outbound report, its callback /
+    direct-line sections and drills, and the department-day abandons drill
+    -- everywhere EXCEPT on the Overview, which has no switch. The report
+    emails and the all-department queue report never include them (an email
+    has no admin view to compare; the queue report shows no exception-day
+    note, so including there would change its figures unannounced -- FO-261-13). Cached reports re-key on deploy (`inbound:v18`,
     `inboundHeatmap:v5`, `outboundReport:v12`, `outboundDirect:v6`). **Still
     not covered:** the callbacks alert reason's own miss list (#78 -- it
     already skips the day as a workday), the admin-only Outbound report's
@@ -4282,6 +4371,10 @@ When something looks wrong, before assuming a code bug, check:
     were with, work vs after hours). Same steps: push cdr-import, then
     `rebuildDirectCallHeldDates()`; dates not rebuilt read "Missed (on another
     call)" with no name.
+    **PCC-1 (cycle 261):** a date is now OWED while `direct_calls` lacks it
+    (`dcNeonDirectOwed_`): the pending catch-up rebuilds it from the tab, the
+    retention prune keeps the tab, and Make a date whole counts it -- so a
+    Direct write that missed Neon is retried before day 15, not lost.
 
 91. **`diagnoseDirectDialIn(dateIso)` / `diagnoseDirectDialInAllDates()` --
     did an outside caller dial the agent's OWN number? (DID-0, cdr-import,
@@ -4310,7 +4403,7 @@ When something looks wrong, before assuming a code bug, check:
     stores, on each outside inbound row of Neon `direct_calls`, `via`
     (straight / menu / colleague -- #91's rule) and `dial_in` (the COMPANY
     number dialed, never the caller's; two idempotent ADD COLUMNs). The Direct
-    Calls report (`directCall:v7`), the Team Direct Calls card and the agent
+    Calls report (`directCall:v8`), the Team Direct Calls card and the agent
     panel's Direct tab call a call **"their direct line"** only when it arrived
     straight on a number that is NOT a main line; a menu step (the caller typed
     the extension -- no menu option routes to one person), or any call on a
@@ -4455,7 +4548,7 @@ When something looks wrong, before assuming a code bug, check:
     count bars use (it had read the department rate). Under one
     credited day an agent has no per-day figure and the comparison is left
     blank rather than shown as a large number. Both report caches were
-    re-versioned (now `individual:v14`, `insights:v30`), so the change shows on
+    re-versioned (now `individual:v16`, `insights:v32`), so the change shows on
     the first load after the deploy. Pinned by `team-per-day.test.js`;
     rendered checks in `drive-smoke.js` (the tiles) and
     `drive-deptoutbound.js` (the Insights surfaces).
@@ -4484,13 +4577,24 @@ When something looks wrong, before assuming a code bug, check:
     where a caller's phone number can be shown; everywhere else a caller is a
     hash. The owner approved it on five terms, all enforced on the server
     (`CallbackWorklist.gs`):
-    **(1) Who.** Admins. A manager only for their OWN department, only while
+    **(1) Who.** Admins. A manager only for their OWN department(s) -- a
+    multi-department manager for each of theirs, and an all-departments
+    manager (Access Control department `ALL`) for EVERY department, company
+    view included, because the shared outbound resolver gives that role the
+    admin-style scope on every outbound surface (F24, cycle 261: decide
+    before the #63 release whether that breadth is wanted here) -- only while
     `CALLBACK_NUMBERS_MANAGERS` is exactly `true` (default: unset = off; flip
     it with the page's "Allow managers" button, which asks first), AND only
     once the outbound views are released to managers (#63) -- until then a
     manager reaches no callback surface at all, so the switch alone shows
     them nothing. **There is no manager entry point in the client yet: add
     the menu item in the same commit as the #63 release.**
+    **Readiness (ST4):** the Health page's Release readiness row checks
+    every term below that the code can see -- the #63 release,
+    `CDR_IMPORT_SS_ID`, `HMAC_SECRET`, the log sheet, and the last
+    `probeCallbackNumberLookup` verdict (recorded in `CALLBACK_PROBE_LAST` /
+    `_LAST_RESULT`, which must read GOOD) -- and warns if the switch is on
+    while one fails.
     **(2) Where.** This page only. A number is never written to Neon, a
     sheet, the cache, a Script Property, an email or a log; the client keeps
     it in one table cell, clears it when the window closes or reloads, and
@@ -4542,3 +4646,30 @@ When something looks wrong, before assuming a code bug, check:
     is a two-project edit: `callback-worklist.test.js` fails on a moved
     column and on a hashed number that is not among the candidates.
     Rendered checks in `drive-admin.js`; S74.
+
+96. **The build ledger -- which code rebuilt each date (ST3, cycle 261, owner
+    option B 2026-12-01).** cdr-import appends a row to the `Build Ledger` tab
+    of the CDR Report workbook each time it REBUILDS a date's output:
+    `Date | Output | Built At | Rules Version | Rows | Build Stamp`, Output one
+    of DQE / Direct / Inbound / Outbound (cdr-report's `runDailyDQEBuild_`
+    writes DQE rows too). The tab is created on first use, six columns wide,
+    every cell plain text; nobody edits it, and it grows by a few rows a day.
+    A no-op (the date already built) writes nothing. A failure to write a
+    ledger row never fails the import -- the date is simply not recorded.
+    The Health page's `rule-register` row (Pipeline section) reads it:
+    **muted** until the first import after the cdr-import deploy; **ok** when
+    every recorded date is on the current rules; **warn** naming each rule
+    (with its id from `IMPORT_RULE_CHANGES_`, SystemHealth.gs) and the dates
+    still built under an older version. **To bring a listed date up to date,
+    re-import it (#56): CDR Tools -> Make a date whole, or Manual Export.**
+    Inside the ~14-day `Call_Legs_*` window that is a plain re-import; an
+    older date needs its source re-imported first. Dates built before the
+    ledger began have no row: the row says so in one sentence instead of
+    listing years of history -- re-import any of them you need on the current
+    rules. **Developer rule:** a change to the DQE, Direct or per-call capture
+    rules that does not rewrite past dates bumps `BUILD_LEDGER_RULES_VERSION_`
+    (`buildDQEHistoricalData.js`, BOTH copies) and adds an
+    `IMPORT_RULE_CHANGES_` entry with that version; `build-ledger.test.js`
+    fails when they disagree. Then deploy cdr-import AND cdr-report, so both
+    writers stamp the new version. Not tracked yet: the CDR / QCD / CSR
+    Transfer sheets, and `rebuildDirectCallHeldDates()` (#90).

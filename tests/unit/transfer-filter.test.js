@@ -535,7 +535,8 @@ test('XB-0c: a sub-queue folds into its Overview Parent -- Sales <-> PAP is no m
                              ['Sales', 'A_Q_Sales', '', '', '', true, '', '', '', 'A_Q_Sales_MWC']]);
   const lk = h.call('tfBounceLookups_', roster, cfg, null);
   const of = (j) => JSON.parse(JSON.stringify(h.call('tfBounceOfJourney_', j, lk.deptsOfQueue, lk.deptsOfAgent)));
-  assert.deepEqual(JSON.parse(JSON.stringify(lk.parentOf)), { PAP: 'Sales' });
+  assert.deepEqual(JSON.parse(JSON.stringify(lk.parentOf)), { PAP: 'Sales', 'PAP Q': 'Sales', Spanish: 'CSR', PAK: 'Power' },
+    'F13: the seed edges, with the PAP row agreeing');
   assert.deepEqual(JSON.parse(JSON.stringify(lk.deptsOfQueue('A_Q_PAP'))), ['Sales']);
   assert.deepEqual(JSON.parse(JSON.stringify(lk.deptsOfAgent('Daniel (Dishant) Sahani'))), ['Sales'], 'on two rosters, one department');
   assert.deepEqual(JSON.parse(JSON.stringify(lk.deptsOfQueue('a_q_sales_mwc'))), ['Sales'], 'an alias on the Sales row places MWC');
@@ -544,9 +545,16 @@ test('XB-0c: a sub-queue folds into its Overview Parent -- Sales <-> PAP is no m
   const back = of([q('1', 'A_Q_PAP'), ans('2', 'Pam Pap'), q('3', 'A_Q_CSR'), ans('4', 'Adrian (Ankit) Sharma'), q('5', 'A_Q_Sales'), ans('6', 'Peter (Praneeth) Gummadi')]);
   assert.deepEqual(back.bounce, { from: 'Sales', to: 'CSR', sender: 'Pam Pap', returner: 'Adrian (Ankit) Sharma', kind: 'sentBack' },
     'PAP -> CSR -> Sales is a bounce back to Sales');
-  // Without a PAP row the sub-queue keeps its own name (the seed map is the dashboard's).
+  // F13 (cycle 261): without a PAP row the SEED edge still folds it, as the
+  // dashboard's getOverviewParentMap_ does; a row with an empty parent keeps
+  // the seed; the FIRST row per department decides (CFG-1); a row can move it.
   const bare = h.call('tfBounceLookups_', roster, XB_CFG, null);
-  assert.deepEqual(JSON.parse(JSON.stringify(bare.parentOf)), {});
+  assert.equal(bare.parentOf.PAP, 'Sales');
+  const empty = h.call('tfBounceLookups_', roster, XB_CFG.concat([['PAP', 'A_Q_PAP', '', '', '', true, '', '', '', '']]), null);
+  assert.equal(empty.parentOf.PAP, 'Sales', 'an empty Overview Parent falls back to the seed');
+  const first = h.call('tfBounceLookups_', roster, XB_CFG.concat([['PAK', 'A_Q_PAK', 'Sales', '', '', true, '', '', '', ''],
+                                                                ['PAK', 'A_Q_PAK', 'CSR', '', '', true, '', '', '', '']]), null);
+  assert.equal(first.parentOf.PAK, 'Sales', 'the first row overrides the seed; a later duplicate does not');
 });
 
 test('CLN-5: "(external number)" / "(caller)" answers are an outside party -- ignored and counted, never "not on the roster"', function () {

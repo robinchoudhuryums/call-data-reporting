@@ -118,7 +118,7 @@ test('AC-6: admin-only, the hash is never selected, and the client tab shows onl
   const sel = gs.slice(gs.indexOf('FROM direct_calls WHERE') - 400, gs.indexOf('FROM direct_calls WHERE'));
   assert.ok(!/other_hash/.test(sel), 'the outside party\'s hash never leaves the database');
   const cl = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-10-escalations.html'), 'utf8');
-  assert.match(cl, /const showDirect = !!meta\.directSource;/);
+  assert.match(cl, /const showDirect = !!meta\.directSource && isAdminView_\(\);/);   // F17: hidden in a View-as preview too
   // P2 (owner 2026-11-13): the tab counts the rows its list shows -- a call
   // placed to an outside number is on the Outbound tab, not this one.
   assert.match(cl, /\(showDirect \? tabBtn\('direct', 'Direct calls', apDirectListRows_\(direct\)\.length\) : ''\)/);
@@ -134,6 +134,8 @@ test('DID-3: outside callers are labelled their direct line / a main line / via 
     { call_id: 'D', direction: 'in', side: 'ext', call_start: '09:30:00', talk_sec: 30, outcome: 'answered', in_window: true, via: 'colleague', dial_in: '2145550102' },
     { call_id: 'E', direction: 'in', side: 'ext', call_start: '09:40:00', talk_sec: 30, outcome: 'answered', in_window: true },
     { call_id: 'F', direction: 'out', side: 'ext', call_start: '09:50:00', talk_sec: 30, outcome: 'connected', in_window: true },
+    // RC-2 (scan F44): straight, but 8x8 recorded no dial-in number -- unknown, never "their direct line".
+    { call_id: 'G', direction: 'in', side: 'ext', call_start: '09:55:00', talk_sec: 30, outcome: 'answered', in_window: true, via: 'straight', dial_in: null },
   ] };
   const d = J(dash.call('agentDayDirect_', cap, 'Anna', '2026-11-03'));
   assert.deepEqual(d.rows.map((r) => [r.callId, r.other, r.via]), [
@@ -143,7 +145,10 @@ test('DID-3: outside callers are labelled their direct line / a main line / via 
     ['D', 'Outside caller · via a colleague', 'colleague'],
     ['E', 'Outside caller', null],
     ['F', 'Outside number', null],
+    ['G', 'Outside caller', null],
   ]);
+  assert.equal(d.summary.in.outsideVia.unsplit, 2, 'E (before the split) and G (no dial-in) both count as not split');
+  assert.equal(d.summary.in.outsideVia.line, 1);
   const gs = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'AgentDay.gs'), 'utf8');
   assert.match(gs, /to_jsonb\(d\)->>'via' AS via, to_jsonb\(d\)->>'dial_in' AS dial_in/,
     'read through to_jsonb, so the list still loads before cdr-import adds the columns');
@@ -191,4 +196,57 @@ test('ADT-2: the summary counts the WHOLE day even when the list is capped', fun
   const d = J(dash.call('agentDayDirect_', { available: true, directStart: '2026-11-01', direct: many, inbound: [] }, 'Anna', '2026-11-03'));
   assert.ok(d.truncated && d.rows.length === 300, 'the list is capped (AGENT_DAY_MAX_CALLS_)');
   assert.equal(d.summary.in.total, 305);
+});
+
+// PCC-1 (broad-scan 2026-11-24, scan F1): is the date's Direct data whole in
+// NEON? The per-call `direct_calls` list has no sheet copy, so the prune, the
+// pending catch-up and Make a date whole ask this before a tab may go.
+function pccConn(h, a, e, opts) {
+  opts = opts || {};
+  return {
+    prepareStatement: function (sql) {
+      assert.match(sql, /FROM direct_call_history WHERE call_date = \?::date\) AS h/);
+      assert.match(sql, /FROM direct_calls WHERE call_date = \?::date\) AS e/);
+      return { setQueryTimeout: function () {}, setString: function () {},
+        executeQuery: function () {
+          if (opts.throws) throw new Error('relation "direct_calls" does not exist');
+          let first = true;
+          const v = { h: h, a: a, e: e };
+          return { next: function () { const r = first; first = false; return r; },
+                   getString: function (k) { return String(v[k]); }, close: function () {} };
+        }, close: function () {} };
+    },
+    close: function () { opts.closed = true; },
+  };
+}
+
+test('PCC-1: dcNeonDirectOwed_ -- owed when Neon lacks the counts, or the counts hold calls with no per-call list', function () {
+  const saved = imp.ctx.getReachableNeonConn_;
+  const owed = function (conn, o) {
+    imp.ctx.getReachableNeonConn_ = function () { return conn; };
+    return JSON.parse(JSON.stringify(imp.call('dcNeonDirectOwed_', '2026-11-20', o)));
+  };
+  try {
+    imp.state.props = {};
+    assert.equal(owed(null).owed, false, 'Neon not configured: nothing to write to, never owed');
+    imp.state.props = { NEON_HOST: 'x' };
+    assert.deepEqual(owed(null), { owed: true, unreachable: true, reason: 'not confirmed (Neon unreachable)' });
+    let probed = false;
+    imp.ctx.getReachableNeonConn_ = function () { probed = true; return null; };
+    assert.equal(imp.call('dcNeonDirectOwed_', '2026-11-20', { neonDown: true }).unreachable, true);
+    assert.equal(probed, false, 'the caller already probed: no second connect');
+    assert.match(owed(pccConn(0, 0, 0)).reason, /direct_call_history has no rows/);
+    assert.deepEqual(owed(pccConn(14, 37, 0)), { owed: true, reason: 'direct_calls has no rows (37 direct calls counted)' });
+    assert.deepEqual(owed(pccConn(14, 37, 41)), { owed: false, reason: 'whole' });
+    assert.deepEqual(owed(pccConn(14, 0, 0)), { owed: false, reason: 'whole' },
+      'a quiet day (counts all zero) owes no list -- or its tab would be kept forever');
+    const o = {};
+    const r = owed(pccConn(1, 1, 1, Object.assign(o, { throws: true })));
+    assert.equal(r.owed, true, 'a read that fails is not confirmed, so the tab is kept');
+    assert.match(r.reason, /could not read/);
+    assert.equal(o.closed, true, 'the connection is closed on every path');
+  } finally {
+    imp.ctx.getReachableNeonConn_ = saved;
+    imp.state.props = {};
+  }
 });

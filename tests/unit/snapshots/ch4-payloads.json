@@ -59,6 +59,14 @@
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
    },
    {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -363,6 +371,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "muted",
+    "value": "held -- next: the daily alerts trigger is not installed (#8) -- the layer only changes a running alert",
+    "hint": "Still needed: the daily alerts trigger is not installed (#8) -- the layer only changes a running alert. Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -507,6 +547,14 @@
     "hint": ""
    },
    {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
+   },
+   {
     "section": "usage",
     "key": "usage-none",
     "label": "Report usage (last 30 days)",
@@ -583,7 +631,7 @@
     "label": "Nightly historical sort check",
     "status": "warn",
     "value": "1 sheet(s) the check could not fix: QCD Historical Data (MIXED-TYPE)",
-    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
+    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); BULK-MARKER-UNREADABLE (F28) and a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
    },
    {
     "section": "pipeline",
@@ -600,6 +648,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",
@@ -938,6 +994,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "ok",
+    "value": "ready to switch on",
+    "hint": "Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -1098,6 +1186,14 @@
     "hint": "There is no copy to fall back on: with Neon down, every surface that reads Outbound Calls has nothing to show. CDR Report → CDR Tools → Outbound Calls Tab → Refresh now, then Install daily export (Operator State #50)."
    },
    {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
+   },
+   {
     "section": "usage",
     "key": "usage-overview",
     "label": "overview",
@@ -1199,6 +1295,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",
@@ -1505,6 +1609,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "ok",
+    "value": "ready to switch on",
+    "hint": "Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -1657,6 +1793,14 @@
     "hint": ""
    },
    {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
+   },
+   {
     "section": "usage",
     "key": "usage-none",
     "label": "Report usage",
@@ -1733,7 +1877,7 @@
     "label": "Nightly historical sort check",
     "status": "warn",
     "value": "1 sheet(s) the check could not fix: QCD Historical Data (MIXED-TYPE)",
-    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
+    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); BULK-MARKER-UNREADABLE (F28) and a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
    },
    {
     "section": "pipeline",
@@ -1750,6 +1894,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",
@@ -2088,6 +2240,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "ok",
+    "value": "ready to switch on",
+    "hint": "Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -2248,6 +2432,14 @@
     "hint": "There is no copy to fall back on: with Neon down, every surface that reads Outbound Calls has nothing to show. CDR Report → CDR Tools → Outbound Calls Tab → Refresh now, then Install daily export (Operator State #50)."
    },
    {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
+   },
+   {
     "section": "usage",
     "key": "usage-overview",
     "label": "overview",
@@ -2348,7 +2540,7 @@
     "label": "Nightly historical sort check",
     "status": "warn",
     "value": "1 sheet(s) the check could not fix: QCD Historical Data (MIXED-TYPE)",
-    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
+    "hint": "A MIXED-TYPE / TZ-SPLIT / UNPARSED date column needs its repair (previewHistoricalDateColumns → the matching repair*), not a sort; a STALE-POINTER row is an abandoned backfill *_RESUME pointer (finish that backfill or delete the property, CRT-6); BULK-MARKER-UNREADABLE (F28) and a \"check threw\" or bulk-path \"sort threw\" row clears on the next clean nightly run. Latest row 2026-09-24 05:00. Operator State #61."
    },
    {
     "section": "pipeline",
@@ -2365,6 +2557,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",
@@ -2661,6 +2861,38 @@
     "status": "muted",
     "value": "never run",
     "hint": ""
+   },
+   {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "ok",
+    "value": "ready to switch on",
+    "hint": "Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -2900,6 +3132,14 @@
     "status": "ok",
     "value": "columns + index present",
     "hint": ""
+   },
+   {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
    }
   ],
   "warnCount": 4,
@@ -2987,6 +3227,14 @@
     "status": "muted",
     "value": "not reported yet by dashboard, cdr-import, cdr-report",
     "hint": "Each project reports the code it runs once it has been pushed with scripts/deploy.sh (the dashboard at once; cdr-import after its next daily import; cdr-report after its next DQE build). A bare `clasp push -f` reports nothing."
+   },
+   {
+    "section": "pipeline",
+    "key": "rule-register",
+    "label": "Dates on an older import rule",
+    "status": "muted",
+    "value": "build ledger not started",
+    "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
     "section": "neon",
@@ -3221,6 +3469,38 @@
     "hint": ""
    },
    {
+    "section": "release",
+    "key": "rel-outbound",
+    "label": "Outbound views for managers (6c)",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": "Operator State #63."
+   },
+   {
+    "section": "release",
+    "key": "rel-notify",
+    "label": "Manager alert layer (NOTIFY_MANAGER_EDIT)",
+    "status": "muted",
+    "value": "held -- next: the daily alerts trigger is not installed (#8) -- the layer only changes a running alert",
+    "hint": "Still needed: the daily alerts trigger is not installed (#8) -- the layer only changes a running alert. Walk S63 first; switch it on from Admin > Alerts > Manager layer. Operator State #77."
+   },
+   {
+    "section": "release",
+    "key": "rel-coaching",
+    "label": "Coaching for managers",
+    "status": "muted",
+    "value": "held -- next: arm the weekly engine (Admin > Coaching > Install weekly trigger)",
+    "hint": "Still needed: arm the weekly engine (Admin > Coaching > Install weekly trigger). Release is the gate swap in #48 (worklist gates, the menu item, the held manager email). Operator State #48."
+   },
+   {
+    "section": "release",
+    "key": "rel-callback",
+    "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
+    "status": "muted",
+    "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+   },
+   {
     "section": "triggers",
     "key": "backup-scrub",
     "label": "Deleted escalations in backups",
@@ -3379,6 +3659,14 @@
     "status": "warn",
     "value": "tab not found",
     "hint": "There is no copy to fall back on: with Neon down, every surface that reads Outbound Calls has nothing to show. CDR Report → CDR Tools → Outbound Calls Tab → Refresh now, then Install daily export (Operator State #50)."
+   },
+   {
+    "section": "config",
+    "key": "queue-unmapped",
+    "label": "Feed queues mapped to no department",
+    "status": "muted",
+    "value": "n/a (probe unavailable)",
+    "hint": ""
    },
    {
     "section": "usage",

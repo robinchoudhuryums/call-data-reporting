@@ -418,7 +418,7 @@ INV-06 sync obligation; text `HH:MM:SS` in raw PST so it compares to
 **Out-of-window calls are RESEARCH data, never a dept metric (owner
 ruling)** -- report them separately, never in a dept total. Scoped surfaces:
 `compareInboundVsQcdAbandons_`, the whole `computeInboundReport_` payload
-(`inbound:v17`), and `getInboundInsurerDaily` (so the drill reconciles with
+(`inbound:v18`), and `getInboundInsurerDaily` (so the drill reconciles with
 the byInsurer row it hangs off). Two deliberate NON-scopings: `coverageStart`
 (answers "when did capture begin", not a dept metric) and **the abandon
 HEATMAP, already bounded by its own 8 AM-5 PM CST band -- the INV-18
@@ -505,7 +505,7 @@ and the SQL was run against Postgres 16 on a fixture (both shapes) before it
 shipped.
 
 **"Transfers not answered" is a SEPARATE tile, counted QCD's way (S2C-6,
-owner ruling 2026-09-28, `inbound:v17`).** CSRs are told to drop a transfer
+owner ruling 2026-09-28, `inbound:v18`).** CSRs are told to drop a transfer
 attempt after ~2 minutes on hold when the target never answers, and QCD counts
 that dropped attempt as an abandon for the TARGET queue. "Abandoned on hold"
 above deliberately does not (it counts callers who hung up), so the attempts
@@ -620,7 +620,7 @@ attribution, PC-12 scope) and resolves through the same gate
 (`outboundResolveRequest_`), but skips the callback queries -- so a My
 Department row always equals that agent's row in the report for the same dept
 and dates. Both paths now also return `ob_days` (days with at least one call;
-`obPerDay` = placed per such day). Cached as `deptOutbound:v1:` (freshness tag
+`obPerDay` = placed per such day). Cached as `deptOutbound:v2:` (freshness tag
 + roster hash; fallback payloads never cached). It does NOT read the CDR
 Historical sheet: its duration is leg duration and its "answered" is >= 20 s,
 so talk time and connects need the per-call table whatever Batch C's probe
@@ -984,7 +984,7 @@ in the response.
 > attSec}` (`directCallObExt_`) and render as a small "+N to outside numbers"
 > line -- the Outbound view owns them. Storage is unchanged (both halves are
 > still captured), the missed-while-busy rule still counts every call, and the
-> direct-LINE figures (Overview, Insights) are inbound-only. `directCall:v7`.
+> direct-LINE figures (Overview, Insights) are inbound-only. `directCall:v8`.
 
 > **An extension AND the name on the leg (DCA-1, Operator State #83).**
 > Former employees stay on `DO NOT EDIT!` with their old extension, and 8x8
@@ -1072,7 +1072,7 @@ date's sheet rows as contiguous blocks rather than one `deleteRow` per row
 `direct-call-metrics.test.js` the block delete). Dashboard read
 surface: `DirectCallReport.gs::getDirectCallReport({from,to,department?})`
 (ONE json_build_object round-trip; answer rate EXCLUDES the busy
-carve-out; cached `directCall:v7` (D1: coverage-aware); R11-M `kpisPrior`/`deptsPrior` feed
+carve-out; cached `directCall:v8` (D1: coverage-aware); R11-M `kpisPrior`/`deptsPrior` feed
 the client delta chips). **D1 (2026-10-21): the report covers only days that
 exist** -- a coverage read first (`max(call_date)` + the dates with rows), the
 window CLAMPED to the last date with data (`meta.to`, the asked end in
@@ -1228,8 +1228,10 @@ outside name exists in the capture, so a label is: a STAFF member (an internal
 call's `origin_agent`, or the colleague an internal dial's journey reached --
 named ONLY when the name is exactly a roster name, INV-04, so a masked outside
 leg like `A.P.` can never print); the INSURER the number belongs to (a join to
-`insurance_numbers`, run for ADMINS only while the Inbound report is
-admin-gated -- pass `{ insurer: true }` for managers when that gate lifts); or
+`insurance_numbers`, run for managers and admins -- RC-7, owner ruling
+2026-11-25: the Missed section already showed the label to every manager of the
+dept, so the day view no longer keeps a stricter gate; the Inbound report keeps
+its own vetting gate, and the day view's direct-call list stays admin-only); or
 "outside" plus the company line it came in on (`DIAL_IN_LABELS`). An outbound
 row with no outside number and no colleague is `unknown`, never "internal" (a
 row whose number failed to hash looks the same). The CALLBACK cue is the

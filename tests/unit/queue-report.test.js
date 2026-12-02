@@ -1389,3 +1389,24 @@ test('EN-3: a persistent runDailyQueueReport_ throw emails ONCE per signature pe
     delete h.ctx.prevBusinessDayIso_;
   }
 });
+
+// SF-2 (broad-scan 2026-11-24, scan F33): the queue report names an exception
+// day -- a ONE-department day included, which the poll's all-department check
+// does not catch and which drops that department's queues from the grid.
+test('SF-2: the Daily Call Queue Report email names the exception day it leaves out', function () {
+  const real = h.ctx.exceptionDaysNoteFor_;
+  let asked = null;
+  h.ctx.exceptionDaysNoteFor_ = function (f, t, dept, withScoped) {
+    asked = [f, t, dept, withScoped];
+    return [{ date: '2026-07-10', reason: 'Phones <down> — CSR only' }];
+  };
+  try {
+    const html = h.call('buildQueueReportEmailHtml_', emailFixture(), '2026-07-10', false);
+    assert.deepEqual(asked, ['2026-07-10', '2026-07-10', null, true], 'company view, one-department days named');
+    assert.match(html, /exception day/i);
+    assert.match(html, /Phones &lt;down&gt; — CSR only/, 'the reason is free text: escaped');
+    h.ctx.exceptionDaysNoteFor_ = function () { return undefined; };
+    assert.doesNotMatch(h.call('buildQueueReportEmailHtml_', emailFixture(), '2026-07-10', false), /exception day/i,
+      'no row when nothing was left out');
+  } finally { h.ctx.exceptionDaysNoteFor_ = real; }
+});

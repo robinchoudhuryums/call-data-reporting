@@ -134,7 +134,11 @@
     if (from > to) { inboundSetError('Start date must be on or before end date.'); return; }
     inboundSetError('');
     const dept = $('inbound-dept') ? $('inbound-dept').value : '';
-    const gen = $('inbound-generate-btn'); const prev = gen.textContent;
+    // F22 (the CL-13 rule): the idle label is captured ONCE, so a run started
+    // while another is in flight cannot capture "Generating…" as the label.
+    const gen = $('inbound-generate-btn');
+    if (!gen.dataset.idleLabel) gen.dataset.idleLabel = gen.textContent;
+    const prev = gen.dataset.idleLabel;
     gen.disabled = true; gen.innerHTML = DS_EQ_HTML_ + 'Generating…';
     const __sig = reportSig_({ from: from, to: to, department: dept, exc: excIncludeOn_() });   // D1b key (+ EXC-2: the admin include switch)
     const __rtok = ++reportReqSeq_.inb;   // C-8: stale-response guard
@@ -256,6 +260,9 @@
    * insDeltaBadge_ ({deltaPct, type} + valence).
    */
   function inboundDelta_(cur, prev, valence, isPp) {
+    // RH-2: no prior window (it started before capture) -> no badge, never a
+    // "+100%" read off a missing value.
+    if (prev === undefined || prev === null) return '';
     cur = Number(cur) || 0; prev = Number(prev) || 0;
     let dp;
     if (isPp) dp = cur - prev;
@@ -623,11 +630,28 @@
     el.style.display = '';
   }
 
+  /**
+   * RH-1 / RH-2 (broad-scan 2026-11-24): the server's plain-language notes on
+   * what the read reaches that the data no longer holds (the journey horizon,
+   * a prior window before capture). One note element, replaced each render.
+   */
+  function inboundRetentionNoteUpsert_(notes) {
+    const host = $('inbound-body');
+    if (!host) return;
+    const old = host.querySelector(':scope > .retention-note');
+    if (!notes || !notes.length) { if (old) old.remove(); return; }
+    const html = '<div class="ds-note retention-note" role="status">'
+      + notes.map(function (t) { return '<div>' + escapeHtml(t) + '</div>'; }).join('') + '</div>';
+    if (old) old.outerHTML = html;
+    else host.insertAdjacentHTML('afterbegin', html);
+  }
+
   function inboundRenderReport_(data, opts) {
     coverageNoteUpsert_('inbound-body', 'inbound',
       (data && data.meta && data.meta.from) || null, null,
       (data && data.meta && data.meta.coverageStart) || null);   // R12-26b
     excNoteUpsert_('inbound-body', (data && data.meta && data.meta.exceptionDays) || null);   // EXC-2 (#81)
+    inboundRetentionNoteUpsert_((data && data.meta && data.meta.retentionNotes) || null);   // RH-1 / RH-2
     inboundLastData = data;
     inboundDrillCache = {};   // drill-down series are per (range, dept)
     inboundCollapseDrill_();
@@ -637,9 +661,11 @@
       '(' + scopeLabel + ' · ' + (meta.from || '') + ' – ' + (meta.to || '') + ')';
     const cmp = $('inbound-compare-line');
     if (cmp) {
-      cmp.textContent = (meta.priorFrom && meta.priorTo)
-        ? 'Deltas compare against the immediately-preceding period: ' + meta.priorFrom + ' – ' + meta.priorTo
-        : '';
+      cmp.textContent = meta.priorBeforeCapture   // RH-2
+        ? 'No comparison: the prior period starts before the inbound records begin (' + meta.priorBeforeCapture + ').'
+        : ((meta.priorFrom && meta.priorTo)
+          ? 'Deltas compare against the immediately-preceding period: ' + meta.priorFrom + ' – ' + meta.priorTo
+          : '');
     }
 
     // Unavailable (Neon down / table missing) -> show the empty-state, hide body.
@@ -1290,6 +1316,7 @@
     lines.push(row(['Inbound Calls report', meta.from + ' to ' + meta.to]));
     lines.push(row(['Scope', meta.companyView ? 'All departments' : (meta.department || '')]));
     lines.push(row(['Prior window', meta.priorFrom + ' to ' + meta.priorTo]));
+    (meta.retentionNotes || []).forEach(function (t) { lines.push(row(['Note', t])); });   // RH-1 / RH-2
     lines.push('');
     lines.push(row(['KPI', 'Current', 'Prior']));
     const k = d.kpis || {}, p = d.kpisPrior || {};
@@ -1451,7 +1478,11 @@
     if (from > to) { directCallSetError('Start date must be on or before end date.'); return; }
     directCallSetError('');
     const dept = $('direct-call-dept') ? $('direct-call-dept').value : '';
-    const gen = $('direct-call-generate-btn'); const prev = gen.textContent;
+    // F22 (the CL-13 rule): the idle label is captured ONCE, so a run started
+    // while another is in flight cannot capture "Generating…" as the label.
+    const gen = $('direct-call-generate-btn');
+    if (!gen.dataset.idleLabel) gen.dataset.idleLabel = gen.textContent;
+    const prev = gen.dataset.idleLabel;
     gen.disabled = true; gen.innerHTML = DS_EQ_HTML_ + 'Generating…';
     const __rtok = ++reportReqSeq_.dir;   // C-8: stale-response guard
     google.script.run
@@ -1626,7 +1657,7 @@
     return 'How outside callers reached the person: dialing their own direct number, or a company main line '
       + '(typing the extension at the phone menu, or routed there by the line).'
       + (compact ? ' Answered calls.' : '')
-      + (c.unsplit ? ' ' + fmtNumber(c.unsplit) + ' call' + (c.unsplit === 1 ? '' : 's') + ' in this window came before the split was recorded.' : '');
+      + (c.unsplit ? ' ' + fmtNumber(c.unsplit) + ' call' + (c.unsplit === 1 ? '' : 's') + ' in this window came before the split was recorded, or carry no dial-in number.' : '');
   }
   function directViaLineHtml_(via, compact) {
     if (!via) return '';
@@ -2727,7 +2758,7 @@
     const fold = $(prefix + '-fold');
     if (!fold || !req) return;
     const v = obDlView_(prefix);
-    const key = (req.department || '') + '|' + req.from + '|' + req.to;
+    const key = (req.department || '') + '|' + req.from + '|' + req.to + excPageKey_();   // FO-261-9
     const prefetchMs = (opts && opts.prefetchMs) || 0;
     if (key !== v.key) {
       v.key = key; v.data = null; v.inFlight = false;
@@ -2769,7 +2800,7 @@
         obDlState_(prefix, 'Direct-line callbacks could not be loaded: '
           + ((err && err.message) ? err.message : String(err)));
       })
-      .getOutboundDirectCallbacks({ from: req.from, to: req.to, department: req.department || '' });
+      .getOutboundDirectCallbacks(excReqPage_({ from: req.from, to: req.to, department: req.department || '' }));   // FO-261-9
   }
   // DL-R2 (owner 2026-10-28; replaces CE-3's two tile rows): the Direct lines
   // SUMMARY -- the unreturned count as the headline, one bar per hours group
@@ -3023,8 +3054,8 @@
           delete list.dataset.loaded;
           list.innerHTML = '<div class="al-hint">Could not load: ' + escapeHtml(err && err.message ? err.message : String(err)) + '</div>';
         })
-        .getOutboundDirectRepeats({ from: meta.from, to: meta.to,
-          department: meta.companyView ? '' : (meta.department || ''), owner: pb.getAttribute('data-owner') || '', minAttempts: 1 });
+        .getOutboundDirectRepeats(excReqPage_({ from: meta.from, to: meta.to,   // FO-261-9
+          department: meta.companyView ? '' : (meta.department || ''), owner: pb.getAttribute('data-owner') || '', minAttempts: 1 }));
     });
   }
   function obDlRender_(prefix, data) {
@@ -3198,8 +3229,8 @@
         btn.disabled = false; btn.textContent = prev;
         if (status) status.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
       })
-      .getOutboundDirectRepeats({ from: meta.from, to: meta.to,
-        department: meta.companyView ? '' : (meta.department || '') });
+      .getOutboundDirectRepeats(excReqPage_({ from: meta.from, to: meta.to,   // FO-261-9
+        department: meta.companyView ? '' : (meta.department || '') }));
   }
 
   // The called-back drill: the not-called-back drill's pattern exactly (its
@@ -3243,8 +3274,8 @@
         btn.disabled = false; btn.textContent = prev;
         if (status) status.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
       })
-      .getOutboundCalledBack({ from: meta.from, to: meta.to,
-        department: meta.companyView ? '' : (meta.department || '') });
+      .getOutboundCalledBack(excReqPage_({ from: meta.from, to: meta.to,   // FO-261-9
+        department: meta.companyView ? '' : (meta.department || '') }));
   }
 
   // v2: the not-called-back drill. Since CE-2 its rows come grouped by
@@ -3298,8 +3329,8 @@
         btn.disabled = false; btn.textContent = prev;
         if (status) status.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
       })
-      .getOutboundUncalled({ from: meta.from, to: meta.to,
-        department: meta.companyView ? '' : (meta.department || '') });
+      .getOutboundUncalled(excReqPage_({ from: meta.from, to: meta.to,   // FO-261-9
+        department: meta.companyView ? '' : (meta.department || '') }));
   }
 
   function outboundDownloadCsv_(data, cbDeptSort) {
@@ -3596,6 +3627,7 @@
     config: 'Script Properties', sheets: 'Sheets',
     props: 'All Script Properties (inventory)',  // the >50-cap complete view (PROP_REGISTRY_)
     usage: 'Report usage (last 30 days)',   // the consolidation/un-gating evidence
+    release: 'Release readiness (held manager surfaces)',   // ST4
     users: 'User activity (last 30 days)',  // R19: per-user rollup, collapsed by default
   };
   // R19: sections rendered COLLAPSED behind a clickable header ('users' -- one

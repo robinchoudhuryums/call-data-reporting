@@ -1231,7 +1231,7 @@
         const insRetry = $('ins-roster-retry');
         if (insRetry) insRetry.addEventListener('click', function () { insEnsureRoster(); });
       })
-      .getInsightsReportInit({ department: dept, from: from, to: to });
+      .getInsightsReportInit(excReq_({ department: dept, from: from, to: to }));   // FO-261-5
   }
   function insScheduleActiveRefetch_() {
     if (insActiveFetchTimer) clearTimeout(insActiveFetchTimer);
@@ -1256,7 +1256,7 @@
           insUpdateGenerate();
         })
         .withFailureHandler(function () { /* keep existing grouping */ })
-        .getInsightsReportInit({ department: dept, from: from, to: to });
+        .getInsightsReportInit(excReq_({ department: dept, from: from, to: to }));   // FO-261-5
     }, 350);
   }
   function insRenderAgentList() {
@@ -1923,6 +1923,22 @@
   // hollow, the axis tick reads "<label> (to date)", and the tooltip line
   // carries the pace. The data and the labels are untouched -- the point
   // drill parses the label (insTrendLabelToRange_).
+  /**
+   * PURE (F26). The partial-month marks for a series whose month labels are
+   * `labels`, taken from the team trend's marks (`teamPartial`, aligned to
+   * `teamLabels`) by matching LABEL. A label the team trend does not have
+   * makes the whole list unmarked -- an unmarked chart is safer than a wrong mark.
+   */
+  function insPartialByLabel_(labels, teamLabels, teamPartial) {
+    var idx = {};
+    (teamLabels || []).forEach(function (l, i) { idx[l] = i; });
+    var out = [];
+    for (var i = 0; i < (labels || []).length; i++) {
+      if (idx[labels[i]] == null) return [];
+      out.push((teamPartial || [])[idx[labels[i]]] || null);
+    }
+    return out;
+  }
   function insPartialChartBits_(partial) {
     var p = partial || [];
     var any = p.some(Boolean);
@@ -2148,7 +2164,7 @@
       rows.push({ key: 'outbound', tier: 'grey', text: insBriefRowText_(obHead ? obHead.textContent : '', 'Outbound') });
       var cbw = (typeof insCbWindow_ === 'function') ? insCbWindow_() : null;
       var cb = (typeof INS_CB_ !== 'undefined')
-        ? insBriefCallbackFor_(INS_CB_, cbw ? [cbw.department, cbw.from, cbw.to].join('|') : null) : null;   // F20
+        ? insBriefCallbackFor_(INS_CB_, cbw ? [cbw.department, cbw.from, cbw.to].join('|') + excPageKey_() : null) : null;   // F20
       rows.push({ key: 'callbacks', tier: 'grey',
         text: cb ? 'Callbacks: ' + insCbHeadText_(cb) : 'Callbacks for abandoned callers' });
     }
@@ -2604,7 +2620,8 @@
     ].join('');
 
     insRenderLengthWarning_(data.meta);
-    insRenderQueueHealth_(data.queueHealth);
+    insRenderQueueHealth_(data.queueHealth,
+      (data.meta && data.meta.department || '') + '|' + (data.meta && data.meta.from || '') + '|' + (data.meta && data.meta.to || ''));
     insDrawQhChart_(data);   // MD4: the section's own trend chart (fold-gated)
     // UX-1: the Outbound summary + Callbacks sections moved under the outbound
     // agent table and follow the PAGE's window (obViewSync_, script-5) -- an
@@ -2938,7 +2955,7 @@
   // window (obSectionWindow_, script-5 -- UX-1 moved this out of the Insights
   // region, whose window it used to read), via two getDeptOutboundSummary
   // calls through the store the table shares (each cached server-side under
-  // deptOutbound:v1). Admin-only while the Outbound report is (6c): shown only
+  // deptOutbound:v2). Admin-only while the Outbound report is (6c): shown only
   // while the My Department direction switch is visible (obAllowed_, the ONE
   // client gate for D and E), and the server refuses anyone else regardless.
   // A repeat sync for the same windows repaints from the last result.
@@ -3150,7 +3167,7 @@
     var allowed = (typeof obAllowed_ === 'function') && obAllowed_();
     if (!w || !allowed) { fold.style.display = 'none'; clearTimeout(INS_CB_PREFETCH_T_); return; }
     fold.style.display = '';
-    var key = [w.department, w.from, w.to].join('|');
+    var key = [w.department, w.from, w.to].join('|') + excPageKey_();   // FO-261-9
     var head = $('ins-cb-fold-head');
     if (key !== INS_CB_.key) {
       // A new window / dept: drop the held payload and orphan any fetch or
@@ -3213,7 +3230,7 @@
         insCbState_('Callbacks could not be loaded: ' + INS_CB_.error, true);
         insCbScrollIfPending_();
       })
-      .getOutboundReport(w);
+      .getOutboundReport(excReqPage_(Object.assign({}, w)));   // FO-261-9
   }
 
   // CCX-6 (broad-scan 2026-11-09): `retry` adds a Retry button. A failed load
@@ -3239,7 +3256,7 @@
   function insCbRetry_() {
     var w = insCbWindow_();
     if (!w) return;
-    var key = [w.department, w.from, w.to].join('|');
+    var key = [w.department, w.from, w.to].join('|') + excPageKey_();   // FO-261-9
     INS_CB_.error = null;
     INS_CB_.data = null;
     if (key !== INS_CB_.key) { insCbSync_(); return; }   // the window moved meanwhile: the sync owns it
@@ -3473,7 +3490,7 @@
       + '</div>';
   }
 
-  function insRenderQueueHealth_(qh) {
+  function insRenderQueueHealth_(qh, scopeKey) {
     const wrap = $('ins-queue-health');
     if (!wrap) return;
     // F8: a compute failure (qh.error) is shown as an explicit "unavailable"
@@ -3717,7 +3734,13 @@
         (isEmptyQ ? qhEmptyHtml : qhLiveHtml).push(html);
       });
       // The fold row. Open / closed lives on the tbody (.is-empty-open), which
-      // survives a re-render, so a viewer who opened it keeps it open.
+      // survives a re-render, so a viewer who opened it keeps it open -- for
+      // the SAME department and window. F25: a new department or window is a
+      // new list, so the fold starts closed again.
+      if (scopeKey != null && tbody._insQhFoldScope !== scopeKey) {
+        tbody.classList.remove('is-empty-open');
+        tbody._insQhFoldScope = scopeKey;
+      }
       let qhFoldRow = '';
       if (qhEmpty.length) {
         const emptyOpen = tbody.classList.contains('is-empty-open');
@@ -4107,7 +4130,7 @@
         if (el) el.innerHTML = heatCellDetailHtml_(resp, 'Abandoned calls — ' + iso);
       })
       .withFailureHandler(function (err) { failInto('inbound', err); })
-      .getDeptDayAbandons({ department: dept, date: iso });
+      .getDeptDayAbandons(excReq_({ department: dept, date: iso }));   // FO-261-9: as the missed lens beside it
   }
 
   // Violation-date drill: open the collapsed Daily breakdown, scroll the
@@ -4923,11 +4946,13 @@
     // month on the monthly view. The queue trend is built over the same
     // INV-29 months as the team trend; the guard skips the marking if the
     // two ever disagree in length rather than mark the wrong point.
-    const teamMonths = (data.trendData && data.trendData.months) || [];
     // P6: an average and a maximum are not counts -- a partly covered month
     // does not understate them, so the time metrics are never marked.
-    const qPart = insPartialChartBits_((!daily && !isPct && !isTime && (labels || []).length === teamMonths.length)
-      ? insPartialForData_(data) : []);
+    // F26: each queue month is paired with the team month of the SAME label
+    // (both 'MMM, yy' from generateMonthList_), never by position, so a list
+    // clamped at one end cannot mark the month beside the partial one.
+    const qPart = insPartialChartBits_((!daily && !isPct && !isTime)
+      ? insPartialByLabel_(labels, (data.trendData && data.trendData.labels) || [], insPartialForData_(data)) : []);
     if (qPart.any) {
       datasets.forEach(function (ds) {
         const base = ds.borderColor;

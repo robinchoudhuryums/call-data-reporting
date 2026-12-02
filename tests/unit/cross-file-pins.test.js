@@ -264,6 +264,10 @@ const DQE_SHEET_ONLY_ALLOWED = {
   // whether it exists/has rows -- a reachability check, not a data read;
   // its DQE data probes go through the DAL separately.
   'SmokeCheck.gs': 'live-wiring probe of the sheet itself; the data reads are DAL-routed',
+  // F30 (cycle 261): the Health page sizes the DQE sheet's GRID (getMaxRows x
+  // getMaxColumns) to forecast the repair-backup workbook -- metadata only,
+  // no cell is read, and the grid is a property of the sheet, not of Neon.
+  'SystemHealth.gs': 'grid-size metadata for the repair-backup forecast; no DQE cell is read',
 };
 
 // S4 (broad-scan 2026-08-27): detect a DQE reader by the OPEN CALL too, by
@@ -335,6 +339,80 @@ test('#81: every DQE reader applies the exception-day step beside the queue spli
     if (/readQcdGrid_\([^)]*raw:\s*true/.test(stripJsComments_(read(f, DASH))) && !QCD_RAW_ALLOWED[f]) raw.push(f);
   });
   assert.deepEqual(raw, [], 'unlisted unfiltered QCD reads (exception days would count): ' + raw.join(', '));
+});
+
+// F9 (cycle 261): the sweep above is keyed on applyQueueSplitToRows_ callers,
+// and it is FILE-level -- so a reader in a file that applies the step elsewhere
+// (Util.gs::computeActiveAgentsInRange_, the IR / Insights agent picker) left
+// exception days in and listed an agent active only on the outage day. This
+// one is FUNCTION-level and keyed on the DQE row reads themselves: every
+// top-level function that reads DQE rows (the DAL primitives or the span read)
+// applies the step in that same function, or is listed here WITH its reason.
+const EXCEPTION_DAYS_FN_ALLOWED = {
+  'AgentDay.gs::agentDayFetchDalRows_': 'single-day factual drill, not a windowed figure',
+  'AgentHome.gs::ahFetchDalRows_': 'fetch helper -- getAgentHome / getAgentHistory apply the step on what it returns',
+  'Alerts.gs::alertRowsForRange_': 'fetch helper -- the alert runners skip an exception day per department (exceptionDayFor_)',
+  'CompanyOverview.gs::probeOverviewChartDates': 'editor-run probe: shows what the data holds',
+  'Diagnostics.gs::probeBriefThresholds': 'editor-run probe: shows what the data holds',
+  'DqeSilenceWatch.gs::dqeSilenceReadDay_': 'a watchdog sees what happened',
+  'NeonRead.gs::sheetFetchDqeRowsUncached_': 'the DAL primitive itself -- every caller applies the step',
+  'NeonRead.gs::compareDqeSources_': 'the parity gate compares the two sources row for row',
+  'OrphanFix.gs::computeOrphans_': 'an unmatched name is an orphan on any day, outage or not',
+  'SystemHealth.gs::healthUnmappedQueueRow_': 'G5 detector: a queue mapped to no department is unmapped on an outage day too',
+};
+
+test('#81 / F9: every function that reads DQE rows applies the exception-day step (or is listed)', function () {
+  const files = fs.readdirSync(DASH).filter(function (f) { return /\.gs$/.test(f); });
+  const missing = [], seen = {};
+  files.forEach(function (f) {
+    const src = stripJsComments_(read(f, DASH));
+    const re = /^function\s+([\w$]+)\s*\(/gm;
+    const starts = [];
+    let m;
+    while ((m = re.exec(src))) starts.push({ at: m.index, name: m[1] });
+    starts.forEach(function (st, k) {
+      const body = src.slice(st.at, k + 1 < starts.length ? starts[k + 1].at : src.length);
+      if (!/(?<!function )(neonFetchDqeRows_|sheetFetchDqeRows_|dqeWindowRowSpan_)\(/.test(body)) return;
+      const key = f + '::' + st.name;
+      seen[key] = true;
+      if (EXCEPTION_DAYS_FN_ALLOWED[key]) return;
+      if (!/(applyExceptionDays_|exceptionDayFor_|queueSplitNarrowedCopy_)\(/.test(body)) missing.push(key);
+    });
+  });
+  assert.deepEqual(missing, [], 'these functions read DQE rows without leaving exception days out: '
+    + missing.join(', ') + '. Call applyExceptionDays_ on the rows, or list the function in '
+    + 'EXCEPTION_DAYS_FN_ALLOWED with a reason.');
+  const stale = Object.keys(EXCEPTION_DAYS_FN_ALLOWED).filter(function (k) { return !seen[k]; });
+  assert.deepEqual(stale, [], 'EXCEPTION_DAYS_FN_ALLOWED lists functions that no longer read DQE rows: ' + stale.join(', '));
+});
+
+// F13 (cycle 261): cdr-import cannot read the dashboard's Config, so TR-0 /
+// XB-0 carry a copy of the seed sub-queue edges. It must equal
+// OVERVIEW_PARENT_OF, or the diagnostic and the dashboard page fold
+// departments differently (a CSR agent trying two Spanish reps is a case in
+// one and not the other). transfer-retries.test.js drives both REAL lookups.
+test('F13: cdr-import\'s TF_SEED_PARENT_OF_ equals the dashboard\'s OVERVIEW_PARENT_OF', function () {
+  const lit = function (src, name) {
+    const m = new RegExp(name + '\\s*=\\s*(?:Object\\.freeze\\()?\\{([\\s\\S]*?)\\}').exec(src);
+    assert.ok(m, name + ' not found');
+    const out = {};
+    m[1].replace(/'([^']+)'\s*:\s*'([^']+)'/g, function (x, k, v) { out[k] = v; return x; });
+    return out;
+  };
+  const dash = lit(read('CompanyOverview.gs', DASH), 'const OVERVIEW_PARENT_OF');
+  const imp = lit(read('apps-script/cdr-import/transferFilter.js'), 'var TF_SEED_PARENT_OF_');
+  assert.ok(Object.keys(dash).length >= 3, 'the dashboard map parsed: ' + JSON.stringify(dash));
+  assert.deepEqual(imp, dash);
+});
+
+// F30 (cycle 261): the Health page's repair-backup forecast multiplies DQE's
+// grid by the number of snapshots cdr-report keeps; that count lives in
+// cdr-report, so the dashboard's copy must equal it.
+test('F30: HEALTH_HR_BACKUP_KEEP_ equals cdr-report\'s HR_BACKUP_KEEP_', function () {
+  const dash = /var HEALTH_HR_BACKUP_KEEP_\s*=\s*(\d+);/.exec(read('SystemHealth.gs', DASH));
+  const rep = /var HR_BACKUP_KEEP_\s*=\s*(\d+);/.exec(read('apps-script/cdr-report/sheetRepairs.js'));
+  assert.ok(dash && rep, 'both constants present');
+  assert.equal(dash[1], rep[1]);
 });
 
 // ---- S2-2: force-path loss guards track the dashboard-read set -------------

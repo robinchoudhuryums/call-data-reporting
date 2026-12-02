@@ -446,3 +446,13 @@ test('P11: setup() creates the audit sheet; the client keeps a number out of sto
   assert.deepEqual((srv.match(/cache\.put\(/g) || []).length, 1);
   assert.ok(!/setProperty\([^)]*number/i.test(srv.replace(/CALLBACK_NUMBERS_MANAGERS/g, '')), 'no number reaches a property');
 });
+
+test('ST4: the lookup check records its verdict for Release readiness; a refused caller records nothing', function () {
+  install('manager@x.com', { released: true });
+  assert.throws(() => h.call('probeCallbackNumberLookup'), /admin/i);
+  assert.ok(!('CALLBACK_PROBE_LAST' in h.state.props), 'a refused caller writes nothing (INV-01)');
+  install('admin@x.com');
+  assert.equal(h.call('probeCallbackNumberLookup').verdict, 'INCONCLUSIVE');
+  assert.equal(h.state.props.CALLBACK_PROBE_LAST_RESULT, 'INCONCLUSIVE');
+  assert.match(h.state.props.CALLBACK_PROBE_LAST, /^\d{4}-\d{2}-\d{2}T/);
+});

@@ -285,9 +285,34 @@ function digestGatedAttempt_(cadence, now, source) {
       // lose the run, so fall through to a stale send now.
       Logger.log('digestGatedAttempt_: retry could not be scheduled -- sending with the stale note now.');
     }
-    sendDigestsForCadence_(cadence, fresh
+    const sendRes = sendDigestsForCadence_(cadence, fresh
       ? { window: window }
       : { window: window, staleLatest: latest || '' });
+    // SF-1 (broad-scan 2026-11-24, scan F5): a run that lost the script lock
+    // sent NOTHING, and the next scheduled run assesses the NEXT window -- so
+    // it retries this one (the same one-shot handler the freshness gate uses,
+    // at most DIGEST_LOCK_RETRY_MAX_ times per window), and only when those
+    // run out does it email the admins, naming the re-send they can run.
+    if (sendRes && sendRes.outcome === 'skipped-lock') {
+      const raw = String(props.getProperty('DIGEST_LOCK_RETRY_' + cadence) || '');
+      const n = raw.split('|')[0] === window.toIso ? (parseInt(raw.split('|')[1], 10) || 0) : 0;
+      if (n < DIGEST_LOCK_RETRY_MAX_ && digestScheduleRetry_(cadence)) {
+        props.setProperty('DIGEST_LOCK_RETRY_' + cadence, window.toIso + '|' + (n + 1));
+        digestRecordResult_(props, cadence, 'SKIPPED-LOCK ' + window.toIso + ': another run held the script lock -- '
+          + 'retrying in ' + DIGEST_DAILY_RETRY_MINUTES + ' min (retry ' + (n + 1) + ' of ' + DIGEST_LOCK_RETRY_MAX_ + '). At ' + now);
+        return { decision: 'retry-lock', latest: latest };
+      }
+      props.deleteProperty('DIGEST_LOCK_RETRY_' + cadence);
+      digestClearRetryTriggers_(cadence);
+      digestRecordResult_(props, cadence, 'SKIPPED-LOCK ' + window.toIso + ': another run held the script lock'
+        + (n ? ' on ' + (n + 1) + ' tries' : '') + ' -- NO ' + cadence + ' digests went out for this window; run '
+        + digestResendFnName_(cadence) + '() from the editor. At ' + now);
+      notifyDigestFailure_(cadence, new Error('script lock contention -- the ' + cadence + ' digests for the window ending '
+        + window.toIso + ' were skipped' + (n ? ' on ' + (n + 1) + ' tries' : '') + ' (another run held the lock). Run '
+        + digestResendFnName_(cadence) + '() from the editor to send them.'));
+      return { decision: 'skipped-lock', latest: latest };
+    }
+    props.deleteProperty('DIGEST_LOCK_RETRY_' + cadence);
     digestClearRetryTriggers_(cadence);
     return { decision: fresh ? 'send' : 'send-stale', latest: latest };
   } catch (e) {
@@ -299,11 +324,103 @@ function digestGatedAttempt_(cadence, now, source) {
     try {
       digestRecordResult_(PropertiesService.getScriptProperties(), cadence,
         'FAILED (threw): ' + ((e && e.message) ? e.message : String(e))
-        + ' -- no ' + cadence + ' digests sent; re-run by hand before the next scheduled run. At ' + now);
+        + ' -- no ' + cadence + ' digests sent; run ' + digestResendFnName_(cadence)
+        + '() from the editor before the next scheduled run. At ' + now);
     } catch (pe) { /* best-effort */ }
     notifyDigestFailure_(cadence, e);
     return { decision: 'error' };
   }
+}
+
+// SF-1: how many times a run that lost the script lock retries its window.
+var DIGEST_LOCK_RETRY_MAX_ = 2;
+
+/** SF-1: the editor-runnable re-send for a cadence (no arguments, admin-gated). */
+function digestResendFnName_(cadence) {
+  return cadence === 'weekly' ? 'resendWeeklyDigests' : (cadence === 'monthly' ? 'resendMonthlyDigests' : 'resendDailyDigests');
+}
+
+/**
+ * SF-1 (broad-scan 2026-11-24, scan F5): the RECOVERY the digest messages
+ * name. Every earlier message pointed at `_` functions (runDailyDigests_,
+ * sendDigestsForCadence_) that the editor's Run menu hides, so a lost window
+ * needed a hand-written wrapper. These three take no arguments, so the Run
+ * menu can start them; resendDigests(req) is the scriptable form.
+ * Admin-gated. Re-send-safe:
+ *   - a window nobody received (no run-claim marker: skipped, failed, threw)
+ *     goes out normally -- to every subscriber, claiming the marker;
+ *   - a window already claimed goes ONLY to the recipients its run recorded
+ *     as failed (DIGEST_FAILED_<cadence>);
+ *   - a claimed window with no recorded failures is refused (it went out, or
+ *     the run was killed mid-send and who received it is not known) unless
+ *     req.force -- then everyone gets it again.
+ * req = { cadence, fromIso?, toIso?, force?, emails? } -- the window defaults to
+ * the cadence's latest (the one this morning's trigger assessed). G2 (cycle 261
+ * E3): `emails` re-sends to those subscribers only, whatever the window's state
+ * -- each must be an ACTIVE subscriber of that cadence (a typed stranger is
+ * refused, never emailed); the marker is not touched (a manual send).
+ */
+function resendDailyDigests()   { return resendDigests({ cadence: 'daily' }); }
+function resendWeeklyDigests()  { return resendDigests({ cadence: 'weekly' }); }
+function resendMonthlyDigests() { return resendDigests({ cadence: 'monthly' }); }
+function resendDigests(req) {
+  assertAdmin_();
+  req = req || {};
+  const cadence = normalizeCadence_(req.cadence);
+  if (!cadence) throw new Error('cadence must be daily, weekly or monthly.');
+  let window = null;
+  if (req.fromIso || req.toIso) {
+    if (!isIsoDate_(String(req.fromIso || '')) || !isIsoDate_(String(req.toIso || '')) || req.fromIso > req.toIso) {
+      throw new Error('fromIso / toIso must be YYYY-MM-DD, from on or before to.');
+    }
+    window = { fromIso: String(req.fromIso), toIso: String(req.toIso) };
+  } else {
+    window = digestWindowFor_(cadence, new Date());
+  }
+  if (!window) throw new Error('No ' + cadence + ' window to send.');
+  const props = PropertiesService.getScriptProperties();
+  const claimed = props.getProperty('DIGEST_RUN_MARKER_' + cadence) === window.toIso;
+  let failed = null;
+  try { failed = JSON.parse(props.getProperty('DIGEST_FAILED_' + cadence) || 'null'); } catch (e) { failed = null; }
+  let mode, res;
+  const chosen = Array.isArray(req.emails)
+    ? req.emails.map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(Boolean) : [];
+  if (chosen.length) {
+    const subs = {};
+    (readDigestConfig_() || []).forEach(function (e) {
+      if (e.active && e.cadence === cadence && !e.duplicateRow) subs[String(e.email).trim().toLowerCase()] = true;
+    });
+    const strangers = chosen.filter(function (e) { return !subs[e]; });
+    if (strangers.length) throw new Error('Not an active ' + cadence + ' digest subscriber: ' + strangers.join(', ') + '.');
+  }
+  if (chosen.length) {
+    mode = chosen.length + ' chosen recipient(s)';
+    res = sendDigestsForCadence_(cadence, { window: window, manual: true, onlyEmails: chosen });
+  } else if (!claimed) {
+    mode = 'whole window';
+    res = sendDigestsForCadence_(cadence, { window: window });
+  } else if (failed && failed.toIso === window.toIso && failed.emails && failed.emails.length) {
+    mode = 'the ' + failed.emails.length + ' recipient(s) the run recorded as failed';
+    res = sendDigestsForCadence_(cadence, { window: window, manual: true, onlyEmails: failed.emails });
+  } else if (req.force === true) {
+    mode = 'everyone again (force)';
+    res = sendDigestsForCadence_(cadence, { window: window, manual: true });
+  } else {
+    const msg = 'The ' + cadence + ' digests for ' + window.fromIso + ' to ' + window.toIso + ' were already sent and no '
+      + 'recipient is recorded as failed, so nothing was re-sent. If a run was cut off mid-send, run '
+      + 'resendDigests({ cadence: \'' + cadence + '\', force: true }) to send everyone a copy again.';
+    Logger.log(msg);
+    return { cadence: cadence, window: window, sent: 0, attempted: 0, message: msg };
+  }
+  const out = { cadence: cadence, window: window, mode: mode,
+                outcome: res && res.outcome, attempted: (res && res.attempted) || 0, sent: (res && res.sent) || 0,
+                failures: (res && res.failures || []).length };
+  out.message = res && res.outcome === 'skipped-lock'
+    ? 'Another run held the script lock -- nothing was sent. Try again in a minute.'
+    : 'Re-sent the ' + cadence + ' digests for ' + window.fromIso + ' to ' + window.toIso + ' (' + mode + '): '
+      + out.sent + ' of ' + out.attempted + ' sent' + (out.failures ? ', ' + out.failures + ' failed (see the admin email)' : '') + '.';
+  Logger.log(out.message);
+  return out;
 }
 
 /** R31. Schedules ONE retry attempt for the cadence; true on success. Best-effort. */
@@ -367,18 +484,16 @@ function sendDigestsForCadence_(cadence, runOpts) {
     // O-5 (broad-scan 2026-09-17): ALSO record it -- the previous day's
     // "ok" stayed in DIGEST_LAST_RESULT_<cadence> (the modal's "Last runs"
     // line and, since O-5, the Health page) while nothing went out.
+    // SF-1 (broad-scan 2026-11-24, scan F5): the caller decides what a skip
+    // means -- the gated attempt schedules a retry (and emails the admins only
+    // once its retries run out); a manual re-send says so to the operator.
+    // It used to notify and return as if it had sent, so nothing retried and
+    // the window was lost.
     try {
       digestRecordResult_(PropertiesService.getScriptProperties(), cadence,
-        'SKIPPED-LOCK: ' + cadence + ' digests skipped -- another run held the script lock; '
-        + 're-send via sendDigestsForCadence_ or wait for the next trigger. At ' + new Date());
+        'SKIPPED-LOCK: ' + cadence + ' digests skipped -- another run held the script lock. At ' + new Date());
     } catch (e) { /* best-effort */ }
-    try {
-      notifyDigestFailure_(cadence, new Error(
-        'script lock contention -- ' + cadence + ' digests were SKIPPED this '
-        + 'run (another run, e.g. the daily alerts send, held the lock). '
-        + 'Re-send manually via sendDigestsForCadence_ or wait for tomorrow\'s trigger.'));
-    } catch (e) { /* best-effort */ }
-    return;
+    return { outcome: 'skipped-lock', attempted: 0, sent: 0, failures: [] };
   }
   var cfg, window;
   var cfgFellBack = false;   // RUN-5
@@ -391,15 +506,20 @@ function sendDigestsForCadence_(cadence, runOpts) {
     // checked; every other caller resolves the window from the clock.
     window = (runOpts.window && runOpts.window.toIso) ? runOpts.window
       : digestWindowFor_(cadence, new Date());
-    if (!window) return;
+    if (!window) return { outcome: 'no-window', attempted: 0, sent: 0, failures: [] };
     var props = PropertiesService.getScriptProperties();
     var markerKey = 'DIGEST_RUN_MARKER_' + cadence;
-    if (props.getProperty(markerKey) === window.toIso) {
-      Logger.log('sendDigestsForCadence_(%s): window ending %s already sent — skipping duplicate run.',
-                 cadence, window.toIso);
-      return;
+    // SF-1: a MANUAL re-send (resendDigests) to named recipients neither reads
+    // nor writes the run-claim marker -- it repairs a window the marker
+    // already holds, and must not clear it for the recipients who got theirs.
+    if (!runOpts.manual) {
+      if (props.getProperty(markerKey) === window.toIso) {
+        Logger.log('sendDigestsForCadence_(%s): window ending %s already sent — skipping duplicate run.',
+                   cadence, window.toIso);
+        return { outcome: 'already-sent', attempted: 0, sent: 0, failures: [], window: window };
+      }
+      props.setProperty(markerKey, window.toIso);
     }
-    props.setProperty(markerKey, window.toIso);
     // ENG-5: stamp the send's START. The outcome below is recorded only after
     // every recipient; a run killed mid-send at the 6-minute ceiling skips it,
     // so the Health row compares this stamp to DIGEST_LAST_<cadence>.
@@ -425,9 +545,11 @@ function sendDigestsForCadence_(cadence, runOpts) {
   const failures = [];
   let attempted = 0;
   let sent = 0;
+  const only = runOpts.onlyEmails ? runOpts.onlyEmails.map(function (e) { return String(e).trim().toLowerCase(); }) : null;
   cfg.forEach(function (entry) {
     if (!entry.active) return;
     if (entry.cadence !== cadence) return;
+    if (only && only.indexOf(String(entry.email).trim().toLowerCase()) === -1) return;   // SF-1
     // O-4: hand-edited duplicate (email, dept) rows are first-row-wins --
     // the flagged later copy must not double-send.
     if (entry.duplicateRow) {
@@ -477,7 +599,22 @@ function sendDigestsForCadence_(cadence, runOpts) {
   // cadence so the operator can see it without spelunking logs.
   try {
     const propsOut = PropertiesService.getScriptProperties();
-    if (attempted === 0) {
+    // SF-1: remember who did NOT get this window's digest, so a re-send can
+    // reach exactly them (resendDigests) instead of re-blasting everyone.
+    const failedKey = 'DIGEST_FAILED_' + cadence;
+    const failedEmails = failures.map(function (f) { return f.email; });
+    if (failedEmails.length && (runOpts.manual || sent > 0)) {
+      propsOut.setProperty(failedKey, JSON.stringify({ toIso: window.toIso, emails: failedEmails }).slice(0, 8000));
+    } else if (!failedEmails.length || !runOpts.manual) {
+      propsOut.deleteProperty(failedKey);
+    }
+    if (runOpts.manual) {
+      digestRecordResult_(propsOut, cadence,
+        (sent && !failures.length ? 'ok ' : (sent ? 'WARN ' : 'FAILED-ALL ')) + window.toIso
+        + ': manual re-send to ' + attempted + ' recipient(s), sent ' + sent
+        + (failures.length ? ' (' + failures.length + ' failure(s) -- see admin email; run the re-send again once fixed)' : '')
+        + ' at ' + new Date());
+    } else if (attempted === 0) {
       // P6 (the O-9 rule, ported from QueueReportEmail): a run that attempted
       // NOBODY -- zero matching active rows, or every row failed the O-3
       // dept validation -- is not a send and must not claim the window.
@@ -499,14 +636,14 @@ function sendDigestsForCadence_(cadence, runOpts) {
           // trigger with no recipient IS the mistake.
           : 'IDLE ' + window.toIso + ': no active ' + cadence
             + ' subscriber rows matched -- nothing to send, run marker NOT claimed; ')
-        + 'a manual sendDigestsForCadence_(\'' + cadence + '\') (or the next trigger '
-        + 'inside the same window) will deliver once rows exist. At ' + new Date());
+        + 'run ' + digestResendFnName_(cadence) + '() from the editor (or wait for the next trigger '
+        + 'inside the same window) once rows exist. At ' + new Date());
     } else if (sent === 0) {
       propsOut.deleteProperty(markerKey);
       digestRecordResult_(propsOut, cadence,
         'FAILED-ALL ' + window.toIso + ': 0 of ' + attempted + ' digests sent -- run marker '
-        + 'cleared, so a manual sendDigestsForCadence_(\'' + cadence + '\') (or the next '
-        + 'trigger inside the same window) will retry. At ' + new Date());
+        + 'cleared, so ' + digestResendFnName_(cadence) + '() from the editor (or the next '
+        + 'trigger inside the same window) will send it. At ' + new Date());
     } else {
       // RUN-5: a run sent from the fallback list is not a plain ok -- WARN is a
       // needs-attention prefix (HEALTH_BAD_PREFIXES_).
@@ -514,7 +651,8 @@ function sendDigestsForCadence_(cadence, runOpts) {
         (cfgFellBack ? 'WARN ' : 'ok ') + window.toIso + ': sent ' + sent + ' of ' + attempted
         + (cfgFellBack ? ' -- the subscriber list came from the Digest Config SHEET because Neon (CONFIG_SOURCE=neon) '
             + 'was unreachable; it may be out of date, so check who was mailed' : '')
-        + (failures.length ? ' (' + failures.length + ' failure(s) -- see admin email)' : '')
+        + (failures.length ? ' (' + failures.length + ' failure(s) -- see admin email; '
+            + digestResendFnName_(cadence) + '() re-sends to them only)' : '')
         + (runOpts.staleLatest !== undefined
             ? ' -- sent at the ' + DIGEST_DAILY_CUTOFF_HOUR + ':00 cutoff WITHOUT ' + window.toIso
               + ' data (DQE through ' + (runOpts.staleLatest || '(none)') + '); tiles carry the note'
@@ -530,6 +668,7 @@ function sendDigestsForCadence_(cadence, runOpts) {
     try { notifyDigestRecipientFailures_(cadence, failures); }
     catch (notifyErr) { Logger.log('notifyDigestRecipientFailures_ failed: %s', notifyErr); }
   }
+  return { outcome: 'sent', attempted: attempted, sent: sent, failures: failures, window: window };
 }
 
 /**
@@ -772,7 +911,13 @@ function sendDigestEmail_(opts) {
     title: dept,
     subtitle: rangeLabel,
     preheader: dept + ' ' + (opts.cadence || '') + ' digest · ' + rangeLabel,
-    rowsHtml: previewRow + staleRow + coreHtml,
+    // SF-2 (broad-scan 2026-11-24, scan F33): EmailKit's contract -- a report
+    // email whose figures leave days out names them (ekExceptionNoteRow_). Both
+    // formats read the window through the exception-aware readers, but the
+    // summary said so only when the tiles came out zero.
+    rowsHtml: previewRow + staleRow
+      + ekExceptionNoteRow_((typeof exceptionDaysNoteFor_ === 'function') ? exceptionDaysNoteFor_(opts.fromIso, opts.toIso, dept) : undefined)
+      + coreHtml,
     ctaUrl: dashboardUrl,
     ctaLabel: linkLabel,
     footerHtml: 'Sent by the Department Dashboard digest engine. To stop receiving these, '
@@ -1454,6 +1599,7 @@ function notifyDigestFailure_(cadence, err) {
                  : cadence === 'weekly'  ? 'runWeeklyDigests_'
                  : cadence === 'monthly' ? 'runMonthlyDigests_'
                  : '(' + cadence + ' digest run)';
+    const resendFn = digestResendFnName_(cadence);   // SF-1: the one the editor can run
     sendAppEmail_({
       to:      to,
       subject: '[Dashboard] ' + cadence + ' digest run failed',
@@ -1468,9 +1614,9 @@ function notifyDigestFailure_(cadence, err) {
                 { head: 'Execution log.', body: 'Apps Script → Executions → ' + appEsc_(fnName) + ' for the full trace.' },
                 // EN-4: the old text promised "the next scheduled run retries" -- it does
                 // not: that run computes the NEXT window, so this one's digests were lost.
-                { head: 'Re-run.', body: 'The next scheduled run does NOT retry this window -- it assesses the next one. Run '
-                  + appEsc_(fnName) + ' from the editor once the cause is fixed and before the next scheduled run; '
-                  + 'the run-claim marker is not set on a throw, so nothing is sent twice.' }],
+                { head: 'Re-send.', body: 'The next scheduled run does NOT retry this window -- it assesses the next one. Run '
+                  + appEsc_(resendFn) + '() from the editor (Run menu, no arguments) once the cause is fixed and before '
+                  + 'the next scheduled run; a window already claimed goes only to the recipients that failed, so nothing is sent twice.' }],
         mono: { title: 'Stack', text: (err && err.stack) ? err.stack : '(no stack)' },
         ctaUrl: appDashUrl_('#/admin/alerts'), ctaLabel: 'Open Digest Config',
         footerHtml: 'Sent when a whole digest run aborts (cfg read / window compute). Operator State #12 has the checklist.',

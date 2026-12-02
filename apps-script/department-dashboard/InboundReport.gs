@@ -70,7 +70,7 @@
 // v8 (B-4): inboundDeptPredicate_ + callJourneyDeptPredicate_ match queue
 // names case-insensitively (aligning with the Missed report + queue split).
 // v17: EXC-3 (#81 phase 3) -- the insurer daily drill (`:daily:`) leaves out exception days like its parent row.
-const INBOUND_CACHE_KEY_PREFIX = 'inbound:v17';  // v16: PC-9 the R49 06:00 floor for CSR-family entry queues (inboundWindowClause_). v15: S2C-6 kpis.xferUnanswered -- internal transfer attempts into the dept's queues nobody answered, QCD's > 60s rule, linked or not (a separate tile; Abandoned on hold unchanged). v14: S2C-2 counts a transfer abandon only when the CALLER's call ended by the time the transfer attempt did (an agent giving up on a consult and returning to the caller is not a caller abandon). v13: S2C-2 blind-transfer abandons count for the target too (company view gains them). v12: S2C-2 an on-hold abandon during an unanswered transfer counts for the TARGET dept (kpis.onHoldTransferIn/Out). v11: PCR-1/PCR-2 a parent's scope rolls in its children's raw aliases + final-dept labels (v10: P3 is_internal exclusion on priorDr/drOutside (v9: R24 working-day prior windows)
+const INBOUND_CACHE_KEY_PREFIX = 'inbound:v18';  // v18: RH-1/RH-2 meta.retentionNotes (journey horizon; a prior window before capture) and kpisPrior null when the prior window starts before capture. v17: (see INV-30). v16: PC-9 the R49 06:00 floor for CSR-family entry queues (inboundWindowClause_). v15: S2C-6 kpis.xferUnanswered -- internal transfer attempts into the dept's queues nobody answered, QCD's > 60s rule, linked or not (a separate tile; Abandoned on hold unchanged). v14: S2C-2 counts a transfer abandon only when the CALLER's call ended by the time the transfer attempt did (an agent giving up on a consult and returning to the caller is not a caller abandon). v13: S2C-2 blind-transfer abandons count for the target too (company view gains them). v12: S2C-2 an on-hold abandon during an unanswered transfer counts for the TARGET dept (kpis.onHoldTransferIn/Out). v11: PCR-1/PCR-2 a parent's scope rolls in its children's raw aliases + final-dept labels (v10: P3 is_internal exclusion on priorDr/drOutside (v9: R24 working-day prior windows)
 const INBOUND_TOP_N = 50;
 // Cap the requested window so an over-wide range can't trigger an
 // unbounded Neon aggregation (mirrors CallerLookup's range guard). A
@@ -1229,8 +1229,12 @@ function getInboundReport(req) {
   const scope = inboundResolveRequest_(req);
 
   const cache = CacheService.getScriptCache();
+  // RC-3 (broad-scan 2026-11-24, scan F45): + the DIAL_IN_LABELS dimension
+  // (GCA-7's suffix, '' while unset) -- byDialIn / byDialInInsurer carry those
+  // labels and the freshness tag does not move when they are edited.
   const cacheKey = INBOUND_CACHE_KEY_PREFIX + ':' + (scope.dept || '__all__')
-                 + ':' + scope.from + ':' + scope.to + ':' + ((typeof reportFreshnessTag_ === 'function') ? reportFreshnessTag_() : 'na');
+                 + ':' + scope.from + ':' + scope.to + ':' + ((typeof reportFreshnessTag_ === 'function') ? reportFreshnessTag_() : 'na')
+                 + ((typeof dcDialInLabelsTag_ === 'function') ? dcDialInLabelsTag_() : '');
   const cached = cache.get(cacheKey);
   if (cached) {
     try {
@@ -1252,7 +1256,8 @@ function getInboundReport(req) {
   // "unavailable" for every viewer until the entry expires. Skipping the
   // put means the next request simply retries Neon.
   if (data.meta.available) {
-    try { cache.put(cacheKey, JSON.stringify(data), REPORT_CACHE_TTL_SECONDS); }
+    // RC-4: the 10-minute tier while the window reaches past the per-call data.
+    try { cache.put(cacheKey, JSON.stringify(data), inboundCacheTtlFor_(data.meta.dataThrough, scope.to)); }
     catch (e) { Logger.log('InboundReport cache put failed: %s', e); }
   }
   logReportUsage_('inbound', scope.dept || '(all)', scope.user, false);
@@ -1313,10 +1318,13 @@ function sendInboundReportEmail(req) {
     band: { tone: 'neutral', glyph: '&#9776;' },   // R30: uniform banded header
     kicker: 'Call Data · Inbound calls',
     title: scopeLabel,
-    subtitle: dateLabel + ' · vs prior ' + priorLabel,
+    subtitle: dateLabel + (meta.priorBeforeCapture ? ' · no comparison' : ' · vs prior ' + priorLabel),
     preheader: scopeLabel + ': ' + fmtNum_(k.total) + ' inbound calls, '
       + (k.abandonRate || 0) + '% abandoned · ' + dateLabel,
     rowsHtml: ekExceptionNoteRow_(meta.exceptionDays)   // EXC-3 (#81)
+      + (meta.retentionNotes || []).map(function (t) {   // RH-1 / RH-2
+          return ekRow_('<div style="font-size:12px;color:#6b7280;line-height:1.5;">' + escapeHtmlServer_(t) + '</div>', '4px 26px');
+        }).join('')
       + ekRow_('<table style="border-collapse:collapse;width:100%;max-width:520px;">' + kpiRows + '</table>')
       + ekRow_(inboundEmailBreakdownTable_('By insurer', data.byInsurer)
           + inboundEmailBreakdownTable_('By advertised line', data.byDialIn), '4px 26px 6px'),
@@ -1333,6 +1341,58 @@ function sendInboundReportEmail(req) {
   return { to: email };
 }
 
+/**
+ * RC-4 (broad-scan 2026-11-24, scan F43): GCA-2's rule for the Inbound
+ * readers -- the keys are anchored on the latest DQE date, but these read
+ * `inbound_calls`, which the daily run writes after DQE (and whose write can
+ * fail alone). A window that reaches past the per-call data's last loaded day
+ * (`throughIso`) is held on the 10-minute tier, so the late rows show within
+ * minutes, not 6 h. Window-aware, unlike the Outbound helper: a window whose
+ * days are all loaded keeps the full tier even while the newest day lags.
+ * An unreadable through-date keeps the full tier (the pre-RC-4 behaviour).
+ */
+function inboundCacheTtlFor_(throughIso, toIso) {
+  const t = String(throughIso || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return REPORT_CACHE_TTL_SECONDS;
+  let need = String(toIso || '');
+  let latest = '';
+  try { latest = String((typeof getLatestDataDate === 'function') ? (getLatestDataDate() || '') : ''); } catch (e) { latest = ''; }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(latest) && (!need || latest < need)) need = latest;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(need) && t < need) {
+    Logger.log('inbound cache: per-call data is through ' + t + ', the window needs ' + need
+      + ' -- held for ' + DEGRADED_CACHE_TTL_SECONDS + ' s, not the 6 h tier.');
+    return DEGRADED_CACHE_TTL_SECONDS;
+  }
+  return REPORT_CACHE_TTL_SECONDS;
+}
+
+/**
+ * RH-1 / RH-2. PURE but for the retention settings read. The plain-language
+ * notes for an Inbound read whose earliest day is `readFromIso` (the prior
+ * window's start): the journey horizon (the two transfer figures read the
+ * stored call path) and a prior window that starts before capture.
+ * -> { notes: [string], journeyHeldFrom: iso|'', priorBeforeCapture: iso|'' }.
+ */
+function inboundRetentionNotes_(readFromIso, readToIso, coverageStart, heldFromIso) {
+  const out = { notes: [], journeyHeldFrom: '', priorBeforeCapture: '' };
+  let held = heldFromIso;
+  if (held === undefined) held = (typeof neonJourneyHeldFromIso_ === 'function') ? neonJourneyHeldFromIso_() : '';
+  if (held && readFromIso && readFromIso < held) {
+    out.journeyHeldFrom = held;
+    let days = null;
+    try { days = neonRetentionSettings_(PropertiesService.getScriptProperties()).journeyDays; } catch (e) { days = null; }
+    out.notes.push('Call paths are kept for ' + (days ? days + ' days' : 'a limited time') + ', so for days before '
+      + held + ' the two transfer figures (hung up while on hold, and transfers nobody picked up) may be counted the '
+      + 'older way. Compare them across that date with care.');
+  }
+  if (coverageStart && readFromIso && readFromIso < coverageStart) {
+    out.priorBeforeCapture = coverageStart;
+    out.notes.push('No comparison: the prior period (' + readFromIso + ' to ' + (readToIso || '') + ') starts before '
+      + 'the inbound records begin (' + coverageStart + '), so no change vs prior is shown.');
+  }
+  return out;
+}
+
 function fmtNum_(n) { return String(Number(n) || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 function inboundEmailDur_(sec) {
   sec = Math.max(0, Math.round(Number(sec) || 0));
@@ -1340,6 +1400,7 @@ function inboundEmailDur_(sec) {
   return m + ':' + String(s).padStart(2, '0');
 }
 function inboundEmailDelta_(cur, prev, goodUp) {
+  if (prev === undefined || prev === null) return '';   // RH-2: no prior window, no change
   cur = Number(cur) || 0; prev = Number(prev) || 0;
   if (prev === 0 && cur === 0) return '';
   const dp = prev === 0 ? 100 : Math.round(((cur - prev) / prev) * 100);
@@ -1895,6 +1956,8 @@ function computeInboundReport_(scope) {
         // R12-26b: coverage start (earliest captured inbound call, unscoped)
         // so the client can warn when the requested From predates capture.
         "'coverageStart', (SELECT MIN(call_date)::text FROM inbound_calls), " +
+        // RC-4: the per-call data's last loaded day (the TTL and the note below).
+        "'dataThrough', (SELECT MAX(call_date)::text FROM inbound_calls), " +
         // Round 4 (owner): LABELED insurers only. The old '(unlabeled)'
         // catch-all lumped every non-insurer caller (patients, doctor
         // offices, ...) into one misleading mega-row -- insurers are a small
@@ -1907,7 +1970,7 @@ function computeInboundReport_(scope) {
               "COALESCE(round(avg(c.wait_seconds))::int, 0) AS avg_wait " +
             "FROM inbound_calls c JOIN insurance_numbers i ON i.phone_hash=c.caller_hash " +
             "WHERE " + dr + " AND c.caller_hash IS NOT NULL " +
-            "GROUP BY 1 ORDER BY calls DESC LIMIT " + INBOUND_TOP_N + ") t), " +
+            "GROUP BY 1 ORDER BY calls DESC LIMIT " + (INBOUND_TOP_N + 1) + ") t), " +
         "'byDialIn', (SELECT COALESCE(json_agg(t), '[]') FROM (" +
             "SELECT COALESCE(dial_in_number,'(none)') AS label, count(*) AS calls, " +
               "count(*) FILTER (WHERE disposition='answered') AS answered, " +
@@ -1920,7 +1983,7 @@ function computeInboundReport_(scope) {
                 ? ", mode() WITHIN GROUP (ORDER BY first_agent) FILTER (WHERE first_agent IS NOT NULL) AS agent_label "
                 : " ") +
             "FROM inbound_calls c WHERE " + dr + " " +
-            "GROUP BY 1 ORDER BY calls DESC LIMIT " + INBOUND_TOP_N + ") t), " +
+            "GROUP BY 1 ORDER BY calls DESC LIMIT " + (INBOUND_TOP_N + 1) + ") t), " +
         // Round 4 (owner): queue-entered calls only. The old '(none)' row --
         // direct-to-agent/DID calls that never touched a queue, >50% of
         // volume -- swamped the per-queue read; direct traffic has its own
@@ -1931,7 +1994,7 @@ function computeInboundReport_(scope) {
               "count(*) FILTER (WHERE disposition='abandoned') AS abandoned, " +
               "COALESCE(round(avg(wait_seconds))::int, 0) AS avg_wait " +
             "FROM inbound_calls c WHERE " + dr + " AND entry_queue IS NOT NULL " +
-            "GROUP BY 1 ORDER BY calls DESC LIMIT " + INBOUND_TOP_N + ") t), " +
+            "GROUP BY 1 ORDER BY calls DESC LIMIT " + (INBOUND_TOP_N + 1) + ") t), " +
         // Round 4: the cross-cut goes labeled-insurers-only too (same
         // rationale as byInsurer -- an '(unlabeled)' row is every
         // non-insurer caller, not a segment).
@@ -1942,7 +2005,7 @@ function computeInboundReport_(scope) {
               "count(*) FILTER (WHERE c.disposition='abandoned') AS abandoned " +
             "FROM inbound_calls c JOIN insurance_numbers i ON i.phone_hash=c.caller_hash " +
             "WHERE " + dr + " AND c.caller_hash IS NOT NULL " +
-            "GROUP BY 1, 2 ORDER BY calls DESC LIMIT " + INBOUND_TOP_N + ") t), " +
+            "GROUP BY 1, 2 ORDER BY calls DESC LIMIT " + (INBOUND_TOP_N + 1) + ") t), " +
         "'daily', (SELECT COALESCE(json_agg(t ORDER BY t.d), '[]') FROM (" +
             "SELECT call_date::text AS d, count(*) AS calls, " +
               "count(*) FILTER (WHERE disposition='abandoned') AS abandoned " +
@@ -1976,6 +2039,19 @@ function computeInboundReport_(scope) {
     if (!json) { empty.meta.available = false; return empty; }
 
     const obj = JSON.parse(json);
+    // RC-6 (broad-scan 2026-11-24, scan F46): each breakdown is capped at
+    // INBOUND_TOP_N rows by calls, and a re-sort on the page, the CSV and the
+    // email all worked on the cut set with nothing said. One row past the cap
+    // is read, so the cut is KNOWN; the top N by calls are kept (sorted here,
+    // not left to json_agg's order).
+    const topTruncated = {};
+    ['byInsurer', 'byDialIn', 'byQueue', 'byDialInInsurer'].forEach(function (k) {
+      if (Array.isArray(obj[k]) && obj[k].length > INBOUND_TOP_N) {
+        topTruncated[k] = true;
+        obj[k] = obj[k].slice().sort(function (a, b) { return (Number(b.calls) || 0) - (Number(a.calls) || 0); })
+          .slice(0, INBOUND_TOP_N);
+      }
+    });
     // R5: dial-in display labels. Precedence: the admin-curated
     // DIAL_IN_LABELS map (main lines) > the derived dominant first agent
     // (direct DIDs) > the raw number. Raw number kept in `number` for the
@@ -1996,11 +2072,32 @@ function computeInboundReport_(scope) {
       if (mapped) r.dial_in = mapped;
     });
     const kpis = inboundShapeKpis_(obj.kpis);
-    const kpisPrior = inboundShapeKpis_(obj.kpisPrior);
+    let kpisPrior = inboundShapeKpis_(obj.kpisPrior);
     inboundApplyXferTallies_(kpis, obj.xfer);            // S2C-2
     inboundApplyXferTallies_(kpisPrior, obj.xferPrior);
     inboundApplyXferUnanswered_(kpis, obj.xferUn);       // S2C-6
     inboundApplyXferUnanswered_(kpisPrior, obj.xferUnPrior);
+    // RH-1 / RH-2 (broad-scan 2026-11-24, scans F3 / F4): what the read reaches
+    // that the data no longer holds, said in the payload so the page, the CSV
+    // and the email all say it. A prior window that starts before capture
+    // compared a whole window with part of one (every change read as growth),
+    // so it is dropped, the Outbound tile's rule (6135).
+    const retention = inboundRetentionNotes_(prior.from, prior.to, obj.coverageStart || null);
+    if (retention.priorBeforeCapture) kpisPrior = null;
+    // RC-4 (broad-scan 2026-11-24, scan F43): inbound_calls is written AFTER
+    // DQE in the daily run, and its write can fail on its own -- a window
+    // reaching past its last loaded day read as a drop, with nothing said.
+    const cutNames = { byInsurer: 'By insurer', byDialIn: 'By advertised line', byQueue: 'By entry queue',
+                       byDialInInsurer: 'By dial-in \u00d7 insurer' };
+    const cut = Object.keys(topTruncated).map(function (k) { return cutNames[k]; });
+    if (cut.length) {   // RC-6
+      retention.notes.push('The ' + cut.join(', ') + ' table' + (cut.length === 1 ? ' lists' : 's list') + ' only its top '
+        + INBOUND_TOP_N + ' rows by calls; more rows exist and are not shown (the totals above count every call).');
+    }
+    if (obj.dataThrough && to > obj.dataThrough) {
+      retention.notes.push('Inbound calls are loaded through ' + obj.dataThrough + ', so the days after it in this window '
+        + 'are not in these figures yet.');
+    }
     return {
       meta: {
         from: from, to: to, available: true,
@@ -2009,6 +2106,11 @@ function computeInboundReport_(scope) {
         unmapped: false,
         priorFrom: prior.from, priorTo: prior.to,
         coverageStart: obj.coverageStart || null,   // R12-26b
+        dataThrough: obj.dataThrough || null,       // RC-4
+        topTruncated: Object.keys(topTruncated).length ? topTruncated : undefined,   // RC-6
+        priorBeforeCapture: retention.priorBeforeCapture || undefined,   // RH-2
+        journeyHeldFrom: retention.journeyHeldFrom || undefined,         // RH-1
+        retentionNotes: retention.notes.length ? retention.notes : undefined,
         rows: kpis.total, generatedAt: new Date().toISOString(),
         exceptionDays: (typeof exceptionDaysNoteFor_ === 'function')   // EXC-2 (#81; absent when none)
           ? exceptionDaysNoteFor_(from, to, scope.dept || null) : undefined,
@@ -2186,7 +2288,8 @@ function getInboundInsurerDaily(req) {
     const excDaily = inboundExcNote_(scope);
     if (excDaily) out.meta.exceptionDays = excDaily;
     const sql =
-      "SELECT COALESCE(json_agg(t ORDER BY t.d), '[]')::text AS j FROM (" +
+      "SELECT COALESCE(json_agg(t ORDER BY t.d), '[]')::text AS j, "
+        + "(SELECT MAX(call_date)::text FROM inbound_calls) AS thr FROM (" +   // RC-4
         "SELECT c.call_date::text AS d, count(*) AS calls, " +
           "count(*) FILTER (WHERE c.disposition='abandoned') AS abandoned " +
         "FROM inbound_calls c LEFT JOIN insurance_numbers i ON i.phone_hash=c.caller_hash " +
@@ -2198,14 +2301,18 @@ function getInboundInsurerDaily(req) {
     stmt.setString(1, insurer);
     stmt.setString(2, insurer);
     const rs = stmt.executeQuery();
-    const json = rs.next() ? rs.getString('j') : '[]';
+    const hasRow = rs.next();
+    const json = hasRow ? rs.getString('j') : '[]';
+    let thr = null;
+    if (hasRow) { try { thr = rs.getString('thr'); } catch (eT) { thr = null; } }
     // F5: meter the bytes this read actually pulled (NeonRead.gs;
     // typeof-guarded like every other cross-file call here).
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'inbound-insurer');
     rs.close(); stmt.close();
     const arr = JSON.parse(json || '[]');
     out.daily = Array.isArray(arr) ? arr : [];
-    try { cache.put(cacheKey, JSON.stringify(out), REPORT_CACHE_TTL_SECONDS); }
+    out.meta.dataThrough = thr || null;   // RC-4
+    try { cache.put(cacheKey, JSON.stringify(out), inboundCacheTtlFor_(thr, scope.to)); }
     catch (ce) { /* harmless */ }
     return out;
   } catch (e) {
@@ -2613,7 +2720,8 @@ function getInboundHeatmap(req) {
     const winEndSecs   = INBOUND_HEATMAP_WINDOW_END_HOUR * 3600;
     const slotSecs     = INBOUND_HEATMAP_SLOT_MINUTES * 60;
     const sql =
-      "SELECT COALESCE(json_agg(t), '[]')::text AS j FROM (" +
+      "SELECT COALESCE(json_agg(t), '[]')::text AS j, "
+        + "(SELECT MAX(call_date)::text FROM inbound_calls) AS thr FROM (" +   // RC-4
         "SELECT EXTRACT(ISODOW FROM c.call_date)::int AS dow, " +
           "floor((" + cstSecs + " - " + winStartSecs + ") / " + slotSecs + ")::int AS slot, " +
           "count(*) AS calls, " +
@@ -2629,7 +2737,10 @@ function getInboundHeatmap(req) {
 
     const stmt = conn.createStatement();
     const rs = stmt.executeQuery(sql);
-    const json = rs.next() ? rs.getString('j') : null;
+    const hasRow = rs.next();
+    const json = hasRow ? rs.getString('j') : null;
+    let thr = null;
+    if (hasRow) { try { thr = rs.getString('thr'); } catch (eT) { thr = null; } }   // RC-4
     // F5: meter the bytes this read actually pulled (NeonRead.gs;
     // typeof-guarded like every other cross-file call here).
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'heatmap');
@@ -2642,7 +2753,8 @@ function getInboundHeatmap(req) {
                calls: Number(c.calls) || 0, abandoned: Number(c.abandoned) || 0 };
     }) : [];
     out.meta.rows = out.cells.reduce(function (s, c) { return s + c.calls; }, 0);
-    try { cache.put(cacheKey, JSON.stringify(out), REPORT_CACHE_TTL_SECONDS); }
+    out.meta.dataThrough = thr || null;   // RC-4
+    try { cache.put(cacheKey, JSON.stringify(out), inboundCacheTtlFor_(thr, scope.to)); }
     catch (ce) { /* harmless */ }
     return out;
   } catch (e) {
@@ -3000,6 +3112,8 @@ function getDeptDayAbandons(req) {
   req = req || {};
   const user = resolveUser_(Session.getActiveUser().getEmail());
   assertManagerOrAdmin_(user);   // AC-3: allowlist, never a bare role-none check
+  // FO-261-9 (#81): an admin's include ask, before any cache key (the freshness tag carries it).
+  if (typeof setExceptionIncludeFromReq_ === 'function') setExceptionIncludeFromReq_(req);
   const date = String(req.date || '').trim();
   if (!isIsoDate_(date)) throw new Error('date must be YYYY-MM-DD.');
 

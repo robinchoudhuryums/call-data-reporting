@@ -530,6 +530,9 @@ function agentDayDirect_(cap, agentName, dateIso) {
     if (r.side !== 'ext' || r.direction !== 'in' || !r.via) return null;
     if (r.via === 'colleague') return 'colleague';
     if (r.via === 'menu' || (r.dial_in && main[String(r.dial_in)])) return 'main';
+    // RC-2 (broad-scan 2026-11-24, scan F44): no dial-in number recorded is
+    // unknown (INV-63) -- the Direct report counts it `unsplit`, never "line".
+    if (!r.dial_in) return null;
     return 'line';
   };
   var VIA_LABEL = { line: 'their direct line', main: 'a main line', colleague: 'via a colleague' };
@@ -916,9 +919,15 @@ function getAgentDay(req) {
   // gate (docs/per-call-capture.md), so only an admin's read asks for them;
   // when that report reaches managers, pass true for them here too.
   var isAdmin = !!(scope.user && scope.user.role === 'admin');
-  var cap = agentDayFetchCapture_(scope.agentName, scope.date, { insurer: isAdmin });
+  // RC-7 (owner ruling 2026-11-25, scan F15): insurer labels are shown to
+  // manager-role and up -- the Missed section already showed them to every
+  // manager of the dept, so this view kept a stricter gate than its sibling.
+  // agentDayAuthorize_ has already refused every other role; the Inbound
+  // report keeps its own vetting gate. Every other isAdmin gate here stands.
+  var insurerOk = isAdmin || !!(scope.user && scope.user.role === 'manager');
+  var cap = agentDayFetchCapture_(scope.agentName, scope.date, { insurer: insurerOk });
   out.meta.neonAvailable = cap.available;
-  var labelCtx = agentDayLabelContext_(scope, cap, isAdmin);
+  var labelCtx = agentDayLabelContext_(scope, cap, insurerOk);
 
   var inbound = [];
   var anyJourney = false;
@@ -1001,7 +1010,7 @@ function getAgentDay(req) {
  * Step 2 1b: everything the label helpers read, gathered once per request.
  * Best-effort throughout: a missing input just means a plainer label.
  */
-function agentDayLabelContext_(scope, cap, isAdmin) {
+function agentDayLabelContext_(scope, cap, insurerOk) {   // RC-7: the insurer gate, not the admin flag
   var roster = {};
   try { roster = agentDayRosterMap_(); } catch (e) { roster = {}; }
   var depts = {};
@@ -1021,9 +1030,9 @@ function agentDayLabelContext_(scope, cap, isAdmin) {
   } catch (e3) {}
   return {
     inbound: { roster: roster, depts: depts, dialLabels: dialLabels,
-               insurer: isAdmin ? toMap(cap.insurerIn) : {} },
+               insurer: insurerOk ? toMap(cap.insurerIn) : {} },
     outbound: { roster: roster, agentName: scope.agentName,
-                insurer: isAdmin ? toMap(cap.insurerOut) : {} },
+                insurer: insurerOk ? toMap(cap.insurerOut) : {} },
     deptQueues: deptQueues,
   };
 }

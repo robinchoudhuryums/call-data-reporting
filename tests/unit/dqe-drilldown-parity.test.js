@@ -104,7 +104,9 @@ function scenario(opts) {
     cell: { unique: built[4], rung: built[5], missed: built[6],
             answered: built[7], ttt: built[8], att: built[9],
             // F11: AD / AE / AF as the NUMBER OF ENTRIES each holds.
-            ad: listLen(built[29]), ae: listLen(built[30]), af: listLen(built[31]) },
+            ad: listLen(built[29]), ae: listLen(built[30]), af: listLen(built[31]),
+            // F39: the 19 K..AC slot cells, as the NUMBER OF TIMES each holds.
+            slots: built.slice(10, 29).map(listLen) },
     // The sidebar's "Found N" -- the number an operator reconciles by hand.
     drill: function (column) {
       const out = h.fn('getDQEDrilldownRows')({
@@ -246,6 +248,48 @@ test('F24: a STRIP-matched feed name also drills under its canonical name', func
 
 // ── Drillability contract ─────────────────────────────────────────────────
 
+// ── TT-1: the S2C-1 shape -- the agent's only talk leg is their own Outgoing leg
+// (caller = the agent's extension + name, callee = the customer's number). The
+// build and the drill credit it ONLY where the callee rule found no talk.
+const S2C1_ROWS = [
+  // P6: the S2C-1 shape -- 600s of talk on Anna's own Outgoing leg.
+  rawRow({ callId: 'P6', legId: 0, start: IN, talk: '0:10:00', caller: '103', callerName: 'Anna Smith',
+           callee: '+15551234567', calleeName: 'JOHN CUSTOMER', parentCall: 'N/A' }),
+  rawRow({ callId: 'Q6', legId: 0, start: IN, caller: 'CallQueue(103)', calleeName: 'Anna Smith', parentCall: 'P6',
+           callerId: 'A_Q_CSR', answered: true }),
+  // P7: Anna HAS a callee-named talk leg (60s) AND an outside leg (900s): the
+  // fallback must not fire, so only the 60s counts.
+  rawRow({ callId: 'P7', legId: 0, start: IN, talk: '0:01:00', calleeName: 'Anna Smith', parentCall: 'N/A' }),
+  rawRow({ callId: 'P7', legId: 1, start: IN, talk: '0:15:00', caller: '103', callerName: 'Anna Smith',
+           callee: '+15559876543', calleeName: 'SOME INSURER', parentCall: 'N/A' }),
+  rawRow({ callId: 'Q7', legId: 0, start: IN, caller: 'CallQueue(103)', calleeName: 'Anna Smith', parentCall: 'P7',
+           callerId: 'A_Q_CSR', answered: true }),
+  // P8: external on BOTH ends (a forwarded customer, no agent) -- never credited.
+  rawRow({ callId: 'P8', legId: 0, start: IN, talk: '0:20:00', caller: '+15550001111', callerName: 'Anna Smith',
+           callee: '+15552223333', calleeName: 'JANE CUSTOMER', parentCall: 'N/A' }),
+  rawRow({ callId: 'Q8', legId: 0, start: IN, caller: 'CallQueue(103)', calleeName: 'Anna Smith', parentCall: 'P8',
+           callerId: 'A_Q_CSR', answered: true }),
+];
+
+test('TT-1: the build credits the S2C-1 talk leg, only as a fallback', function () {
+  const base = scenario();
+  const s = scenario({ extraRows: S2C1_ROWS });
+  const toSec = function (t) { const p = String(t).split(':').map(Number); return p[0] * 3600 + p[1] * 60 + p[2]; };
+  assert.equal(toSec(s.cell.ttt) - toSec(base.cell.ttt), 600 + 60,
+    'P6 adds its 600s outgoing-leg talk; P7 adds only its callee leg (60s), never the 900s outside leg; P8 adds nothing');
+});
+
+test('TT-1: the drill attributes the same talk as the build (TTT and per-parent)', function () {
+  const s = scenario({ extraRows: S2C1_ROWS });
+  const out = s.drill(9);
+  assert.equal(out.summary.totalTalkStr, s.cell.ttt, 'the drill must mirror the build\'s TT-1 fallback');
+  const by = {};
+  out.groups.forEach(function (g) { by[g.parentCallId] = g.agentTalkSec; });
+  assert.equal(by.P6, 600);
+  assert.equal(by.P7, 60);
+  assert.equal(by.P8 || 0, 0);
+});
+
 test('every slot column maps to `missed`, and non-drillable columns refuse', function () {
   // Slot columns K..AC hold missed-ring times, so each must drill as missed;
   // a column the build does not derive from matchable rows must refuse
@@ -255,6 +299,28 @@ test('every slot column maps to `missed`, and non-drillable columns refuse', fun
   [1, 2, 3, 33, 34, 35].forEach(function (c) {
     assert.equal(toMetric(c), null, 'col ' + c + ' must not be drillable');
   });
+});
+
+// ── F39 (cycle 261): a slot cell drills to ITS half hour ────────────────────
+// columnToMetric maps K..AC to `missed`, and the drill used to stop there:
+// every slot cell drilled to the whole day's missed rings. The build fills
+// slot i from the in-window missed legs starting in [6:00 + 30i min, +30 min)
+// PST; the drill's Found-N must equal each cell's count of times.
+test('F39: each K..AC slot cell drills to the missed legs of ITS half hour only', function () {
+  const late = DATE + ' 9:15:00';   // a second half hour (slot 6, col 17)
+  const s = scenario({ extraRows: [
+    rawRow({ callId: 'Q6', legId: 0, start: late, caller: 'CallQueue(103)', calleeName: 'Anna Smith', parentCall: 'P6', callerId: 'A_Q_CSR', missed: true }),
+  ] });
+  const nonZero = s.cell.slots.filter(function (n) { return n > 0; }).length;
+  assert.ok(nonZero >= 2, 'the fixture must fill two different slots, or this test proves nothing: ' + s.cell.slots);
+  for (let c = 11; c <= 29; c++) {
+    const out = s.drill(c);
+    assert.equal(out.rowCount, s.cell.slots[c - 11], 'col ' + c + ' (slot ' + (c - 11) + ')');
+    assert.equal(out.slotStartPST, 6 * 3600 + (c - 11) * 1800);
+  }
+  assert.equal(s.drill(17).rowCount, 1, 'the 9:15 PST miss sits in col 17 (11:00-11:30 CST) alone');
+  assert.equal(s.drill(7).slotStartPST, null, 'the day total is not a slot');
+  assert.equal(s.drill(7).rowCount, s.cell.missed, 'and still counts every missed leg');
 });
 
 // ── R49: the drill must inherit the PER-QUEUE early floor ───────────────────

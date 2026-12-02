@@ -12,7 +12,7 @@ const { rosterGrid } = require('../harness/fixtures');
 // caller_hash the import pipeline wrote, or every lookup silently returns
 // zero matches.
 const dash = loadGas({
-  files: ['Config.gs', 'Util.gs', 'Auth.gs', 'Data.gs', 'CallerLookup.gs'],
+  files: ['Config.gs', 'Util.gs', 'Auth.gs', 'Data.gs', 'NeonRetention.gs', 'CallerLookup.gs'],   // G4: NeonRetention for the journey horizon
 });
 const imp = loadGas({ project: 'cdr-import', files: ['neonWrite.js'] });
 
@@ -208,6 +208,55 @@ test('caller lookup: a failing outbound/history query degrades that section only
   delete dash.ctx.getDashboardNeonConn_;
 });
 
+// RC-5 (broad-scan 2026-11-24, scan F12): the day-level history reads only the
+// dates before the outbound capture, and says when its row cap still bites.
+test('RC-5: the earlier-outbound history reads pre-capture dates only and flags its cap', function () {
+  installAdmin();
+  dash.state.props.HMAC_SECRET = 's';
+  const seen = [];
+  const histRows = [];
+  for (let i = 0; i < 1001; i++) {
+    histRows.push({ call_date: '2025-' + String(1 + (i % 12)).padStart(2, '0') + '-10', department: 'CSR',
+      agent_name: 'A' + i, list_type: 'ob_ext_list_total', duration_sec: 0, occurrences: 1 });
+  }
+  histRows.sort(function (a, b) { return a.call_date < b.call_date ? -1 : 1; });
+  dash.ctx.getDashboardNeonConn_ = function () {
+    return {
+      prepareStatement: function (sql) {
+        const binds = [];
+        seen.push({ sql: sql, binds: binds });
+        return {
+          setString: function (i, v) { binds[i] = v; }, setQueryTimeout: function () {},
+          executeQuery: function () {
+            let used = false;
+            return {
+              next: function () { if (used) return false; used = true; return true; },
+              getString: function (k) {
+                if (/MIN\(call_date\)::text AS s FROM outbound_calls/.test(sql)) return '2026-07-10';
+                if (/call_history_phones/.test(sql)) return JSON.stringify(histRows);
+                return '[]';
+              },
+              close: function () {},
+            };
+          },
+          close: function () {},
+        };
+      },
+      close: function () {},
+    };
+  };
+  try {
+    const out = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '(214) 555-0123', from: '2025-11-01', to: '2026-10-31' })));
+    const h = seen.find(function (x) { return /call_history_phones/.test(x.sql); });
+    assert.match(h.sql, /AND d\.call_date < \?::date ORDER BY d\.call_date DESC LIMIT 1001/);
+    assert.equal(h.binds[h.binds.length - 1], '2026-07-10', 'stops before the capture began');
+    assert.equal(out.meta.historyBefore, '2026-07-10');
+    assert.equal(out.meta.historyTruncated, true, 'one row past the cap says the cap bit');
+  } finally { delete dash.ctx.getDashboardNeonConn_; }
+  const client = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-10-escalations.html'), 'utf8');
+  assert.match(client, /if \(meta\.historyTruncated\) \{/);
+});
+
 // ── NEON-DOWN SHEET FALLBACK ───────────────────────────────────────────────
 // Both export tabs carry the HMAC hash the lookup keys on (Inbound col 4,
 // Outbound col 3), so the communication history survives an outage with no
@@ -359,4 +408,26 @@ test('QF-1: the capture and display copies of the queue-first rule agree', funct
   const a = JSON.stringify(cap.call('icQueueFirstWithinSecond_', input));
   const b = JSON.stringify(dash.call('clQueueFirstWithinSecond_', input));
   assert.equal(a, b);
+});
+
+// G4 (cycle 261 E2): a call older than the journey horizon has no stored path,
+// so its card falls back to entry -> final. The lookup says where that starts.
+test('G4: the lookup names the journey horizon when its window reaches before it, and only then', function () {
+  installAdmin();
+  dash.state.props.HMAC_SECRET = 's';
+  dash.ctx.getDashboardNeonConn_ = function () { return null; };   // the disclosure does not depend on the read
+  try {
+    dash.state.props.NEON_RETENTION_ENABLED = 'true';   // default 90-day journeys
+    const held = dash.call('neonJourneyHeldFromIso_', null);
+    assert.match(held, /^\d{4}-\d{2}-\d{2}$/);
+    const before = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '2145550123', from: '2026-01-01', to: held })));
+    assert.equal(before.meta.journeyHeldFrom, held);
+    const inside = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '2145550123', from: held, to: held })));
+    assert.equal(inside.meta.journeyHeldFrom, undefined, 'a window inside the horizon says nothing');
+    delete dash.state.props.NEON_RETENTION_ENABLED;   // no prune armed or run: nothing was cleared
+    const unarmed = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '2145550123', from: '2026-01-01', to: held })));
+    assert.equal(unarmed.meta.journeyHeldFrom, undefined);
+  } finally { delete dash.ctx.getDashboardNeonConn_; delete dash.state.props.NEON_RETENTION_ENABLED; }
+  const client = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-10-escalations.html'), 'utf8');
+  assert.match(client, /if \(meta\.journeyHeldFrom\) \{\s*html \+= '<div class="ds-note cl-journey-horizon">Call paths are kept for a limited time: calls before '/);
 });

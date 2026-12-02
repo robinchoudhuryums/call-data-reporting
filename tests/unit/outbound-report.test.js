@@ -3469,3 +3469,26 @@ test('GCA-5: Callbacks by department is stripped on serve for everyone but an ad
     h.state.cache.clear();
   }
 });
+
+test('ST4: every vetting run records its verdict for Release readiness; a refused caller records nothing', function () {
+  const clear = function () { delete h.state.props.OUTBOUND_VETTING_LAST; delete h.state.props.OUTBOUND_VETTING_LAST_RESULT; };
+  clear();
+  installVetStubs_(25, 24);
+  h.call('runOutboundVettingCheck');
+  assert.match(h.state.props.OUTBOUND_VETTING_LAST_RESULT, /^MISMATCH parity/);
+  assert.match(h.state.props.OUTBOUND_VETTING_LAST, /^\d{4}-\d{2}-\d{2}T/);
+  installVetStubs_(25, 25, makeVetConn_(VET_PAIRS_));
+  h.call('runOutboundVettingCheck');
+  assert.match(h.state.props.OUTBOUND_VETTING_LAST_RESULT, /^ok parity 25/, 'the newest run replaces the record');
+  installVetStubs_(25, 25);
+  h.state.props.OUTBOUND_VETTING_FROM = 'last week';
+  assert.throws(function () { h.call('runOutboundVettingCheck'); }, /YYYY-MM-DD/);
+  assert.match(h.state.props.OUTBOUND_VETTING_LAST_RESULT, /^ERROR: .*YYYY-MM-DD/, 'a throw is recorded, then re-thrown');
+  clear();
+  installVetStubs_(25, 25);
+  h.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
+  try {
+    assert.throws(function () { h.call('runOutboundVettingCheck'); }, /admin/i);
+    assert.ok(!('OUTBOUND_VETTING_LAST' in h.state.props), 'a refused caller writes nothing (INV-01)');
+  } finally { h.state.testUser = null; }
+});
