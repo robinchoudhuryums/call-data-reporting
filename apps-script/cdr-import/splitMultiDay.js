@@ -24,10 +24,11 @@
  *        recorded in SPLIT_TABS_CREATED; then Bulk Export can be queued.
  *
  *   "Remove split tabs already rebuilt" deletes a split tab once the build
- *   ledger (ST3, Operator State #96) shows a DQE rebuild after the split. It
- *   matters: the prune keeps a tab until its per-call capture is whole and its
- *   last check WRITES that capture to Neon, which the owner chose NOT to do for
- *   old dates (2026-12-02, option a). Remove them before the hold expires.
+ *   ledger (ST3, Operator State #96) shows a DQE rebuild after the split. The
+ *   nightly prune applies the SAME rule once a split tab's hold ends
+ *   (FO-261-14): it never runs its per-call catch-up for a recorded split tab,
+ *   which would write an old date's per-call capture to Neon -- the owner
+ *   chose not to (2026-12-02, option a). The menu item just does it sooner.
  *
  * Cell values: a number cell is written as its number (a 13-digit call id
  * would otherwise come back as whatever the scratch sheet DISPLAYS, possibly
@@ -278,7 +279,7 @@ function splitMultiDaySheet() {
   }
   var msg = 'Wrote ' + created.length + ' daily tab(s)' + (failed.length ? '; ' + failed.length + ' failed: ' + failed.join('; ') : '') + '.'
     + (created.length ? ' They are held from the nightly prune for ' + SPLIT_HOLD_DAYS_ + ' days -- after the rebuild, use '
-      + '"Remove split tabs already rebuilt" (before the hold ends, or the prune starts writing their per-call data to Neon).' : '');
+      + '"Remove split tabs already rebuilt" -- or the nightly prune removes each one after the hold, once it is rebuilt.' : '');
   if (!created.length) { ui.alert('Split', msg, ui.ButtonSet.OK); return; }
 
   var props = PropertiesService.getScriptProperties();

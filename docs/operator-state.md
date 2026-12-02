@@ -1755,6 +1755,12 @@ When something looks wrong, before assuming a code bug, check:
     the next run's last-chance check"). It adds an `inboundBackfill` /
     `outboundBackfill` row most nights, which is normal. Pinned by
     `tests/unit/retention-prune.test.js`.
+    **Split tabs (SPL-1 / FO-261-14):** a `Call_Legs_*` tab the multi-day
+    split wrote (recorded in `SPLIT_TABS_CREATED`) is judged by the split's own
+    rule once its 30-day hold ends -- deleted when the build ledger (#96) shows
+    a DQE rebuild after the split, otherwise kept and named ("KEPT N split
+    tab(s) not yet rebuilt") -- and skips the F9 / OFB-4 checks, so the prune
+    never writes an old date's per-call capture to Neon (owner option a).
 44. **DQE-silence watchdog (`DqeSilenceWatch.gs`, dashboard) — the
     cross-check born from the Field Ops Power blind spot. Enable it.**
     Defaults OFF like every flag-gated engine: editor-run
@@ -2292,9 +2298,10 @@ When something looks wrong, before assuming a code bug, check:
     **Then, per week:** let Bulk Export finish ("Resume Bulk Processing" if it
     pauses), then **"Remove split tabs already rebuilt"** -- it deletes a split
     tab only once the build ledger (#96) shows a DQE rebuild after the split.
-    Do it before the 30-day hold ends: the prune keeps a tab until its per-call
-    capture is whole and its last check WRITES that capture to Neon, which
-    the owner chose not to do for old dates (option a). One week at a time
+    If you skip it, the nightly prune applies the same rule once the 30-day
+    hold ends (FO-261-14) and NEVER runs its per-call catch-up for a split tab
+    (option a: no old-date per-call data written to Neon); a split tab not yet
+    rebuilt is kept and named on the prune's Pipeline Health row. One week at a time
     keeps the CDR Import workbook's cell space (#62) in bounds; at most 31 days
     per split. After a batch of weeks, `backfillDQEHistoryUpsert()`
     (cdr-report) and `backfillDirectCallToNeon` (#26) bring the Neon copies

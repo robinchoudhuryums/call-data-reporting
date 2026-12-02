@@ -209,3 +209,56 @@ test('SPL-1 cleanup: with no build ledger it removes nothing and says what to de
   assert.ok(ss._sheet('Call_Legs_2026-09-07'));
   assert.match(r.last.title, /No build ledger yet/);
 });
+
+// ── FO-261-14 (owner 2026-12-02): the nightly prune applies option (a) itself ──
+function pruneWith(opts) {
+  const calls = { perCall: [], direct: [], owed: 0 };
+  const ss = makeFakeSpreadsheet({ sheets: Object.fromEntries(opts.tabs.map((n) => [n, [HEADER]])) });
+  const tgt = makeFakeSpreadsheet({ id: 'tgt', sheets: opts.ledger ? { 'Build Ledger': [['Date', 'Output', 'Built At']].concat(opts.ledger) } : {} });
+  h.state.spreadsheet = ss;
+  h.state.spreadsheetsById = { tgt: tgt };
+  h.state.props = Object.assign({ TARGET_SS_ID: 'tgt', NEON_HOST: 'h' }, opts.props || {});
+  const saved = {};
+  ['retentionHistoryIsos_', 'retentionOwedIsos_', 'pendingImportPerCallCatchUp_', 'pendingImportDirectCatchUp_', 'getReachableNeonConn_']
+    .forEach((k) => { saved[k] = h.ctx[k]; });
+  h.ctx.retentionHistoryIsos_ = () => ({ has: () => true, dqeHas: () => true });
+  h.ctx.retentionOwedIsos_ = () => { calls.owed++; return {}; };
+  h.ctx.pendingImportPerCallCatchUp_ = (iso) => { calls.perCall.push(iso); return true; };
+  h.ctx.pendingImportDirectCatchUp_ = (s, iso) => { calls.direct.push(iso); return true; };
+  h.ctx.getReachableNeonConn_ = () => ({ close() {} });
+  let res;
+  try { res = plain(h.call('deleteOldCDRSheets')); } finally { Object.keys(saved).forEach((k) => { h.ctx[k] = saved[k]; }); }
+  return { res: res, calls: calls, live: ss.getSheets().map((s) => s.getName()).sort() };
+}
+
+test('FO-261-14 prune: a rebuilt split tab goes after its hold, with NO per-call catch-up; an un-rebuilt one waits', function () {
+  const t0 = Date.now() - 86400000;
+  const out = pruneWith({
+    tabs: ['Call_Legs_2026-09-08', 'Call_Legs_2026-09-09'],
+    ledger: [['2026-09-08', 'DQE', new Date().toISOString()]],
+    props: { SPLIT_TABS_CREATED: JSON.stringify({ 'Call_Legs_2026-09-08': t0, 'Call_Legs_2026-09-09': t0 }) },
+  });
+  assert.deepEqual(out.live, ['Call_Legs_2026-09-09'], 'rebuilt -> removed; not rebuilt -> kept');
+  assert.deepEqual(out.res.splitRemoved, ['Call_Legs_2026-09-08']);
+  assert.match(out.res.splitWaiting[0], /Call_Legs_2026-09-09 \(not rebuilt since the split\)/);
+  assert.deepEqual(out.calls.perCall, [], 'option (a): no per-call capture is written for a split tab');
+  assert.deepEqual(out.calls.direct, [], 'nor the Direct catch-up');
+  assert.equal(out.calls.owed, 0, 'nor the F9 owed-capture read');
+  assert.deepEqual(Object.keys(JSON.parse(h.state.props.SPLIT_TABS_CREATED)), ['Call_Legs_2026-09-09'], 'the record drops what was removed');
+});
+
+test('FO-261-14 prune: a held split tab waits for its hold, no ledger means no delete, and other tabs keep the OFB-4 last check', function () {
+  const t0 = Date.now() - 86400000;
+  const held = pruneWith({
+    tabs: ['Call_Legs_2026-09-08'], ledger: [['2026-09-08', 'DQE', new Date().toISOString()]],
+    props: { SPLIT_TABS_CREATED: JSON.stringify({ 'Call_Legs_2026-09-08': t0 }),
+      RETENTION_HOLD: JSON.stringify({ 'Call_Legs_2026-09-08': Date.now() + 86400000 }) },
+  });
+  assert.deepEqual(held.live, ['Call_Legs_2026-09-08'], 'still held -> kept (the menu item can remove it sooner)');
+  const noLedger = pruneWith({ tabs: ['Call_Legs_2026-09-08'], props: { SPLIT_TABS_CREATED: JSON.stringify({ 'Call_Legs_2026-09-08': t0 }) } });
+  assert.deepEqual(noLedger.live, ['Call_Legs_2026-09-08']);
+  assert.match(noLedger.res.splitWaiting[0], /no build ledger/);
+  const ordinary = pruneWith({ tabs: ['Call_Legs_2026-09-08'] });
+  assert.deepEqual(ordinary.live, [], 'an ordinary over-age tab still goes through OFB-4');
+  assert.deepEqual(ordinary.calls.perCall, ['2026-09-08'], 'and gets its per-call catch-up as before');
+});
