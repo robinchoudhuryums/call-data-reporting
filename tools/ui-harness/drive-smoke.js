@@ -359,14 +359,40 @@ async function qhPass(browser, role) {
       JSON.stringify({ marks: mon.marks, want: haveChips.n, saved: [picked.qhChartView, picked.qhViewPicked] }));
 
     // Calendar: the day cells are outlined (only days on the month shown).
+    // The calendar opens on the window's MOST RECENT month, which need not
+    // hold a violation day (on the 2nd of a month it holds one day), so page
+    // back to a month that does before hovering -- the check must not depend
+    // on today's date. Expected = this queue's violation days on that month.
     await viewBtn('calendar');
+    const violDates = await page.evaluate(() => {
+      const chip = document.querySelector('#ins-qh-tbody tr:not(.ins-qh-empty) .ins-viol-date');
+      const box = chip && chip.closest('.qcd-detail-viol');
+      return box ? Array.prototype.map.call(box.querySelectorAll('.ins-viol-date'), (c) => c.getAttribute('data-date')) : [];
+    });
+    const calShows = () => page.evaluate((dates) => {
+      const host = document.getElementById('ins-qh-calendar');
+      const cells = host ? Array.prototype.map.call(host.querySelectorAll('.ins-cal-cell[data-iso]'), (c) => c.getAttribute('data-iso')) : [];
+      return { cells: cells.length, hits: dates.filter((d) => cells.indexOf(d) !== -1).length };
+    }, violDates);
+    let calAt = await calShows();
+    for (let step = 0; step < 13 && calAt.hits === 0; step++) {
+      const moved = await page.evaluate(() => {
+        const b = document.querySelector('#ins-qh-calendar .ins-cal-nav-btn[aria-label="Previous month"][data-cal-nav]');
+        if (!b) return false;
+        b.click();
+        return true;
+      });
+      if (!moved) break;
+      await page.waitForTimeout(400);
+      calAt = await calShows();
+    }
     await page.hover(label); await page.waitForTimeout(300);
     const cal = await read();
     await page.mouse.move(4, 4); await page.waitForTimeout(200);
     const calOut = await read();
     record(tag + 'QH2 on the Calendar the violation days are outlined, and cleared on leaving',
-      cal.view !== 'calendar' || (cal.calMarks >= 1 && cal.calMarks <= haveChips.n && calOut.calMarks === 0),
-      JSON.stringify({ view: cal.view, marked: cal.calMarks, after: calOut.calMarks }));
+      cal.view !== 'calendar' || (calAt.hits >= 1 && cal.calMarks === calAt.hits && calOut.calMarks === 0),
+      JSON.stringify({ view: cal.view, onMonth: calAt.hits, marked: cal.calMarks, after: calOut.calMarks, dates: violDates }));
 
     // The click is still the jump to the Daily breakdown.
     await page.click(chip);
