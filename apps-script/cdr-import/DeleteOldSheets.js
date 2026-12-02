@@ -311,6 +311,30 @@ function deleteOldCDRSheets() {
       return 'check failed: ' + ((e && e.message) ? e.message : String(e));
     }
   };
+  // FO-261-14 (owner 2026-12-02, SPL-1's option a): a tab the multi-day split
+  // wrote is for a past date whose per-call data the owner chose NOT to
+  // backfill. Once its hold ends it is judged by the split's own rule -- gone
+  // when the build ledger shows a DQE rebuild after the split, kept (with no
+  // catch-up) until then -- and never by the F9 / OFB-4 checks below, whose
+  // catch-up would write that date's per-call capture to Neon.
+  var splitRec = (typeof splitCreatedRead_ === 'function') ? splitCreatedRead_() : {};
+  var splitRemoved = [], splitWaiting = [], splitLedger;   // splitLedger: undefined = not read yet
+  var splitVerdict = function (name) {
+    if (splitLedger === undefined) {
+      splitLedger = null;
+      try {
+        var lsh = SpreadsheetApp.openById(getTargetSsId_())
+          .getSheetByName(typeof BUILD_LEDGER_SHEET_ !== 'undefined' ? BUILD_LEDGER_SHEET_ : 'Build Ledger');
+        if (lsh) {
+          var ll = lsh.getLastRow();
+          splitLedger = ll > 1 ? lsh.getRange(2, 1, ll - 1, 3).getDisplayValues() : [];
+        }
+      } catch (e) { splitLedger = null; }
+    }
+    if (splitLedger === null) return 'no build ledger to prove a rebuild';
+    var one = {}; one[name] = splitRec[name];
+    return splitTabsRebuilt_(one, splitLedger).remove.length ? null : 'not rebuilt since the split';
+  };
   // ING-5: recovery holds. Expired holds are dropped on the way.
   var holds = retentionHoldRead_(), holdsChanged = false, nowMs = Date.now();
   Object.keys(holds).forEach(function (n) {
@@ -350,6 +374,18 @@ function deleteOldCDRSheets() {
     if (dayDiff > RETENTION_CUTOFF_DAYS && holds[name]) {
       held++;   // ING-5: a recovery tab, kept until its hold expires
       Logger.log('Kept held recovery sheet: ' + name);
+    } else if (dayDiff > RETENTION_CUTOFF_DAYS && splitRec[name] != null
+               && typeof splitTabsRebuilt_ === 'function') {
+      var sWhy = splitVerdict(name);   // FO-261-14: the split's rule, no per-call catch-up
+      if (sWhy === null) {
+        ss.deleteSheet(sheet);
+        deleted++;
+        splitRemoved.push(name);
+        Logger.log('Deleted rebuilt split sheet: ' + name);
+      } else {
+        splitWaiting.push(name + ' (' + sWhy + ')');
+        Logger.log('Kept split sheet (' + sWhy + '): ' + name);
+      }
     } else if (dayDiff > RETENTION_CUTOFF_DAYS
                && !provenImported(name, dateMatch[1] + '-' + dateMatch[2] + '-' + dateMatch[3])) {
       unimported.push(name);   // PIPE-2: never imported (or unverifiable) -- kept
@@ -379,6 +415,11 @@ function deleteOldCDRSheets() {
   }
   if (derivedLock) { try { derivedLock.releaseLock(); } catch (e) { /* released with the execution */ } }
   if (holdsChanged) retentionHoldWrite_(holds);
+  if (splitRemoved.length && typeof splitCreatedWrite_ === 'function') {
+    splitRemoved.forEach(function (n) { delete splitRec[n]; });
+    try { splitCreatedWrite_(splitRec); } catch (e) { Logger.log('split record update failed: ' + e); }
+  }
+  splitWaiting.sort();
   unimported.sort();
   owedTabs.sort();
   derivedTabs.sort();
@@ -389,10 +430,13 @@ function deleteOldCDRSheets() {
     + (owedTabs.length ? ', kept capture-OWED ' + owedTabs.length + ' (' + owedTabs.join(', ') + ')' : '')
     + (derivedTabs.length ? ', kept build-OWED ' + derivedTabs.length + ' (' + derivedTabs.join(', ') + ')' : '')
     + (unchecked.length ? ', kept not-yet-checked ' + unchecked.length + ' (' + unchecked.join(', ') + ')' : '')
+    + (splitRemoved.length ? ', removed rebuilt split ' + splitRemoved.length : '')
+    + (splitWaiting.length ? ', kept split awaiting rebuild ' + splitWaiting.length + ' (' + splitWaiting.join(', ') + ')' : '')
     + (historyError ? ' -- history check FAILED: ' + historyError : '')
     + ' (cutoff ' + RETENTION_CUTOFF_DAYS + 'd).');
   return { deleted: deleted, kept: kept, held: held, unimported: unimported, owed: owedTabs,
-           derived: derivedTabs, unchecked: unchecked, historyError: historyError };
+           derived: derivedTabs, unchecked: unchecked, historyError: historyError,
+           splitRemoved: splitRemoved, splitWaiting: splitWaiting };
 }
 
 /** Time-trigger handler: prune + a Pipeline Health row per run (C-3). */
@@ -432,6 +476,13 @@ function runRetentionPrune_() {
             + (res.unchecked && res.unchecked.length
               ? ', ' + res.unchecked.length + ' over-age tab(s) wait for the next run\'s last-chance check: '
                 + res.unchecked.join(', ')
+              : '')
+            // FO-261-14: split tabs follow the split's rule (option a, no per-call catch-up).
+            + (res.splitRemoved && res.splitRemoved.length
+              ? ', ' + res.splitRemoved.length + ' rebuilt split tab(s) removed' : '')
+            + (res.splitWaiting && res.splitWaiting.length
+              ? ', KEPT ' + res.splitWaiting.length + ' split tab(s) not yet rebuilt (SPL-1 -- run Bulk Export for them): '
+                + res.splitWaiting.join(', ')
               : '')
             + (res.historyError ? ' | history check failed, nothing unproven deleted: ' + res.historyError : ''),
         });

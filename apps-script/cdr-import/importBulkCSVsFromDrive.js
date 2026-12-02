@@ -101,6 +101,17 @@ function importCallLegsCsv_(ss, sheetName, csvText) {
   try { rows = Utilities.parseCsv(csvText); }
   catch (err) { return 'failed: could not parse (' + err.message + ')'; }
   if (!rows || !rows.length) return 'skipped: empty CSV';
+  return writeCallLegsTab_(ss, sheetName, rows);
+}
+
+/**
+ * SPL-1: the tab write shared by the CSV importer and the multi-day split
+ * (splitMultiDay.js) -- same outcomes and the same ING-5 rules: never
+ * overwrite a tab with data, fill an empty one, pad rows to one width, and
+ * remove a tab this call created if the write fails.
+ */
+function writeCallLegsTab_(ss, sheetName, rows) {
+  if (!rows || !rows.length) return 'skipped: no rows';
   const width = rows.reduce(function (w, r) { return Math.max(w, r.length); }, 0);
   const grid = rows.map(function (r) {
     return r.length === width ? r : r.concat(new Array(width - r.length).fill(''));

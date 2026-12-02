@@ -1516,9 +1516,10 @@ function healthUnmappedQueueRow_(add, ctx) {
  * Version 1 is the ledger's start: every rule in force when it began.
  */
 var IMPORT_RULE_CHANGES_ = [
-  { version: 1, id: 'baseline', outputs: ['DQE', 'Direct', 'Inbound', 'Outbound'],
+  { version: 1, id: 'baseline', outputs: ['DQE', 'Direct', 'Inbound', 'Outbound', 'CDR', 'QCD', 'CSR', 'DirectCalls'],
     rule: 'the rules in force when the ledger began -- including this cycle\'s TT-1 (DQE talk on an '
-      + 'agent\'s own outgoing answer leg), which no date built before the ledger carries' },
+      + 'agent\'s own outgoing answer leg) and VT-1 (CDR Historical rows for every roster name and '
+      + 'extension), which no date built before the ledger carries' },
 ];
 var HEALTH_BUILD_LEDGER_SHEET_ = 'Build Ledger';
 var HEALTH_RULE_REGISTER_SHOW_ = 6;

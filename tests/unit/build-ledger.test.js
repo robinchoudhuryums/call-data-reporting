@@ -49,7 +49,7 @@ test('ST3 writer: first use creates the tab trimmed to six plain-text columns an
 test('ST3 writer: an impossible date or an unknown output writes nothing', function () {
   const ss = makeFakeSpreadsheet({ sheets: {} });
   assert.equal(hb.call('recordBuildLedger_', ss, '11/27/2026', 'DQE', 1), false);
-  assert.equal(hb.call('recordBuildLedger_', ss, '2026-11-27', 'QCD', 1), false);
+  assert.equal(hb.call('recordBuildLedger_', ss, '2026-11-27', 'QPath', 1), false);   // Q Path has no reader, so no ledger
   assert.equal(ss._sheet('Build Ledger'), null, 'no tab created for a refused row');
 });
 
@@ -292,4 +292,84 @@ test('ST3 pin: the build\'s rules version equals the newest rule the dashboard l
       r.id + ' names only outputs the ledger records');
   });
   assert.equal(hs.ctx.HEALTH_BUILD_LEDGER_SHEET_, hb.ctx.BUILD_LEDGER_SHEET_, 'one tab name on both sides');
+});
+
+
+// ── FO-261-12: the ledger also covers CDR / QCD / CSR and the per-call Direct list ──
+const hi = loadGas({ project: 'cdr-import', files: ['autoImport.js', 'buildDQEHistoricalData.js'] });
+function withLedgerSpy(ctx, fn) {
+  const calls = [];
+  const saved = ctx.recordBuildLedger_;
+  ctx.recordBuildLedger_ = function (ss, iso, out, rows) { calls.push([iso, out, rows]); return true; };
+  try { fn(); } finally { ctx.recordBuildLedger_ = saved; }
+  return plain(calls);
+}
+
+test('FO-261-12 daily path: a QCD write records the date, an empty CSR rebuild records nothing', function () {
+  const mkHist = function () { return { getLastRow: () => 1, getRange: () => ({ setValues() {} }) }; };
+  const sheets = { 'QCD Historical Data': mkHist(), 'CSR Transfer Historical Data': mkHist(), 'Pipeline Health': { appendRow() {} } };
+  const fakeSS = { getSheetByName: (n) => sheets[n] || null };
+  const results = {
+    qcdData: { output: [[5, 4, 1, '0:00:10', '0:00:05']], labels: [['A_Q_X', 'DeptX']] },
+    csrData: { agents: [], totalCalls: [], queues: [] },
+  };
+  const savedNeon = { w: hi.ctx.writeQCDRowsToNeon, n: hi.ctx.notifyNeonWriteFailure };
+  hi.ctx.writeQCDRowsToNeon = (rows) => ({ inserted: rows.length });   // the mirror is not under test
+  hi.ctx.notifyNeonWriteFailure = function () {};
+  let calls;
+  try {
+    calls = withLedgerSpy(hi.ctx, function () {
+      hi.call('processIntegratedHistory', fakeSS, null, results, new Date(2026, 6, 14), true, true, false, false, true, null, false, {});
+    });
+  } finally { hi.ctx.writeQCDRowsToNeon = savedNeon.w; hi.ctx.notifyNeonWriteFailure = savedNeon.n; }
+  assert.deepEqual(calls, [['2026-07-14', 'QCD', 1]]);
+});
+
+test('FO-261-12 bulk batch archive: one ledger row per date per sheet it actually wrote (never a deduped date)', function () {
+  const pend = function (date, type, fill) {
+    const r = new Array(34).fill('');
+    r[0] = date; r[1] = type; r[2] = 'Dept'; r[3] = 'Sep-2026'; r[4] = 'W1';
+    Object.keys(fill || {}).forEach(function (k) { r[+k] = fill[k]; });
+    return r;
+  };
+  const header = (n) => [new Array(n).fill('h')];
+  hi.state.props = { TARGET_SS_ID: 'fake' };
+  hi.state.spreadsheet = makeFakeSpreadsheet({ sheets: {
+    'Pending Archive': [new Array(34).fill('h'),
+      pend('2026-09-01', 'QCD', { 5: 'Total Calls', 6: 9, 7: 8, 8: 1 }),   // already archived -> dropped
+      pend('2026-09-02', 'QCD', { 5: 'Total Calls', 6: 7, 7: 7, 8: 0 }),
+      pend('2026-09-02', 'CDR', { 5: 'Ann', 6: 3 }),
+      pend('2026-09-02', 'CDR', { 5: 'Cy', 6: 1 }),
+      pend('2026-09-03', 'CDR', { 5: 'Bo', 6: 2 })],
+    'CDR Historical Data': header(26),
+    'Q Path Historical Data': header(11),
+    'QCD Historical Data': header(12).concat([['Sep-2026', 'W1', '9/1/2026', 'A_Q_X', 'Total Calls', 5, 5, 0, '0:00:10', '0:00:05', 0, '']]),
+    'CSR Transfer Historical Data': header(18),
+  } });
+  const saved = { cdr: hi.ctx.writeCDRRowsToNeon, qcd: hi.ctx.writeQCDRowsToNeon, audit: hi.ctx.appendToAuditLog, ui: hi.ctx.SpreadsheetApp.getUi };
+  hi.ctx.writeCDRRowsToNeon = (rows) => ({ inserted: rows.length });
+  hi.ctx.writeQCDRowsToNeon = (rows) => ({ inserted: rows.length });
+  hi.ctx.appendToAuditLog = function () {};
+  hi.ctx.SpreadsheetApp.getUi = () => ({ alert() {}, ButtonSet: { OK: 1 } });
+  let calls;
+  try {
+    calls = withLedgerSpy(hi.ctx, function () { hi.call('processBatchArchive', true, true); });
+  } finally {
+    hi.ctx.writeCDRRowsToNeon = saved.cdr; hi.ctx.writeQCDRowsToNeon = saved.qcd; hi.ctx.appendToAuditLog = saved.audit;
+    hi.ctx.SpreadsheetApp.getUi = saved.ui;
+  }
+  assert.deepEqual(calls, [['2026-09-02', 'CDR', 2], ['2026-09-03', 'CDR', 1], ['2026-09-02', 'QCD', 1]]);
+});
+
+test('FO-261-12 direct_calls: a committed per-call rebuild records DirectCalls for its date, a quiet day included', function () {
+  const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'directCallMetrics.js'] });
+  const conn = { setAutoCommit() {}, commit() {}, rollback() {}, close() {},
+    createStatement: () => ({ execute() { return true; }, close() {} }),
+    prepareStatement: () => ({ setString() {}, execute() { return true; }, close() {}, addBatch() {}, executeBatch() { return []; } }) };
+  hw.ctx.getReachableNeonConn_ = () => conn;
+  hw.ctx.buildLedgerTargetSs_ = () => null;
+  const calls = withLedgerSpy(hw.ctx, function () { hw.call('writeDirectCallRowsToNeon_', [], 'March 2026', '2026-03-09', []); });
+  assert.deepEqual(calls, [['2026-03-09', 'DirectCalls', 0]]);
+  const none = withLedgerSpy(hw.ctx, function () { hw.call('writeDirectCallRowsToNeon_', [], 'March 2026', '2026-03-09'); });
+  assert.deepEqual(none, [], 'an older caller that does not pass events rebuilt no per-call list');
 });

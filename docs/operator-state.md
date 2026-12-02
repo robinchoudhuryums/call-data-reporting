@@ -1755,6 +1755,12 @@ When something looks wrong, before assuming a code bug, check:
     the next run's last-chance check"). It adds an `inboundBackfill` /
     `outboundBackfill` row most nights, which is normal. Pinned by
     `tests/unit/retention-prune.test.js`.
+    **Split tabs (SPL-1 / FO-261-14):** a `Call_Legs_*` tab the multi-day
+    split wrote (recorded in `SPLIT_TABS_CREATED`) is judged by the split's own
+    rule once its 30-day hold ends -- deleted when the build ledger (#96) shows
+    a DQE rebuild after the split, otherwise kept and named ("KEPT N split
+    tab(s) not yet rebuilt") -- and skips the F9 / OFB-4 checks, so the prune
+    never writes an old date's per-call capture to Neon (owner option a).
 44. **DQE-silence watchdog (`DqeSilenceWatch.gs`, dashboard) — the
     cross-check born from the Field Ops Power blind spot. Enable it.**
     Defaults OFF like every flag-gated engine: editor-run
@@ -2278,6 +2284,33 @@ When something looks wrong, before assuming a code bug, check:
     `previewCallLegShapes` (cdr-import) and read its "DQE talk (TT-1)" line
     first; re-import dates for it only once that line says the fix reaches
     the live data (fix-history TT-1, FO-261-2).
+    **Rebuilding WEEKS of past dates from one multi-day export (SPL-1, cycle
+    261, owner 2026-12-02).** Import the 8x8 CSV for a week into a scratch
+    spreadsheet (File > Import), then CDR Tools > Bulk Export > **"Split a
+    multi-day sheet into daily tabs…"**: paste its link, name the tab. It runs
+    the CAP-3 column check, puts each call on its earliest leg's date, never
+    overwrites a day that already has a tab (it COMPARES it instead -- include
+    one recent day on a first run and expect IDENTICAL), and HOLDS BACK a
+    weekday at either end with under half a typical weekday's calls (a
+    cut-short export -- Bulk Export force-rebuilds, so a partial day would
+    replace complete history; type its date to write it anyway). It holds the
+    new tabs from the prune for 30 days and offers to queue Bulk Export.
+    **Then, per week:** let Bulk Export finish ("Resume Bulk Processing" if it
+    pauses), then **"Remove split tabs already rebuilt"** -- it deletes a split
+    tab only once the build ledger (#96) shows a DQE rebuild after the split.
+    If you skip it, the nightly prune applies the same rule once the 30-day
+    hold ends (FO-261-14) and NEVER runs its per-call catch-up for a split tab
+    (option a: no old-date per-call data written to Neon); a split tab not yet
+    rebuilt is kept and named on the prune's Pipeline Health row. One week at a time
+    keeps the CDR Import workbook's cell space (#62) in bounds; at most 31 days
+    per split. After a batch of weeks, `backfillDQEHistoryUpsert()`
+    (cdr-report) and `backfillDirectCallToNeon` (#26) bring the Neon copies
+    level. **Where the gains are (2026-12-02):** the per-agent numbers change
+    most before 2026-03-09 (the old pipeline) and before mid-September 2026
+    (no per-queue split, col AI, #40; the CSR family's earlier start, R49,
+    2026-09-16); TT-1 measured 1 of 615 answered calls (FO-261-2), so it is no
+    reason on its own to rebuild a date; Direct history is on older rules
+    before ~2026-11-09.
 
 57. **Neon storage cap — the phones-write gate, the weekly retention prune,
     and the one-time reclaim runbook (R27, 2026-09).** The free tier is 0.5 GB
@@ -4651,8 +4684,11 @@ When something looks wrong, before assuming a code bug, check:
     option B 2026-12-01).** cdr-import appends a row to the `Build Ledger` tab
     of the CDR Report workbook each time it REBUILDS a date's output:
     `Date | Output | Built At | Rules Version | Rows | Build Stamp`, Output one
-    of DQE / Direct / Inbound / Outbound (cdr-report's `runDailyDQEBuild_`
-    writes DQE rows too). The tab is created on first use, six columns wide,
+    of DQE / Direct / Inbound / Outbound / CDR / QCD / CSR / DirectCalls
+    (cdr-report's `runDailyDQEBuild_` writes DQE rows too; CDR / QCD / CSR from
+    the daily blocks and, on the bulk path, one row per date the batch archive
+    wrote; DirectCalls when the per-call `direct_calls` list is rebuilt,
+    `rebuildDirectCallHeldDates()` included -- FO-261-12). The tab is created on first use, six columns wide,
     every cell plain text; nobody edits it, and it grows by a few rows a day.
     A no-op (the date already built) writes nothing. A failure to write a
     ledger row never fails the import -- the date is simply not recorded.
@@ -4671,5 +4707,27 @@ When something looks wrong, before assuming a code bug, check:
     (`buildDQEHistoricalData.js`, BOTH copies) and adds an
     `IMPORT_RULE_CHANGES_` entry with that version; `build-ledger.test.js`
     fails when they disagree. Then deploy cdr-import AND cdr-report, so both
-    writers stamp the new version. Not tracked yet: the CDR / QCD / CSR
-    Transfer sheets, and `rebuildDirectCallHeldDates()` (#90).
+    writers stamp the new version. Q Path is the one history sheet not
+    tracked: it has no reader (INV-52).
+
+97. **`diagnoseQueueSplitTalk` -- would the per-queue split's talk move if it
+    followed the ANSWER? (F41-0, cycle 261, owner 2026-12-02; cdr-import,
+    read-only.)** CDR Tools > Diagnostics (read-only) > "Queue split: talk if
+    it followed the answer (F41)", or run it from the editor. Today the split
+    (DQE col AI) gives a call's talk to the queue of the agent's EARLIEST leg
+    on it, while "answered" counts on the queue that connected -- so an
+    overflow call (Spanish rang, CSR answered) puts the talk on Spanish and
+    the answer on CSR (scan F41). The tool runs every Call_Legs tab this
+    workbook still holds (about 14 days, newest first, within the bulk time
+    budget, #70) through the DQE build's own read-only probe mode, which
+    writes nothing, and logs:
+    - **VERDICT:** how many talk-bearing calls would move to another queue,
+      and how many minutes of talk, out of the total;
+    - **per queue:** answered, talk minutes and average talk time today and
+      under the alternative, and the calls moving out and in;
+    - **sample call ids** to check by hand (Caller Lookup or the raw tab).
+    Read it before deciding F41: a change is a DQE build edit (both INV-16
+    copies) and is NOT retroactive, so decide BEFORE a long backfill (#56).
+    Only `talk` / `n` would move; unique calls stay on the earliest leg's
+    queue, so each call is still counted once.
+
