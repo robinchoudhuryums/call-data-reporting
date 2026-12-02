@@ -200,6 +200,7 @@ S29 | Manager Digest install + preview flow | Subsystem: Department Dashboard
     - Click Install digest triggers; trigger status caption switches to "Daily + weekly + monthly digest triggers are installed."
     - In the Apps Script editor's Triggers panel, confirm `runDailyDigests_`, `runWeeklyDigests_`, and `runMonthlyDigests_` are all present.
     - From the browser console: `google.script.run.withSuccessHandler(console.log).sendPreviewDigest({ department: 'CSR', cadence: 'daily', email: 'someone@universalmedsupply.com' })`. Repeat with `cadence: 'monthly', format: 'insights'` -- the preview arrives with the Insights-format body (team rollup deltas + per-agent delta table for the prior calendar month).
+    - (G2) Alerts -> Re-send a missed email -> Check sends: each cadence shows its window, whether it went out, any failed recipients and what a re-send would do; "To chosen…" refuses an address that is not an active subscriber of that cadence (nobody is emailed).
     - Click Uninstall digest triggers; confirm both triggers removed.
   Expected: install/uninstall succeed; preview digest arrives in the admin's inbox (not the supplied `email`, which is shown only as "what would the subscriber see"); preview email body has a yellow "Preview only" banner. Since #11, when the dept has a notable week-over-week answer-rate shift (`|deltaPct| >= 1.5` pts over the 7 days ending the digest window vs the prior 7), the email also renders a "What changed · WoW" callout below the KPI tiles naming the driving agent (sage for a gain, amber for a drop); a quiet dept renders no callout (best-effort, INV-48).
 
@@ -207,9 +208,9 @@ S30 | Header freshness pill renders and goes stale | Subsystem: Department Dashb
   Steps:
     - Open the dashboard fresh (any role). The freshness pill in `.header-meta` is hidden initially.
     - After `getLatestDataDates` (plural, multi-source) returns, the pill renders "Data through <weekday short> · <Nh ago>" using the MAX across DQE + QCD.
-    - If the latest date is more than 36h old (e.g. nothing ingested Friday + today is Sunday), the pill picks up the `.is-stale` class and tints warm orange.
+    - If the latest date is more than 36h old AFTER the weekend/holiday credit (Friday's data on a Monday morning is NOT stale; Wednesday's data on Friday afternoon is), the pill picks up the `.is-stale` class and tints amber (`--stale`).
     - Hover the pill; the title attribute explains what it represents.
-  Expected: pill is hidden on fetch failure or empty data; visible and color-coded otherwise. Updates only on page load -- not live.
+  Expected: pill is hidden on fetch failure or empty data; visible and color-coded otherwise. Updates on page load and every 5 minutes while the tab is visible (B3/CL-1).
 
 S31 | Orphan Fix end-to-end (admin) | Subsystem: Department Dashboard + CDR DQE Pipeline
   Steps:

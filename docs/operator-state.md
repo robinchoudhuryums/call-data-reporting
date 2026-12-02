@@ -1949,6 +1949,10 @@ When something looks wrong, before assuming a code bug, check:
     answer %** gate instead of the team-relative pair -- flag anyone under
     that share of their rings, plus the missed-rings gate (`flatRatePct` in
     `COACHING_DEPT_RULES`); the manager layer does not apply to the floor.
+    **SF-4 (cycle 261):** the trigger and "Run now" stamp
+    `COACHING_DELIVERY_STARTED`; the Health row compares it with
+    `COACHING_DELIVERY_LAST`, so a run killed at the execution ceiling reads
+    INTERRUPTED instead of leaving last week's ok green.
 49. **Inbound Calls tab export trigger — the heatmap's sheet fallback stays
     fresh only if this runs.** The abandon heatmap degrades to the
     `Inbound Calls` tab when Neon is unreachable
@@ -2269,6 +2273,11 @@ When something looks wrong, before assuming a code bug, check:
     sheet writes never reached. A step that cannot finish keeps the date pending
     under the same ledger and park. Seeing a `runPendingImportCatchUp_` trigger
     in the cdr-import triggers list for a few minutes is normal.
+    **TT-1 (cycle 261):** the DQE talk fix for an agent's own outgoing
+    answer leg is NOT retroactive and its live shape is unverified -- run
+    `previewCallLegShapes` (cdr-import) and read its "DQE talk (TT-1)" line
+    first; re-import dates for it only once that line says the fix reaches
+    the live data (fix-history TT-1, FO-261-2).
 
 57. **Neon storage cap — the phones-write gate, the weekly retention prune,
     and the one-time reclaim runbook (R27, 2026-09).** The free tier is 0.5 GB
@@ -2395,6 +2404,11 @@ When something looks wrong, before assuming a code bug, check:
        trends up, the remaining growth is `call_history_dept` /
        `direct_call_history` (small, unpruned by design) — revisit the
        horizons before the plan upgrade.
+    **RH-1 (cycle 261):** `journeyDays` is also a READ horizon -- past it the
+    stored `journey` is gone, and the readers that use it (the Inbound
+    report's transfer figures, Transfer retries, the partial-day suggestions,
+    Caller Lookup) start at or name `neonJourneyHeldFromIso_`'s date; INV-69's
+    sweep fails a new journey reader that does not.
 
 58. **`EMAIL_BCC` + `ACCESS_WELCOME_EMAIL` + `ALL_DEPT_NOTIFY_OPT_IN`
     (dashboard) — the admin copy of every app email, the new-grant welcome
@@ -4357,6 +4371,10 @@ When something looks wrong, before assuming a code bug, check:
     were with, work vs after hours). Same steps: push cdr-import, then
     `rebuildDirectCallHeldDates()`; dates not rebuilt read "Missed (on another
     call)" with no name.
+    **PCC-1 (cycle 261):** a date is now OWED while `direct_calls` lacks it
+    (`dcNeonDirectOwed_`): the pending catch-up rebuilds it from the tab, the
+    retention prune keeps the tab, and Make a date whole counts it -- so a
+    Direct write that missed Neon is retried before day 15, not lost.
 
 91. **`diagnoseDirectDialIn(dateIso)` / `diagnoseDirectDialInAllDates()` --
     did an outside caller dial the agent's OWN number? (DID-0, cdr-import,

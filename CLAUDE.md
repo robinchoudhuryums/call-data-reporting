@@ -762,10 +762,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `check-duplicated-files.sh` -- compared on CODE, since dataFilters' copies are
   nested) AND ~50 of its per-row QCD rules, which are structurally different
   code and cannot be diffed. **A pipeline rule change is a TWO-file edit here
-  too.** The R20 row-40 threshold landed in the pipeline only, so the sidebar
-  listed rows the pipeline no longer counts -- the tool an operator reaches for
-  when they already suspect the numbers told them the pipeline was
-  under-counting. That threshold is pinned by
+  too** (it has drifted once already -- R20 in fix-history). The R20 row-40
+  threshold is pinned by
   `cross-file-pins.test.js` ("R20 row-40"), and since Batch C the row rules
   are pinned BEHAVIORALLY by `qcd-sidebar-parity.test.js` (one shared fixture
   drives both implementations; sidebar row count must equal the pipeline's
@@ -784,7 +782,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   produced this DQE cell?") does NOT call the build: it re-implements the
   parent-leg tree, INV-08 own-talk attribution (its own
   `findAgentTalkOnParent`), INV-24 canonicalization (its own `canonicalize_`),
-  the INV-06 window, and a TTT/ATT summary. Structurally different code, so
+  the INV-06 window, a TTT/ATT summary and the K..AC slot narrowing (VT-2). Structurally different code, so
   `check-duplicated-files.sh` cannot diff it and `cross-file-pins` cannot
   tokenize it. Every drift so far has been the same shape -- the verification
   tool contradicting the build during exactly the investigation it exists to
@@ -890,13 +888,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   compute; the SERVER surfaces (IR, Insights, Overview, Alerts, Digest) join
   it only once `ANSWER_RATE_FORMULA=answerable` is set, and the DEFAULT is
   `rung` (DX-7) -- **and ROUNDING, not the denominator, is
-  what actually drifts** (measured 2026-09-18, Operator State #69): across 16
-  depts x 30 days the two denominators agreed to within 0.007 pts, because
-  every window leg carried exactly one disposition. That equality is
-  EMPIRICAL, not structural -- `rung` is `windowLegs.length` while
-  answered/missed come from two INDEPENDENT CDR columns -- so a third
-  disposition appearing in the feed would silently dilute `answered / rung`
-  and leave `answerable` correct;
+  what actually drifts** (the measurement and why the flip is still worth
+  making: DD-2 follow-up in fix-history, Operator State #69);
   the tint is three-tier against `getAnswerStandardFor_(dept)` (target +
   amber band, Operator State #37); and team-average benchmarks subtract
   `getTeamAvgExcludes_(dept)` (INV-26) while dept totals keep everyone. Those
@@ -1047,12 +1040,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `OVERVIEW_CACHE_WARN_BYTES` (80 KB) and, on a failed put, says
   explicitly that the Overview is now UNCACHED so every request pays
   the full compute (`OVERVIEW_CACHE_MAX_BYTES` = 100 KB documents the
-  cap; it is not enforced). MEASURED at ~27 KB for the 14 visible depts
-  (16 on the roster, 2 in `OVERVIEW_HIDDEN_DEPTS`; ~1.9
-  KB/dept) before Batches E/F added the tiles' outbound block (~0.5 KB/dept)
-  and OVD-1 the direct-line block (~0.6 KB/dept) and MD2 a fifth chart
-  series (~0.3 KB/dept, so ~46 KB est.) -- roughly
-  25+ depts away, so this is instrumentation, not
+  cap; it is not enforced). The blob is about half the cap at today's
+  dept count (the measurement and per-block estimates: F6 in fix-history),
+  so this is instrumentation, not
   a live risk, and it is LOG-only: nothing surfaces on the Health
   page. **Insights is measured too (MD4-S):** every cache write logs
   `[insights-cache] <dept> <window>: N bytes`, and its one optional block
@@ -1587,7 +1577,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   label pin; unlabeled folds into `other`); `neonStorageVerdict_` names the
   top 5 tables (neon-retention.test.js). Every other row is described in its Operator State item
   (`build-stamp` / `deploy-currency` #2, `retention-risk` #40/#43, `workbook-cells` #62,
-  `backup-scrub` #28, `fallback-inbound` / `fallback-outbound` #49/#50, ...).
+  `backup-scrub` #28, `fallback-inbound` / `fallback-outbound` #49/#50, `queue-unmapped` #41,
+  `percall-ledger` #35, `rule-register` #96, the Release readiness section #63/#95, ...).
   **Install readiness: a trigger being
   installed does NOT mean its engine runs.** Eight engines gate their handler
   BODY on an `*_ENABLED` Script Property (`NEON_KEEPWARM`, `INGEST_WATCHDOG`,
@@ -1659,7 +1650,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   case. Pinned by `cross-file-pins.test.js`. **Every DQE/QCD report RPC caps
   its client window (SEC-1, `assertReportRangeCap_`: 731 days, 366 for the
   agent app)** -- an uncapped `from` defeated the cache and read all history
-  (the R24 transfer-cap class); a new report RPC joins the cross-file-pins list.
+  (the R24 transfer-cap class); a new report RPC joins the cross-file-pins list
+  and declares its contract in `reader-contracts.test.js` (ST2: cap, exception days,
+  include switch, journey horizon, cache tier -- its completeness test fails otherwise).
 - **`SPREADSHEET_ID` lives in Script Properties**, not in code. Lets dev
   and prod copies of the dashboard run from the same source without
   edits.
@@ -1961,7 +1954,11 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   personalization is post-cache (same as the existing per-viewer
   strip). It's a VISUAL preview: report endpoints still authorize the
   real admin (entitled), so the admin isn't locked out of clicking
-  through; the point is to see the manager's layout/content.
+  through; the point is to see the manager's layout/content. **Admin-only DETAIL
+  inside a shared view** (the exception-day include switch, a raw call-id chip,
+  the agent panel's Direct tab) gates on `isAdminView_()` (script-2-chrome: admin
+  AND not previewing), never on `USER.role` -- or the preview shows what no
+  manager sees (VP-1/VP-2; `client-dead-ends.test.js`).
 - **My Department table, Overview banners + shared chrome live in
   [`docs/client-ui-conventions.md`](docs/client-ui-conventions.md) "Moved from
   CLAUDE.md (DX-6)" -- read it before touching those surfaces.** Seven KDD
