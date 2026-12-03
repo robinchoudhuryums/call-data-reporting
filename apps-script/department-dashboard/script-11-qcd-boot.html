@@ -311,7 +311,7 @@
         err.textContent = (e && e.message) ? e.message : String(e);
         err.style.display = '';
       })
-      .getQcdAllDepartments({ from: from, to: to });
+      .getQcdAllDepartments(excReq_({ from: from, to: to }));   // FO-261-13 (#81): an admin's include switch
   }
 
   // Renders the flat company-wide table: a section per department (its
@@ -553,7 +553,36 @@
     // R10-8: the Watch/On-track callout banner is RETIRED (owner): the queue
     // rows are already color-coded and the "Queues in violation" tile carries
     // the count, so the banner restated both.
-    return band;
+    return band + qcdAllDeptMtdExcHtml_(data);
+  }
+
+  /**
+   * FO-261-13 (#81): the band's month-to-date and prior-month figures cover a
+   * wider window than the report, so they can leave out exception days the
+   * page note does not name. Said under the band only then ('' otherwise).
+   */
+  function qcdAllDeptMtdExcText_(data) {
+    const mtdList = (data && data.mtd && data.mtd.exceptionDays) || [];
+    if (!mtdList.length) return '';
+    const shown = {};
+    ((data.meta && data.meta.exceptionDays) || []).forEach(function (e) { shown[e.date] = true; });
+    if (!mtdList.some(function (e) { return !shown[e.date]; })) return '';
+    return excPartText_(mtdList, 'The month-to-date and prior-month figures exclude');
+  }
+  /**
+   * FO-261-13 (#81): a section's mark for the ONE-department exception days
+   * its figures leave out (d.exceptionDays; an all-department day is in the
+   * page note and applies to every section, so it is not repeated here).
+   */
+  function qcdAllDeptExcMark_(d) {
+    const list = (d && d.exceptionDays) || [];
+    if (!list.length) return '';
+    return ' <span class="cl-chip exc-mark" title="' + escapeHtml(excPartText_(list, 'This department\u2019s figures exclude')) + '">'
+      + list.length + ' exception day' + (list.length === 1 ? '' : 's') + '</span>';
+  }
+  function qcdAllDeptMtdExcHtml_(data) {
+    const t = qcdAllDeptMtdExcText_(data);
+    return t ? '<div class="ds-note exc-part-note" role="status">' + escapeHtml(t) + '</div>' : '';
   }
 
   /**
@@ -595,6 +624,10 @@
     // other. Idempotent upsert, same shape as the coverage note above, so a
     // re-render never stacks two notes.
     qcdAllDeptPartialNote_(data);
+    // FO-261-13 (#81): the shared exception-day note (or, while an admin
+    // includes them, the INCLUDED line). Same host as the two notes above, so
+    // it stays out of the print clone; the CSV and print carry it as text.
+    excNoteUpsert_('qcd-alldept-results', (data && data.meta && data.meta.exceptionDays) || null);
     $('qcd-alldept-results-date').textContent = data.dateLabel || '';
     // QV-5: the subscriber blast is single-day only (the engine's unit of
     // send); disable it with a reason on multi-day views.
@@ -800,7 +833,7 @@
         : '<span class="qcd-deptrow-mini qcd-screen-only">no calls</span>';
       html += '<tbody class="qcd-alldept-dept" data-dept="' + escapeHtml(d.dept) + '">'
         + '<tr class="qcd-alldept-deptrow qcd-deptrow--' + tone + '"><td colspan="' + NCOLS + '">'
-        + '<span class="qcd-deptrow-name">' + escapeHtml(d.dept) + '</span>' + mini
+        + '<span class="qcd-deptrow-name">' + escapeHtml(d.dept) + '</span>' + qcdAllDeptExcMark_(d) + mini
         + '</td></tr>';
       secItems.forEach(function (item) { html += queueRow(item.q, item.sub); });
       // #3: the "(dept) total" row is redundant for a single-queue section
@@ -880,6 +913,12 @@
     // server-built dateLabel contains a comma ("Jul 10, 2026"), which split
     // this line into three columns.
     lines.push(row(['Daily Call Queue Report', data.dateLabel || '']));
+    // FO-261-13 (#81): a file read away from the page still says which days
+    // it leaves out (no line when there are none).
+    const excCsv = excNoteText_((data.meta && data.meta.exceptionDays) || null);
+    if (excCsv) lines.push(row([excCsv]));
+    const excCsvMtd = qcdAllDeptMtdExcText_(data);
+    if (excCsvMtd) lines.push(row([excCsvMtd]));
     lines.push('');
     lines.push(row(['Department', 'Queue', 'Sub-dept', 'Total Calls', 'Answered', 'Abandoned',
                     'Abandoned %', 'Longest Wait', 'Avg Answer', 'Violations (MTD)',
@@ -961,6 +1000,9 @@
     }
     w.document.write('<title>Daily Call Queue Report</title><style>' + css + '</style>'
       + '<h1>Daily Call Queue Report</h1><p class="sub">' + escapeHtml(data.dateLabel || '') + '</p>'
+      // FO-261-13 (#81): the exception-day note, as on the page (none -> nothing).
+      + (excNoteText_((data.meta && data.meta.exceptionDays) || null)
+        ? '<p class="sub">' + escapeHtml(excNoteText_(data.meta.exceptionDays)) + '</p>' : '')
       + printHtml);
     w.document.close();
     w.focus();

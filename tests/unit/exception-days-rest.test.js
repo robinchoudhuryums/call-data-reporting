@@ -206,7 +206,7 @@ test('client: the part-of-page note is wired on each surface, and the inbound dr
 
 // ── FO-261-9 (owner 2026-12-01): the include switch reaches the outbound report,
 // its drills and the department-day abandons drill; emails, the Overview and the
-// all-department queue report (no exception-day note to say so) stay excluded.
+// all-department queue report (until FO-261-13 gave it the note) stay excluded.
 function fnBody_(text, name) {
   const at = text.indexOf('function ' + name + '(');
   assert.ok(at >= 0, name + ' found');
@@ -223,19 +223,21 @@ test('FO-261-9 server: each surface sets the switch before its cache key and its
   [['OutboundReport.gs', 'getOutboundReport'], ['OutboundReport.gs', 'getOutboundUncalled'],
    ['OutboundReport.gs', 'getOutboundCalledBack'], ['OutboundReport.gs', 'getOutboundDirectCallbacks'],
    ['OutboundReport.gs', 'getOutboundDirectRepeats'], ['InboundReport.gs', 'getDeptDayAbandons'],
+   ['QCDReport.gs', 'getQcdAllDepartments'],   // FO-261-13: it now names the days it leaves out
   ].forEach(function (p) {
     const body = fnBody_(src(p[0]), p[1]);
     const at = body.indexOf('setExceptionIncludeFromReq_(req)');
     assert.ok(at > 0, p[1] + ' reads the admin switch');
-    ['reportFreshnessTag_(', 'CacheService', 'inboundAbandonList_(', 'getReachableNeonConn_(', 'obConn', 'Neon'].forEach(function (m) {
+    ['reportFreshnessTag_(', 'CacheService', 'inboundAbandonList_(', 'getReachableNeonConn_(', 'obConn', 'Neon', 'qcdAllDeptCachedData_('].forEach(function (m) {
       const j = body.indexOf(m);
       if (j >= 0) assert.ok(at < j, p[1] + ': the switch is set before ' + m);
     });
   });
-  // The emails and the all-department queue report deliberately do not read it.
-  ['sendOutboundReportEmail', 'getQcdAllDepartments'].forEach(function (fn) {
-    const file = fn === 'getQcdAllDepartments' ? 'QCDReport.gs' : 'OutboundReport.gs';
-    assert.doesNotMatch(fnBody_(src(file), fn), /setExceptionIncludeFromReq_/, fn + ' stays excluded');
+  // The emails deliberately do not read it (the queue email shares the
+  // all-department report's cache helper, which must not read it either).
+  [['OutboundReport.gs', 'sendOutboundReportEmail'], ['QCDReport.gs', 'qcdAllDeptCachedData_'],
+   ['QCDReport.gs', 'computeQcdAllDepartments_']].forEach(function (p) {
+    assert.doesNotMatch(fnBody_(src(p[0]), p[1]), /setExceptionIncludeFromReq_/, p[1] + ' stays excluded');
   });
 });
 
@@ -268,7 +270,38 @@ test('FO-261-9 client: every wired call sends the switch, and every memo key tha
   assert.match(fnBody_(s8, 'insCbSync_'), /join\('\|'\) \+ excPageKey_\(\)/);
   assert.match(fnBody_(s8, 'insCbRetry_'), /join\('\|'\) \+ excPageKey_\(\)/);
   assert.match(fnBody_(s9, 'obDlSync_'), /req\.to \+ excPageKey_\(\)/);
-  // Decision: the Overview's callbacks-by-department and the queue report do not send it.
+  // Decision: the Overview's callbacks-by-department does not send it.
   assert.match(src('script-3-overview.html'), /\.getOutboundReport\(\{ from: r\.from, to: r\.to, department: '' \}\)/);
-  assert.match(src('script-11-qcd-boot.html'), /\.getQcdAllDepartments\(\{ from: from, to: to \}\)/);
+  // FO-261-13: the queue report does, now that it names the days (and its
+  // results are not memoized on the client -- each run is a fresh RPC).
+  assert.match(src('script-11-qcd-boot.html'), /\.getQcdAllDepartments\(excReq_\(\{ from: from, to: to \}\)\)/);
+});
+
+// ── FO-261-13: the all-department queue report's note, section mark and the
+// band's month-window note (client), plus the CSV / print text.
+test('FO-261-13 client: the queue report paints the shared note, marks a section, and names a month-only day under the band', function () {
+  const core = src('script-1-core.html');
+  const s11 = src('script-11-qcd-boot.html');
+  const ctx = { escapeHtml: function (x) { return String(x).replace(/</g, '&lt;'); } };
+  require('node:vm').runInNewContext(
+    'var EXC_WD_ = ' + JSON.stringify(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']) + ';\n'
+    + 'var EXC_MON_ = ' + JSON.stringify(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']) + ';\n'
+    + ['excDateLabel_', 'excNoteText_', 'excPartText_'].map(function (n) { return fnBody_(core, n); }).join('\n') + '\n'
+    + ['qcdAllDeptMtdExcText_', 'qcdAllDeptMtdExcHtml_', 'qcdAllDeptExcMark_'].map(function (n) { return fnBody_(s11, n); }).join('\n'),
+    ctx);
+  const day = { date: '2026-06-02', reason: 'fire drill' };
+  // A month-only day: named under the band.
+  assert.match(ctx.qcdAllDeptMtdExcText_({ meta: {}, mtd: { exceptionDays: [day] } }),
+    /^1 exception day left out \(Tue Jun 2: fire drill\)\. The month-to-date and prior-month figures exclude it\.$/);
+  // The same day already in the page note: nothing repeated.
+  assert.equal(ctx.qcdAllDeptMtdExcText_({ meta: { exceptionDays: [day] }, mtd: { exceptionDays: [day] } }), '');
+  assert.equal(ctx.qcdAllDeptMtdExcHtml_({ meta: {}, mtd: {} }), '');
+  // A section mark only for its own one-department days.
+  assert.equal(ctx.qcdAllDeptExcMark_({ dept: 'Alpha' }), '');
+  assert.match(ctx.qcdAllDeptExcMark_({ dept: 'Beta', exceptionDays: [day] }), /exc-mark.*>1 exception day</);
+  // Wiring: the page note, the band, the CSV and the print all carry it.
+  assert.match(fnBody_(s11, 'qcdAllDeptRender_'), /excNoteUpsert_\('qcd-alldept-results', \(data && data\.meta && data\.meta\.exceptionDays\) \|\| null\)/);
+  assert.match(fnBody_(s11, 'qcdAllDeptVerdictHtml_'), /return band \+ qcdAllDeptMtdExcHtml_\(data\);/);
+  assert.match(fnBody_(s11, 'qcdAllDeptCsv_'), /excNoteText_\(\(data\.meta && data\.meta\.exceptionDays\) \|\| null\)/);
+  assert.match(fnBody_(s11, 'qcdAllDeptPrint_'), /excNoteText_\(data\.meta\.exceptionDays\)/);
 });

@@ -2303,7 +2303,17 @@ When something looks wrong, before assuming a code bug, check:
     (option a: no old-date per-call data written to Neon); a split tab not yet
     rebuilt is kept and named on the prune's Pipeline Health row. One week at a time
     keeps the CDR Import workbook's cell space (#62) in bounds; at most 31 days
-    per split. After a batch of weeks, `backfillDQEHistoryUpsert()`
+    per split. **Before the upsert, see what changed (FO-261-15):** set the
+    dashboard Script Properties `DQE_BEFORE_AFTER_FROM` / `_TO` to the
+    batch's dates (at most 31 days) and run `runDqeBeforeAfterReport`
+    (dashboard editor, admin, read-only). Neon still holds each date's OLD
+    figures until the upsert, so it logs per date each department's rung /
+    answered / missed / talk / answer rate before -> after, the agents the
+    rebuild added or dropped, and the five largest per-agent changes; a date
+    the rebuild has NO rows for is flagged (fix it before the upsert). It
+    MUST run before the upsert -- afterwards Neon matches the sheet and the
+    before is gone (every date then reads "no change", and the log says so).
+    The window is kept for a re-run. Then `backfillDQEHistoryUpsert()`
     (cdr-report) and `backfillDirectCallToNeon` (#26) bring the Neon copies
     level. **Where the gains are (2026-12-02):** the per-agent numbers change
     most before 2026-03-09 (the old pipeline) and before mid-September 2026
@@ -3924,10 +3934,15 @@ When something looks wrong, before assuming a code bug, check:
     and the insurer drill follow the admin "Include them" switch, and since
     FO-261-9 (2026-12-01) so do the outbound report, its callback /
     direct-line sections and drills, and the department-day abandons drill
-    -- everywhere EXCEPT on the Overview, which has no switch. The report
-    emails and the all-department queue report never include them (an email
-    has no admin view to compare; the queue report shows no exception-day
-    note, so including there would change its figures unannounced -- FO-261-13). Cached reports re-key on deploy (`inbound:v18`,
+    -- everywhere EXCEPT on the Overview, which has no switch. Since FO-261-13
+    (2026-12-03) the all-department queue report follows it too: its page
+    note names every day left out of the window (a one-department day "...
+    — Sales only"), that department's section heading carries an "N exception
+    day(s)" mark, a day only the month-to-date / prior-month band reaches is
+    named under the band, and the CSV and print carry the note. The report
+    emails never include them (an email has no admin view to compare; the
+    subscriber queue email shares the report's cache helper, which never
+    reads the switch). Cached reports re-key on deploy (`inbound:v18`,
     `inboundHeatmap:v5`, `outboundReport:v12`, `outboundDirect:v6`). **Still
     not covered:** the callbacks alert reason's own miss list (#78 -- it
     already skips the day as a workday), the admin-only Outbound report's

@@ -340,6 +340,7 @@ test('B3/CL-13: overlapping Queue report runs leave the Update button on its rea
     clampInputsToLatest_: function () { return ''; }, latestQcdIso_: '2026-10-12',
     DS_EQ_HTML_: '<eq>', Date: Date, console: { info: function () {} },
     qcdAllDeptReqSeq_: 0, qcdAllDeptLast: null, qcdAllDeptRender_: function () {},
+    excReq_: function (r) { return r; },   // FO-261-13: the admin include switch (script-1-core)
   };
   vm.runInNewContext(extractFn(s11, 'runQcdAllDept_'), sb);
   sb.runQcdAllDept_();

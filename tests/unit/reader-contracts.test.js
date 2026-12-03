@@ -99,7 +99,7 @@ const CONTRACTS = {
   'DayQuickView.gs::getDayQuickView':         { cap: 'report', exceptions: 'delegated:each part re-reads its own day through its report (QV-2)', include: 'not read', journey: 'none', cache: 'none' },
   // The Overview and the queue reports.
   'CompanyOverview.gs::getCompanyOverview':   { cap: 'none:a fixed server-chosen window', exceptions: 'applied', include: 'not read', journey: 'none', cache: '6h+degraded' },
-  'QCDReport.gs::getQcdAllDepartments':       { cap: 'report', exceptions: 'applied', include: 'not read', journey: 'none', cache: 'own:QCD_ALLDEPT_CACHE_TTL_SECONDS' },
+  'QCDReport.gs::getQcdAllDepartments':       { cap: 'report', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'own:QCD_ALLDEPT_CACHE_TTL_SECONDS' },
   'QueueReportEmail.gs::sendQcdAllDeptEmail': { cap: 'report', exceptions: 'applied', include: 'not read', journey: 'none', cache: 'none' },
   // The agent app.
   'AgentHome.gs::getAgentHome':               { cap: 'report', exceptions: 'applied', include: 'not read', journey: 'omitted:a missed ring\'s wait / ring is left out where no journey is held, never guessed', cache: '6h' },
@@ -202,6 +202,6 @@ test('ST2: the checker bites -- a contract that overstates the code is caught', 
   assert.ok(check('TransferRetries.gs::getTransferRetries', Object.assign({}, CONTRACTS['TransferRetries.gs::getTransferRetries'], { exceptions: 'applied' })).length);
   assert.ok(check('AgentDay.gs::getAgentDayStrip', Object.assign({}, CONTRACTS['AgentDay.gs::getAgentDayStrip'], { journey: 'disclosed' })).length);
   assert.ok(check('Data.gs::getDepartmentSummary', Object.assign({}, CONTRACTS['Data.gs::getDepartmentSummary'], { cache: 'none' })).length);
-  assert.ok(check('QCDReport.gs::getQcdAllDepartments', Object.assign({}, CONTRACTS['QCDReport.gs::getQcdAllDepartments'], { include: 'honoured' })).length);
+  assert.ok(check('QueueReportEmail.gs::sendQcdAllDeptEmail', Object.assign({}, CONTRACTS['QueueReportEmail.gs::sendQcdAllDeptEmail'], { include: 'honoured' })).length);
   assert.ok(check('InboundReport.gs::getInboundReport', Object.assign({}, CONTRACTS['InboundReport.gs::getInboundReport'], { cap: 'report' })).length);
 });
