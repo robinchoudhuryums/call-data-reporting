@@ -8,6 +8,8 @@
 // (department totals, added / dropped agents, the largest changes, sentinels,
 // duplicates, new / gone dates), the window and reachability refusals, the
 // log's "run it BEFORE the upsert" line, and that nothing is written.
+// FO-261-16 adds the Direct twin (DirectCallReport.gs::compareDirectBeforeAfter_,
+// before backfillDirectCallToNeon) at the bottom.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -126,4 +128,130 @@ test('the editor wrapper is admin-gated', function () {
   h.state.userEmail = 'manager@x.com';
   h.state.props.ADMIN_EMAILS = 'admin@x.com';
   assert.throws(function () { h.call('runDqeBeforeAfterReport'); });
+});
+
+// ── FO-261-16: the Direct twin. AFTER = the rebuilt `Direct Call History`
+// sheet (directCallSheetRows_), BEFORE = Neon direct_call_history, compared
+// per (agent, department) row before backfillDirectCallToNeon().
+const hd = loadGas({ files: ['Config.gs', 'Util.gs', 'Data.gs', 'Auth.gs', 'NeonRead.gs', 'NeonCoverage.gs', 'DirectCallReport.gs'] });
+const DC_FIELDS = ['ibIntAnswered', 'ibIntMissedFree', 'ibIntMissedBusy', 'ibIntTalkSec',
+  'ibExtAnswered', 'ibExtMissedFree', 'ibExtMissedBusy', 'ibExtTalkSec',
+  'obIntTotal', 'obIntConnected', 'obIntTalkSec', 'obExtTotal', 'obExtConnected', 'obExtTalkSec'];
+function dcRow(date, dept, agent, over) {
+  const r = { date: date, dept: dept, agent: agent };
+  DC_FIELDS.forEach(function (f) { r[f] = 0; });
+  return Object.assign(r, over || {});
+}
+
+test('Direct: per-date comparison -- department figures, added / dropped agent rows, ranked changes, busy apart', function () {
+  const before = [dcRow('2026-11-03', 'CSR', 'Anna', { ibExtAnswered: 5, ibExtMissedFree: 1, ibExtTalkSec: 600 }),
+                  dcRow('2026-11-03', 'CSR', 'Bob', { obIntTotal: 2 }),
+                  dcRow('2026-11-03', 'Sales', 'Dan', { ibIntAnswered: 1 })];
+  const after = [dcRow('2026-11-03', 'CSR', 'Anna', { ibExtAnswered: 7, ibExtMissedFree: 1, ibExtMissedBusy: 2, ibExtTalkSec: 720 }),
+                 dcRow('2026-11-03', 'CSR', 'Dan', { ibIntAnswered: 1 }),
+                 dcRow('2026-11-03', 'Sales', 'Dan', { ibIntAnswered: 1 })];
+  const d = J(hd.call('dcBeforeAfterByDate_', before, after, 5))[0];
+  assert.equal(d.status, 'changed');
+  assert.deepEqual(d.added, ['Dan (CSR)'], 'an agent row is (agent, department), B-1');
+  assert.deepEqual(d.dropped, ['Bob (CSR)']);
+  const csr = d.depts.filter(function (x) { return x.dept === 'CSR'; })[0];
+  assert.deepEqual([csr.before.answered, csr.after.answered, csr.after.missedBusy, csr.before.obColleague], [5, 8, 2, 2]);
+  assert.deepEqual(d.top.map(function (c) { return c.key; }), ['Anna (CSR)', 'Bob (CSR)', 'Dan (CSR)']);
+  assert.deepEqual(d.top[0].d, { answered: 2, missedFree: 0, missedBusy: 2, talkSec: 120, obColleague: 0, obOutside: 0 });
+  const line = hd.call('dcBaDeptLine_', csr);
+  assert.match(line, /^CSR: answered 5 -> 8 \(\+3\) \| missed 1 -> 1 \| missed while busy 0 -> 2 \(\+2\) \| talk 0:10:00 -> 0:12:00 \(\+0:02:00\) \| answer rate 83\.3% -> 88\.9%/,
+    'the answer rate leaves busy misses out, as the Direct Calls report does');
+});
+
+test('Direct: a change in a column the headline does not show still reads "changed"; identical reads "same"', function () {
+  const b = [dcRow('2026-11-03', 'CSR', 'Anna', { obIntConnected: 1 }), dcRow('2026-11-04', 'CSR', 'Anna', { ibIntAnswered: 3 })];
+  const a = [dcRow('2026-11-03', 'CSR', 'Anna', { obIntConnected: 2 }), dcRow('2026-11-04', 'CSR', 'Anna', { ibIntAnswered: 3 }),
+             dcRow('2026-11-05', 'CSR', 'Anna', { ibIntAnswered: 1 })];
+  const out = J(hd.call('dcBeforeAfterByDate_', b, a, 5));
+  assert.deepEqual(out.map(function (x) { return x.status; }), ['changed', 'same', 'new']);
+});
+
+function runDirect(props, sheetRows, neonRows) {
+  const lines = [];
+  const real = { Logger: hd.ctx.Logger, s: hd.ctx.directCallSheetRows_, n: hd.ctx.dcNeonHistoryRows_ };
+  Object.keys(hd.state.props).forEach(function (k) { delete hd.state.props[k]; });
+  Object.assign(hd.state.props, props);
+  const propsBefore = JSON.stringify(hd.state.props);
+  hd.ctx.Logger = { log: function () {
+    const a = Array.prototype.slice.call(arguments);
+    let i = 1;
+    lines.push(String(a[0]).replace(/%s/g, function () { return String(a[i++]); }));
+  } };
+  hd.ctx.directCallSheetRows_ = function () { return sheetRows ? { rows: sheetRows.slice() } : null; };
+  hd.ctx.dcNeonHistoryRows_ = function () { return neonRows ? neonRows.slice() : null; };
+  let out;
+  try { out = J(hd.call('compareDirectBeforeAfter_')); }
+  finally { hd.ctx.Logger = real.Logger; hd.ctx.directCallSheetRows_ = real.s; hd.ctx.dcNeonHistoryRows_ = real.n; }
+  assert.equal(JSON.stringify(hd.state.props), propsBefore, 'read-only: no property written or cleared');
+  return { out: out, log: lines.join('\n') };
+}
+
+test('Direct: the report logs changed dates and says to run it BEFORE backfillDirectCallToNeon()', function () {
+  const r = runDirect({ DIRECT_BEFORE_AFTER_FROM: '2026-11-03', DIRECT_BEFORE_AFTER_TO: '2026-11-03' },
+    [dcRow('2026-11-03', 'CSR', 'Anna', { ibExtAnswered: 7 })], [dcRow('2026-11-03', 'CSR', 'Anna', { ibExtAnswered: 5 })]);
+  assert.equal(r.out.ok, true);
+  assert.equal(r.out.changed, 1);
+  assert.match(r.log, /BEFORE\s+backfillDirectCallToNeon\(\)/);
+  assert.match(r.log, /Anna \(CSR\): answered \+2, missed 0, missed while busy 0, talk 0:00:00/);
+  const same = runDirect({ DIRECT_BEFORE_AFTER_FROM: '2026-11-03', DIRECT_BEFORE_AFTER_TO: '2026-11-03' },
+    [dcRow('2026-11-03', 'CSR', 'Anna')], [dcRow('2026-11-03', 'CSR', 'Anna')]);
+  assert.match(same.log, /ALREADY run over these dates/);
+});
+
+test('Direct: refusals -- no window, over a batch, no sheet, Neon unreachable', function () {
+  assert.match(runDirect({}, [], []).out.error, /missing or invalid/);
+  const w = { DIRECT_BEFORE_AFTER_FROM: '2026-11-03', DIRECT_BEFORE_AFTER_TO: '2026-11-03' };
+  assert.match(runDirect({ DIRECT_BEFORE_AFTER_FROM: '2026-10-01', DIRECT_BEFORE_AFTER_TO: '2026-11-15' }, [], []).out.error, /over 31 days/);
+  assert.match(runDirect(w, null, []).out.error, /sheet missing or empty/);
+  const u = runDirect(w, [dcRow('2026-11-03', 'CSR', 'Anna')], null);
+  assert.match(u.out.error, /Neon unreachable/);
+  assert.equal(u.out.dates.length, 0);
+});
+
+test('Direct: the Neon read maps every stored column, is metered, closes its connection, and a failed read is null', function () {
+  const real = hd.ctx.getDashboardNeonConn_;
+  let closed = 0, sql = '';
+  const neonRow = { date: '2026-11-03', dept: 'CSR ', agent: 'Anna' };
+  DC_FIELDS.forEach(function (f, i) { neonRow[f] = i + 1; });
+  hd.ctx.getDashboardNeonConn_ = function () {
+    return {
+      createStatement: function () {
+        return {
+          setQueryTimeout: function () {},
+          executeQuery: function (q) {
+            sql = q;
+            return { next: function () { return true; }, getString: function () { return JSON.stringify([neonRow]); }, close: function () {} };
+          },
+          close: function () {},
+        };
+      },
+      close: function () { closed++; },
+    };
+  };
+  try {
+    const rows = J(hd.call('dcNeonHistoryRows_', '2026-11-03', '2026-11-04'));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].dept, 'CSR', 'trimmed, as the sheet reader trims');
+    DC_FIELDS.forEach(function (f, i) { assert.equal(rows[0][f], i + 1, f); });
+    assert.match(sql, /FROM direct_call_history WHERE call_date BETWEEN '2026-11-03'::date AND '2026-11-04'::date/);
+    assert.equal(closed, 1);
+    hd.ctx.getDashboardNeonConn_ = function () {
+      return { createStatement: function () { throw new Error('boom'); }, close: function () { closed++; } };
+    };
+    assert.equal(hd.call('dcNeonHistoryRows_', '2026-11-03', '2026-11-04'), null);
+    assert.equal(closed, 2, 'closed on failure too');
+    hd.ctx.getDashboardNeonConn_ = function () { return null; };
+    assert.equal(hd.call('dcNeonHistoryRows_', '2026-11-03', '2026-11-04'), null);
+  } finally { hd.ctx.getDashboardNeonConn_ = real; }
+});
+
+test('Direct: the editor wrapper is admin-gated', function () {
+  hd.state.userEmail = 'manager@x.com';
+  hd.state.props.ADMIN_EMAILS = 'admin@x.com';
+  assert.throws(function () { hd.call('runDirectBeforeAfterReport'); });
 });

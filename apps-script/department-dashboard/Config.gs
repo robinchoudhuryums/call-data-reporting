@@ -1112,6 +1112,7 @@ var PROP_REGISTRY_ = Object.freeze({
     // tool — editor-run diagnostic inputs (self-cleared after a clean run)
     DQE_PARITY_FROM: 'tool', DQE_PARITY_TO: 'tool',
     DQE_BEFORE_AFTER_FROM: 'tool', DQE_BEFORE_AFTER_TO: 'tool',   // FO-261-15: runDqeBeforeAfterReport (kept, not self-cleared)
+    DIRECT_BEFORE_AFTER_FROM: 'tool', DIRECT_BEFORE_AFTER_TO: 'tool',   // FO-261-16: runDirectBeforeAfterReport (kept, not self-cleared)
     QCD_PARITY_FROM: 'tool', QCD_PARITY_TO: 'tool',
     INBOUND_QCD_PARITY_FROM: 'tool', INBOUND_QCD_PARITY_TO: 'tool',
     INBOUND_QCD_PARITY_DEPT: 'tool',

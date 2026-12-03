@@ -861,3 +861,267 @@ function directCallSheetFallback_(scope, empty) {
     return empty;
   }
 }
+
+// ── FO-261-16 (owner 2026-12-03): the Direct twin of the backfill's
+// BEFORE / AFTER report (FO-261-15, NeonRead.gs::compareDqeBeforeAfter_). ──
+//
+// The bulk rebuild writes `Direct Call History` with skipNeon, so until
+// backfillDirectCallToNeon() (cdr-import, #26) runs, Neon `direct_call_history`
+// still holds each date's OLD figures. This compares the two -- the rebuilt
+// sheet is AFTER (read by directCallSheetRows_, the report's own fallback
+// reader), Neon is BEFORE -- and logs per date each department's direct-line
+// figures before -> after, the (agent, department) rows added or dropped, and
+// the largest per-agent changes. READ-ONLY, and meaningful only BEFORE that
+// backfill: afterwards Neon matches the sheet and the before is gone. Stored
+// figures are compared as they are -- exception days included.
+var DC_BA_MAX_DAYS_ = 31;
+var DC_BA_TOP_AGENTS_ = 5;
+var DC_BA_FIELDS_ = ['ibIntAnswered', 'ibIntMissedFree', 'ibIntMissedBusy', 'ibIntTalkSec',
+  'ibExtAnswered', 'ibExtMissedFree', 'ibExtMissedBusy', 'ibExtTalkSec',
+  'obIntTotal', 'obIntConnected', 'obIntTalkSec', 'obExtTotal', 'obExtConnected', 'obExtTalkSec'];
+
+/** PURE. The headline figures of a set of rows (the report's own groupings). */
+function dcBaFigures_(rows) {
+  var f = { rows: 0, answered: 0, missedFree: 0, missedBusy: 0, talkSec: 0, obColleague: 0, obOutside: 0 };
+  (rows || []).forEach(function (r) {
+    f.rows++;
+    f.answered += (r.ibIntAnswered || 0) + (r.ibExtAnswered || 0);
+    f.missedFree += (r.ibIntMissedFree || 0) + (r.ibExtMissedFree || 0);
+    f.missedBusy += (r.ibIntMissedBusy || 0) + (r.ibExtMissedBusy || 0);
+    f.talkSec += (r.ibIntTalkSec || 0) + (r.ibExtTalkSec || 0);
+    f.obColleague += r.obIntTotal || 0;   // DO-1: the report's outbound is calls to colleagues
+    f.obOutside += r.obExtTotal || 0;
+  });
+  return f;
+}
+
+/**
+ * PURE. The per-date comparison. `before` = Neon rows, `after` = sheet rows,
+ * both in directCallSheetRows_'s normalized shape. An (agent, department) row
+ * is the unit (B-1: a person in two departments has a row in each); a
+ * duplicate sums and is named. Returns [{ date, status, beforeRows, afterRows,
+ * depts: [{dept, before, after}], added, dropped, top, agentsChanged,
+ * duplicates }], oldest first.
+ */
+function dcBeforeAfterByDate_(before, after, topN) {
+  var byDate = {};
+  var bucket = function (rows, side) {
+    (rows || []).forEach(function (r) {
+      if (!r || !r.date) return;
+      var e = byDate[r.date] || (byDate[r.date] = { before: [], after: [] });
+      e[side].push(r);
+    });
+  };
+  bucket(before, 'before');
+  bucket(after, 'after');
+  return Object.keys(byDate).sort().map(function (date) {
+    var e = byDate[date];
+    var keyed = { before: {}, after: {} }, dup = {};
+    ['before', 'after'].forEach(function (side) {
+      e[side].forEach(function (r) {
+        var k = r.agent + ' (' + r.dept + ')';
+        var cur = keyed[side][k];
+        if (!cur) { keyed[side][k] = { agent: r.agent, dept: r.dept, rows: [r] }; return; }
+        dup[k] = true;
+        cur.rows.push(r);
+      });
+    });
+    var keys = {};
+    Object.keys(keyed.before).forEach(function (k) { keys[k] = true; });
+    Object.keys(keyed.after).forEach(function (k) { keys[k] = true; });
+    var added = [], dropped = [], changes = [], same = true;
+    Object.keys(keys).sort().forEach(function (k) {
+      var b = keyed.before[k], a = keyed.after[k];
+      if (!b) added.push(k);
+      if (!a) dropped.push(k);
+      var fb = dcBaFigures_(b ? b.rows : []), fa = dcBaFigures_(a ? a.rows : []);
+      // Every stored column counts toward "changed", not only the headline ones.
+      var sum = function (x, f) { return (x ? x.rows : []).reduce(function (s, r) { return s + (r[f] || 0); }, 0); };
+      var anyCol = DC_BA_FIELDS_.some(function (f) { return sum(b, f) !== sum(a, f); });
+      if (!b || !a || anyCol) same = false;
+      var d = { answered: fa.answered - fb.answered, missedFree: fa.missedFree - fb.missedFree,
+                missedBusy: fa.missedBusy - fb.missedBusy, talkSec: fa.talkSec - fb.talkSec,
+                obColleague: fa.obColleague - fb.obColleague, obOutside: fa.obOutside - fb.obOutside };
+      var weight = Math.abs(d.answered) + Math.abs(d.missedFree) + Math.abs(d.missedBusy)
+        + Math.abs(d.obColleague) + Math.abs(d.obOutside);
+      if (weight || d.talkSec) changes.push({ key: k, d: d, weight: weight });
+    });
+    changes.sort(function (x, y) {
+      return (y.weight - x.weight) || (Math.abs(y.d.talkSec) - Math.abs(x.d.talkSec)) || (x.key < y.key ? -1 : 1);
+    });
+    var deptRows = {};
+    ['before', 'after'].forEach(function (side) {
+      e[side].forEach(function (r) {
+        var x = deptRows[r.dept] || (deptRows[r.dept] = { before: [], after: [] });
+        x[side].push(r);
+      });
+    });
+    var depts = Object.keys(deptRows).sort().map(function (dept) {
+      return { dept: dept, before: dcBaFigures_(deptRows[dept].before), after: dcBaFigures_(deptRows[dept].after) };
+    });
+    var status = !e.before.length ? 'new' : (!e.after.length ? 'gone' : (same ? 'same' : 'changed'));
+    return { date: date, status: status, beforeRows: e.before.length, afterRows: e.after.length,
+             depts: depts, added: added, dropped: dropped, top: changes.slice(0, topN || DC_BA_TOP_AGENTS_),
+             agentsChanged: changes.length, duplicates: Object.keys(dup).sort() };
+  });
+}
+
+/** PURE. One department's line. The answer rate is the report's: busy misses out. */
+function dcBaDeptLine_(x) {
+  var b = x.before, a = x.after;
+  var signed = function (n, asTime) {
+    if (!n) return asTime ? '0:00:00' : '0';
+    return (n > 0 ? '+' : '-') + (asTime ? formatSecondsHms_(Math.abs(n)) : String(Math.abs(n)));
+  };
+  var pair = function (label, bv, av, asTime) {
+    var f = asTime ? formatSecondsHms_ : String;
+    return label + ' ' + f(bv) + ' -> ' + f(av) + (av !== bv ? ' (' + signed(av - bv, asTime) + ')' : '');
+  };
+  var rate = function (f) { var r = directCallAnswerRate_(f.answered, f.missedFree); return r == null ? '--' : r.toFixed(1) + '%'; };
+  return x.dept + ': ' + pair('answered', b.answered, a.answered) + ' | ' + pair('missed', b.missedFree, a.missedFree)
+    + ' | ' + pair('missed while busy', b.missedBusy, a.missedBusy) + ' | ' + pair('talk', b.talkSec, a.talkSec, true)
+    + ' | answer rate ' + rate(b) + ' -> ' + rate(a)
+    + ' | ' + pair('calls to colleagues', b.obColleague, a.obColleague)
+    + ' | ' + pair('calls to outside numbers', b.obOutside, a.obOutside)
+    + (b.rows !== a.rows ? ' | agent rows ' + b.rows + ' -> ' + a.rows : '');
+}
+
+/**
+ * Neon's `direct_call_history` rows for [from, to] in directCallSheetRows_'s
+ * shape, or null when Neon is unreachable or the read fails.
+ */
+function dcNeonHistoryRows_(from, to) {
+  var conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
+  if (!conn) return null;
+  try {
+    var stmt = conn.createStatement();
+    try { stmt.setQueryTimeout(60); } catch (eT) { /* best-effort bound */ }
+    var rs = stmt.executeQuery("SELECT COALESCE(json_agg(json_build_object("
+      + "'date', call_date::text, 'dept', department, 'agent', agent_name, "
+      + "'ibIntAnswered', ib_int_answered, 'ibIntMissedFree', ib_int_missed_free, "
+      + "'ibIntMissedBusy', ib_int_missed_busy, 'ibIntTalkSec', ib_int_talk_sec, "
+      + "'ibExtAnswered', ib_ext_answered, 'ibExtMissedFree', ib_ext_missed_free, "
+      + "'ibExtMissedBusy', ib_ext_missed_busy, 'ibExtTalkSec', ib_ext_talk_sec, "
+      + "'obIntTotal', ob_int_total, 'obIntConnected', ob_int_connected, 'obIntTalkSec', ob_int_talk_sec, "
+      + "'obExtTotal', ob_ext_total, 'obExtConnected', ob_ext_connected, 'obExtTalkSec', ob_ext_talk_sec"
+      + ")), '[]')::text AS j FROM direct_call_history "
+      + "WHERE call_date BETWEEN '" + from + "'::date AND '" + to + "'::date");
+    var json = rs.next() ? rs.getString('j') : null;
+    if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'direct-before-after');
+    rs.close(); stmt.close();
+    if (json == null) return null;
+    return JSON.parse(json).map(function (r) {
+      var o = { date: String(r.date || ''), dept: String(r.dept || '').trim(), agent: String(r.agent || '').trim() };
+      DC_BA_FIELDS_.forEach(function (f) { o[f] = Number(r[f]) || 0; });
+      return o;
+    });
+  } catch (e) {
+    Logger.log('dcNeonHistoryRows_: the Neon read failed: ' + (e && e.message ? e.message : e));
+    return null;
+  } finally {
+    try { conn.close(); } catch (ce) {}
+  }
+}
+
+/**
+ * The report. Window from DIRECT_BEFORE_AFTER_FROM / DIRECT_BEFORE_AFTER_TO
+ * (no default). Logs, and returns a structured verdict.
+ */
+function compareDirectBeforeAfter_() {
+  var props = PropertiesService.getScriptProperties();
+  var from = String(props.getProperty('DIRECT_BEFORE_AFTER_FROM') || '').trim();
+  var to = String(props.getProperty('DIRECT_BEFORE_AFTER_TO') || '').trim();
+  var verdict = function (o) {
+    var v = { from: from, to: to, ok: false, dates: [], changed: 0, same: 0, newDates: 0, goneDates: 0, error: '' };
+    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) v[k] = o[k];
+    return v;
+  };
+  Logger.log('=== Direct calls before/after (re-import backfill)  %s .. %s ===', from || '?', to || '?');
+  Logger.log('BEFORE = Neon direct_call_history (the figures the Direct Calls report showed); AFTER = '
+    + 'the rebuilt Direct Call History sheet. Run this AFTER the bulk rebuild and BEFORE '
+    + 'backfillDirectCallToNeon() (cdr-import) -- that backfill overwrites Neon with the sheet, and '
+    + 'then the before is gone. Read-only: nothing is written.');
+  if (!isIsoDate_(from) || !isIsoDate_(to) || from > to) {
+    Logger.log('Set the Script Properties DIRECT_BEFORE_AFTER_FROM and DIRECT_BEFORE_AFTER_TO to the '
+      + 'rebuilt dates (YYYY-MM-DD, from <= to), then run again.');
+    return verdict({ error: 'DIRECT_BEFORE_AFTER_FROM / _TO missing or invalid' });
+  }
+  var span = Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10))
+    - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / 86400000) + 1;
+  if (span > DC_BA_MAX_DAYS_) {
+    Logger.log('The window is %s days; this report takes at most %s per run (one batch). '
+      + 'Narrow DIRECT_BEFORE_AFTER_FROM / _TO and run once per batch.', span, DC_BA_MAX_DAYS_);
+    return verdict({ error: 'window over ' + DC_BA_MAX_DAYS_ + ' days' });
+  }
+  var sheet = directCallSheetRows_(from, to);
+  if (!sheet) {
+    Logger.log('The Direct Call History sheet is missing or empty -- there is no AFTER to compare.');
+    return verdict({ error: 'Direct Call History sheet missing or empty' });
+  }
+  var before = dcNeonHistoryRows_(from, to);
+  if (!before) {
+    Logger.log('Neon is unreachable, not configured on this project, or the read failed -- there is '
+      + 'no BEFORE to compare. Nothing was concluded.');
+    return verdict({ error: 'Neon unreachable -- no before' });
+  }
+  var dates = dcBeforeAfterByDate_(before, sheet.rows, DC_BA_TOP_AGENTS_);
+  Logger.log('rows: before (Neon) %s | after (sheet) %s | dates with rows on either side: %s',
+    before.length, sheet.rows.length, dates.length);
+  var count = { changed: 0, same: 0, 'new': 0, gone: 0 };
+  dates.forEach(function (x) {
+    count[x.status]++;
+    if (x.status === 'same') { Logger.log('%s  no change (%s rows)', x.date, x.afterRows); return; }
+    if (x.status === 'new') {
+      Logger.log('%s  NEW in the rebuild: %s sheet rows, none in Neon -- nothing to compare it with.',
+        x.date, x.afterRows);
+    } else if (x.status === 'gone') {
+      Logger.log('%s  the rebuilt sheet has NO rows for this date; Neon still holds %s. Check the rebuild '
+        + 'before the backfill -- it would not remove them.', x.date, x.beforeRows);
+    } else {
+      Logger.log('%s  CHANGED: rows %s -> %s; %s agent row(s) with different figures', x.date,
+        x.beforeRows, x.afterRows, x.agentsChanged);
+    }
+    x.depts.forEach(function (dx) { Logger.log('   %s', dcBaDeptLine_(dx)); });
+    if (x.added.length) Logger.log('   agent rows ADDED by the rebuild: %s', x.added.join(', '));
+    if (x.dropped.length) Logger.log('   agent rows DROPPED by the rebuild: %s', x.dropped.join(', '));
+    if (x.duplicates.length) {
+      Logger.log('   DUPLICATE rows for one agent and department (summed here): %s', x.duplicates.join(', '));
+    }
+    if (x.status === 'changed' && x.top.length) {
+      Logger.log('   largest per-agent changes:');
+      x.top.forEach(function (c) {
+        var s = function (n, t) {
+          if (!n) return t ? '0:00:00' : '0';
+          return (n > 0 ? '+' : '-') + (t ? formatSecondsHms_(Math.abs(n)) : String(Math.abs(n)));
+        };
+        Logger.log('     %s: answered %s, missed %s, missed while busy %s, talk %s, to colleagues %s, to outside %s',
+          c.key, s(c.d.answered), s(c.d.missedFree), s(c.d.missedBusy), s(c.d.talkSec, true),
+          s(c.d.obColleague), s(c.d.obOutside));
+      });
+    }
+  });
+  Logger.log('=== %s date(s) changed, %s unchanged, %s new, %s missing from the rebuild ===',
+    count.changed, count.same, count['new'], count.gone);
+  if (dates.length && !count.changed && !count['new'] && !count.gone) {
+    Logger.log('Neon already matches the sheet on every date. Either the rebuild changed nothing here, '
+      + 'or backfillDirectCallToNeon() has ALREADY run over these dates -- then the before is gone '
+      + 'and this report cannot show it.');
+  }
+  return verdict({ ok: true, changed: count.changed, same: count.same, newDates: count['new'],
+                   goneDates: count.gone,
+                   dates: dates.map(function (x) {
+                     return { date: x.date, status: x.status, beforeRows: x.beforeRows, afterRows: x.afterRows,
+                              depts: x.depts, added: x.added, dropped: x.dropped, top: x.top };
+                   }) });
+}
+
+/**
+ * Editor-run wrapper (the picker hides `_` names). Set DIRECT_BEFORE_AFTER_FROM
+ * / _TO to the rebuilt dates, run AFTER the bulk rebuild and BEFORE
+ * backfillDirectCallToNeon() (cdr-import), read the Execution log. The window
+ * is kept for a re-run (not self-cleared), like runDqeBeforeAfterReport.
+ */
+function runDirectBeforeAfterReport() {
+  assertAdmin_();   // editor-run, but the bare name is RPC-reachable
+  return compareDirectBeforeAfter_();
+}

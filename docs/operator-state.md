@@ -717,7 +717,15 @@ When something looks wrong, before assuming a code bug, check:
     the Neon mirror DEFERRED (`skipNeon`), exactly like DQE. **After a bulk
     rebuild, run `backfillDirectCallToNeon()` from the CDR Import editor** to
     mirror those dates to `direct_call_history` (`ON CONFLICT DO UPDATE`); the
-    bulk-complete alert reminds you. Tunable Script Properties (cdr-import):
+    bulk-complete alert reminds you. **Before it, see what changed (FO-261-16):**
+    set the DASHBOARD Script Properties `DIRECT_BEFORE_AFTER_FROM` / `_TO` to
+    the rebuilt dates (at most 31 days) and run `runDirectBeforeAfterReport`
+    (dashboard editor, admin, read-only) -- per date, each department's
+    answered / missed / missed while busy / talk / answer rate and calls to
+    colleagues / outside numbers before -> after, the (agent, department) rows
+    added or dropped, and the five largest per-agent changes. It must run
+    before the backfill; afterwards Neon matches the sheet and the before is
+    gone. The DQE twin is `runDqeBeforeAfterReport` (#56). Tunable Script Properties (cdr-import):
     `DIRECT_UPSERT_RESUME` (resume index; clear to re-run from the top) and
     `DIRECT_UPSERT_SINCE` (YYYY-MM-DD date floor, so you mirror only the
     recently-rebuilt dates). Idempotent (re-run safe); reuses the same `NEON_*`
@@ -2313,9 +2321,11 @@ When something looks wrong, before assuming a code bug, check:
     the rebuild has NO rows for is flagged (fix it before the upsert). It
     MUST run before the upsert -- afterwards Neon matches the sheet and the
     before is gone (every date then reads "no change", and the log says so).
-    The window is kept for a re-run. Then `backfillDQEHistoryUpsert()`
-    (cdr-report) and `backfillDirectCallToNeon` (#26) bring the Neon copies
-    level. **Where the gains are (2026-12-02):** the per-agent numbers change
+    The window is kept for a re-run. Its Direct twin,
+    `runDirectBeforeAfterReport` (`DIRECT_BEFORE_AFTER_FROM` / `_TO`, #26),
+    does the same for `Direct Call History` before `backfillDirectCallToNeon`.
+    Then `backfillDQEHistoryUpsert()` (cdr-report) and
+    `backfillDirectCallToNeon` (#26) bring the Neon copies level. **Where the gains are (2026-12-02):** the per-agent numbers change
     most before 2026-03-09 (the old pipeline) and before mid-September 2026
     (no per-queue split, col AI, #40; the CSR family's earlier start, R49,
     2026-09-16); TT-1 measured 1 of 615 answered calls (FO-261-2), so it is no
