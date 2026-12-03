@@ -360,6 +360,14 @@ tests/
                               audit, which must all agree -- abandoned
                               columns, sentinel, two-queue call, a stray
                               sorted first),
+                              dqe-before-after (FO-261-15: the re-import
+                              backfill's per-date before/after report --
+                              department totals, added / dropped agents, the
+                              largest changes, new / gone dates, the window and
+                              reachability refusals, read-only; FO-261-16: its
+                              Direct twin over Direct Call History vs Neon
+                              direct_call_history, per (agent, department) row,
+                              incl. the Neon read's column mapping),
                               config-neon-c3, parity-gate (ST3: parityGate_,
                               the one verdict every key-by-key flip gate
                               reaches -- duplicates, `compared`, empty =

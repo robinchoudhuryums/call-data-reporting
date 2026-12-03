@@ -202,7 +202,7 @@ function computeMtdViolations_(dept, values, ssTZ, qOpts, dates, anchorIso) {
  * subtotals and the grand total are summed from the range-scoped
  * queueBreakdown rows. Depts with zero activity in the range are omitted.
  *
- * getQcdAllDepartments({ from, to }) -> { meta, dateLabel, depts:[{dept,
+ * getQcdAllDepartments({ from, to, includeExceptionDays? }) -> { meta, dateLabel, depts:[{dept,
  *   totals, queues:[...]}], grandTotals }
  */
 function getQcdAllDepartments(req) {
@@ -220,6 +220,11 @@ function getQcdAllDepartments(req) {
   }
   if (from > to) throw new Error('from must be on or before to.');
   assertReportRangeCap_(from, to);   // SEC-1
+  // FO-261-13 (#81): an admin may include exception days, as on every other
+  // report. The cache key already carries exceptionDaysTag_(), whose 'i'
+  // marks the included form, so the two never share a blob. The subscriber
+  // email reaches qcdAllDeptCachedData_ without this, so it always leaves them out.
+  setExceptionIncludeFromReq_(req);
 
   const tRpc = Date.now();
   const res = qcdAllDeptCachedData_(from, to);
@@ -520,6 +525,10 @@ function computeQcdAllDepartments_(from, to) {
     depts.push({
       dept: dept,
       parent: parentMap[dept] || null,   // #3: client nests children under this
+      // FO-261-13 (#81): the ONE-department exception days this section's
+      // figures leave out (days naming this dept; an all-department day is in
+      // meta.exceptionDays and applies to every section). Absent when none.
+      exceptionDays: qcdAllExceptionDays_(from, to, dept),
       totals: {
         totalCalls:      dTotal,
         totalAnswered:   dAns,
@@ -620,6 +629,10 @@ function computeQcdAllDepartments_(from, to) {
     priorTotalCalls: pTotal, priorAnswered: pAns, priorAbandoned: pAbnd,
     priorAbandonedPct: pTotal > 0 ? (pAbnd / pTotal) * 100 : 0,
     priorWorkdays: countWorkingDays_(priorFrom, priorTo),
+    // FO-261-13 (#81): the band's two windows (month to date + the whole
+    // prior month) leave exception days out too -- often days the report's
+    // own window does not reach, so they are named here, apart from meta's.
+    exceptionDays: qcdAllExceptionDays_(priorFrom, to, null),
   };
 
   timing.totalMs = Date.now() - t0;
@@ -643,7 +656,11 @@ function computeQcdAllDepartments_(from, to) {
                    partial: budgetHit || undefined,
                    partialDeptsSkipped: budgetHit ? deptsSkipped : undefined,
                    partialDeptsMapped: budgetHit ? mapped : undefined,
-                   partialBudgetMs: budgetHit ? budgetMs : undefined },
+                   partialBudgetMs: budgetHit ? budgetMs : undefined,
+                   // FO-261-13 (#81): every exception day left out of [from, to]
+                   // -- a one-department day named with its departments, as the
+                   // subscriber email names it. Absent when none (or included).
+                   exceptionDays: qcdAllExceptionDays_(from, to, null) },
     dateLabel:   dateLabel,
     depts:       depts,
     grandTotals: grandTotals,
@@ -651,6 +668,25 @@ function computeQcdAllDepartments_(from, to) {
   };
 
   return data;
+}
+
+/**
+ * FO-261-13 (#81): the exception-day list for the all-department report --
+ * `dept` null = every day left out of [from, to] (a one-department day named
+ * with its departments, the withScoped form the subscriber email uses), else
+ * only the one-department days naming `dept` (the section's own mark). undefined
+ * when there are none or an admin included them, so a payload with no
+ * exception day is what it was.
+ */
+function qcdAllExceptionDays_(from, to, dept) {
+  if (dept == null) {
+    return (typeof exceptionDaysNoteFor_ === 'function') ? exceptionDaysNoteFor_(from, to, null, true) : undefined;
+  }
+  let days;
+  try { days = exceptionDaysInRange_(from, to, dept); } catch (e) { return undefined; }
+  const own = days.filter(function (d) { return d.depts && d.depts.length; })
+    .map(function (d) { return { date: d.date, reason: d.reason }; });
+  return own.length ? own : undefined;
 }
 
 /**

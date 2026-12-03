@@ -811,6 +811,267 @@ function runDqeParityCheck() {
   return v;
 }
 
+// ── FO-261-15 (owner 2026-12-03): the re-import backfill's BEFORE / AFTER ──
+//
+// The bulk rebuild (#56, SPL-1) rewrites `DQE Historical Data` with skipNeon,
+// so until backfillDQEHistoryUpsert() (cdr-report) runs, Neon `dqe_history`
+// still holds each date's OLD figures. This compares the two -- the rebuilt
+// sheet is AFTER, Neon is BEFORE -- and logs, per date: each department's
+// totals before -> after (rung, answered, missed, talk, answer rate), the
+// agents the rebuild added or dropped, and the largest per-agent changes.
+// READ-ONLY (no sheet, Neon or property write) and meaningful only BEFORE the
+// upsert: once it has run, Neon matches the sheet and the before is gone.
+// runDqeParityCheck answers "does Neon match?"; this answers "what did the
+// rebuild change, day by day?".
+var DQE_BA_MAX_DAYS_ = 31;      // one batch's window; the log stays readable
+var DQE_BA_TOP_AGENTS_ = 5;     // per-agent changes listed per date
+var DQE_BA_NO_DEPT_ = '(on no roster)';
+
+/** PURE. One department-day's figures from DQE rows (sentinels already out). */
+function dqeBaTotals_(rows) {
+  var t = { rows: 0, rung: 0, answered: 0, missed: 0, talkSec: 0 };
+  (rows || []).forEach(function (r) {
+    t.rows++;
+    t.rung += Number(r.totalRung) || 0;
+    t.answered += Number(r.totalAnswered) || 0;
+    t.missed += Number(r.totalMissed) || 0;
+    t.talkSec += Number(r.tttSec) || 0;
+  });
+  return t;
+}
+
+/** PURE. "+5" / "-3" / "0" ; talk as a signed H:MM:SS. */
+function dqeBaSigned_(n, asTime) {
+  if (!n) return asTime ? '0:00:00' : '0';
+  return (n > 0 ? '+' : '-') + (asTime ? formatSecondsHms_(Math.abs(n)) : String(Math.abs(n)));
+}
+
+/** PURE. True when an agent name is an INV-23 queue sentinel, not a person. */
+function dqeBaIsSentinel_(agent) {
+  return /^A_Q_/.test(String(agent || '')) || agent === 'Backup CSR';
+}
+
+/**
+ * PURE (given the rows and a name -> [dept] map). The per-date comparison.
+ * `before` = Neon rows, `after` = sheet rows, both DAL-shaped. Returns
+ * [{ date, status: 'changed'|'same'|'new'|'gone', beforeRows, afterRows,
+ *    sentinelsBefore, sentinelsAfter, depts: [{dept, before, after}],
+ *    added: [name], dropped: [name], top: [{agent, depts, d: {...}}],
+ *    duplicates: [name] }], oldest first.
+ */
+function dqeBeforeAfterByDate_(before, after, deptsByAgent, topN) {
+  var byDate = {};
+  var bucket = function (rows, side) {
+    (rows || []).forEach(function (r) {
+      var d = r && r.dateIso;
+      if (!d) return;
+      var e = byDate[d] || (byDate[d] = { before: [], after: [] });
+      e[side].push(r);
+    });
+  };
+  bucket(before, 'before');
+  bucket(after, 'after');
+  var deptsOf = function (name) {
+    var ds = deptsByAgent && deptsByAgent[name];
+    return (ds && ds.length) ? ds : [DQE_BA_NO_DEPT_];
+  };
+  var figs = function (r) {
+    return { rung: Number(r.totalRung) || 0, answered: Number(r.totalAnswered) || 0,
+             missed: Number(r.totalMissed) || 0, talkSec: Number(r.tttSec) || 0 };
+  };
+  return Object.keys(byDate).sort().map(function (date) {
+    var e = byDate[date];
+    var people = { before: [], after: [] }, sentinels = { before: 0, after: 0 };
+    ['before', 'after'].forEach(function (side) {
+      e[side].forEach(function (r) {
+        if (dqeBaIsSentinel_(r.agent)) sentinels[side]++;
+        else people[side].push(r);
+      });
+    });
+    // Per agent (a duplicate sheet row SUMS, as every sheet reader sums it --
+    // and is named, since the upsert would collapse it).
+    var agentMap = { before: {}, after: {} }, dup = {};
+    ['before', 'after'].forEach(function (side) {
+      people[side].forEach(function (r) {
+        var cur = agentMap[side][r.agent];
+        var f = figs(r);
+        if (cur) {
+          dup[r.agent] = true;
+          cur.rung += f.rung; cur.answered += f.answered; cur.missed += f.missed; cur.talkSec += f.talkSec;
+        } else agentMap[side][r.agent] = f;
+      });
+    });
+    var names = {};
+    Object.keys(agentMap.before).forEach(function (n) { names[n] = true; });
+    Object.keys(agentMap.after).forEach(function (n) { names[n] = true; });
+    var added = [], dropped = [], changes = [];
+    var zero = { rung: 0, answered: 0, missed: 0, talkSec: 0 };
+    Object.keys(names).sort().forEach(function (n) {
+      var b = agentMap.before[n], a = agentMap.after[n];
+      if (!b) added.push(n);
+      if (!a) dropped.push(n);
+      b = b || zero; a = a || zero;
+      var d = { rung: a.rung - b.rung, answered: a.answered - b.answered,
+                missed: a.missed - b.missed, talkSec: a.talkSec - b.talkSec };
+      var weight = Math.abs(d.rung) + Math.abs(d.answered) + Math.abs(d.missed);
+      if (weight || d.talkSec) changes.push({ agent: n, depts: deptsOf(n), d: d, weight: weight, before: b, after: a });
+    });
+    changes.sort(function (x, y) {
+      return (y.weight - x.weight) || (Math.abs(y.d.talkSec) - Math.abs(x.d.talkSec)) || (x.agent < y.agent ? -1 : 1);
+    });
+    // Department totals: an agent on two rosters counts in both, as each
+    // department's own view counts them.
+    var deptRows = {};
+    ['before', 'after'].forEach(function (side) {
+      people[side].forEach(function (r) {
+        deptsOf(r.agent).forEach(function (dept) {
+          var x = deptRows[dept] || (deptRows[dept] = { before: [], after: [] });
+          x[side].push(r);
+        });
+      });
+    });
+    var depts = Object.keys(deptRows).sort(function (x, y) {
+      if (x === DQE_BA_NO_DEPT_) return 1;
+      if (y === DQE_BA_NO_DEPT_) return -1;
+      return x < y ? -1 : (x > y ? 1 : 0);
+    }).map(function (dept) {
+      return { dept: dept, before: dqeBaTotals_(deptRows[dept].before), after: dqeBaTotals_(deptRows[dept].after) };
+    });
+    var status = !e.before.length ? 'new' : (!e.after.length ? 'gone'
+      : ((changes.length || added.length || dropped.length || sentinels.before !== sentinels.after) ? 'changed' : 'same'));
+    return { date: date, status: status, beforeRows: e.before.length, afterRows: e.after.length,
+             sentinelsBefore: sentinels.before, sentinelsAfter: sentinels.after,
+             depts: depts, added: added, dropped: dropped,
+             top: changes.slice(0, topN || DQE_BA_TOP_AGENTS_), agentsChanged: changes.length,
+             duplicates: Object.keys(dup).sort() };
+  });
+}
+
+/** PURE. One department's line: "rung 410 -> 415 (+5) ...". */
+function dqeBaDeptLine_(x) {
+  var b = x.before, a = x.after;
+  var pair = function (label, bv, av, asTime) {
+    var f = asTime ? formatSecondsHms_ : String;
+    return label + ' ' + f(bv) + ' -> ' + f(av) + (av !== bv ? ' (' + dqeBaSigned_(av - bv, asTime) + ')' : '');
+  };
+  var rb = answerRatePct_(b.answered, b.missed, b.rung), ra = answerRatePct_(a.answered, a.missed, a.rung);
+  var dr = Math.round((ra - rb) * 10) / 10;
+  return x.dept + ': ' + pair('rung', b.rung, a.rung) + ' | ' + pair('answered', b.answered, a.answered)
+    + ' | ' + pair('missed', b.missed, a.missed) + ' | ' + pair('talk', b.talkSec, a.talkSec, true)
+    + ' | answer rate ' + rb.toFixed(1) + '% -> ' + ra.toFixed(1) + '%'
+    + (dr ? ' (' + (dr > 0 ? '+' : '') + dr.toFixed(1) + ' pts)' : '')
+    + (b.rows !== a.rows ? ' | agents ' + b.rows + ' -> ' + a.rows : '');
+}
+
+/**
+ * The report. Window from DQE_BEFORE_AFTER_FROM / DQE_BEFORE_AFTER_TO
+ * (no default: a stale range would compare the wrong dates). Logs, and
+ * returns a structured verdict like compareDqeSources_.
+ */
+function compareDqeBeforeAfter_() {
+  var props = PropertiesService.getScriptProperties();
+  var from = String(props.getProperty('DQE_BEFORE_AFTER_FROM') || '').trim();
+  var to = String(props.getProperty('DQE_BEFORE_AFTER_TO') || '').trim();
+  var verdict = function (o) {
+    var v = { from: from, to: to, ok: false, dates: [], changed: 0, same: 0, newDates: 0, goneDates: 0, error: '' };
+    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) v[k] = o[k];
+    return v;
+  };
+  Logger.log('=== DQE before/after (re-import backfill)  %s .. %s ===', from || '?', to || '?');
+  Logger.log('BEFORE = Neon dqe_history (the figures the dashboard showed); AFTER = the rebuilt '
+    + 'DQE Historical Data sheet. Run this AFTER the bulk rebuild and BEFORE '
+    + 'backfillDQEHistoryUpsert() (cdr-report) -- the upsert overwrites Neon with the sheet, '
+    + 'and then the before is gone. Read-only: nothing is written.');
+  if (!isIsoDate_(from) || !isIsoDate_(to) || from > to) {
+    Logger.log('Set the Script Properties DQE_BEFORE_AFTER_FROM and DQE_BEFORE_AFTER_TO to the '
+      + 'rebuilt dates (YYYY-MM-DD, from <= to), then run again.');
+    return verdict({ error: 'DQE_BEFORE_AFTER_FROM / _TO missing or invalid' });
+  }
+  var span = Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10))
+    - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / 86400000) + 1;
+  if (span > DQE_BA_MAX_DAYS_) {
+    Logger.log('The window is %s days; this report takes at most %s per run (one batch). '
+      + 'Narrow DQE_BEFORE_AFTER_FROM / _TO and run once per batch.', span, DQE_BA_MAX_DAYS_);
+    return verdict({ error: 'window over ' + DQE_BA_MAX_DAYS_ + ' days' });
+  }
+  var after = sheetFetchDqeRows_(from, to, {});
+  var before = neonFetchDqeRows_(from, to, {});
+  if (!before || !before._neonReachable) {
+    Logger.log('Neon is unreachable or not configured on this project (NEON_* Script Properties, '
+      + 'the script.external_request scope) -- there is no BEFORE to compare. Nothing was concluded.');
+    return verdict({ error: 'Neon unreachable -- no before' });
+  }
+  var deptsByAgent = {};
+  try { deptsByAgent = buildDeptsByAgent_(); } catch (eR) {
+    Logger.log('Roster unreadable (%s) -- every agent is listed under %s.', eR, DQE_BA_NO_DEPT_);
+  }
+  var dates = dqeBeforeAfterByDate_(before, after, deptsByAgent, DQE_BA_TOP_AGENTS_);
+  Logger.log('rows: before (Neon) %s | after (sheet) %s | dates with rows on either side: %s',
+    before.length, after.length, dates.length);
+  var count = { changed: 0, same: 0, 'new': 0, gone: 0 };
+  dates.forEach(function (x) {
+    count[x.status]++;
+    if (x.status === 'same') { Logger.log('%s  no change (%s rows)', x.date, x.afterRows); return; }
+    if (x.status === 'new') {
+      Logger.log('%s  NEW in the rebuild: %s sheet rows, none in Neon -- nothing to compare it with '
+        + '(the dashboard had no figures for this date).', x.date, x.afterRows);
+    } else if (x.status === 'gone') {
+      Logger.log('%s  the rebuilt sheet has NO rows for this date; Neon still holds %s. Check the '
+        + 'rebuild before the upsert -- the upsert would not remove them, and the sheet readers '
+        + 'would now show nothing.', x.date, x.beforeRows);
+    } else {
+      Logger.log('%s  CHANGED: rows %s -> %s; %s agent(s) with different figures', x.date,
+        x.beforeRows, x.afterRows, x.agentsChanged);
+    }
+    x.depts.forEach(function (dx) { Logger.log('   %s', dqeBaDeptLine_(dx)); });
+    if (x.added.length) Logger.log('   agents ADDED by the rebuild: %s', x.added.join(', '));
+    if (x.dropped.length) Logger.log('   agents DROPPED by the rebuild: %s', x.dropped.join(', '));
+    if (x.sentinelsBefore !== x.sentinelsAfter) {
+      Logger.log('   queue-only rows (INV-23): %s -> %s', x.sentinelsBefore, x.sentinelsAfter);
+    }
+    if (x.duplicates.length) {
+      Logger.log('   DUPLICATE rows for one agent (summed here, as the sheet readers sum them): %s '
+        + '-- merge them first (previewDqeDuplicateMerge, cdr-report, Operator State #56).',
+        x.duplicates.join(', '));
+    }
+    if (x.status === 'changed' && x.top.length) {
+      Logger.log('   largest per-agent changes:');
+      x.top.forEach(function (c) {
+        Logger.log('     %s (%s): rung %s, answered %s, missed %s, talk %s', c.agent, c.depts.join(', '),
+          dqeBaSigned_(c.d.rung), dqeBaSigned_(c.d.answered), dqeBaSigned_(c.d.missed),
+          dqeBaSigned_(c.d.talkSec, true));
+      });
+    }
+  });
+  Logger.log('=== %s date(s) changed, %s unchanged, %s new, %s missing from the rebuild ===',
+    count.changed, count.same, count['new'], count.gone);
+  if (dates.length && !count.changed && !count['new'] && !count.gone) {
+    Logger.log('Neon already matches the sheet on every date. Either the rebuild changed nothing here, '
+      + 'or backfillDQEHistoryUpsert() has ALREADY run over these dates -- then the before is gone '
+      + 'and this report cannot show it.');
+  }
+  return verdict({ ok: true, changed: count.changed, same: count.same, newDates: count['new'],
+                   goneDates: count.gone,
+                   dates: dates.map(function (x) {
+                     return { date: x.date, status: x.status, beforeRows: x.beforeRows, afterRows: x.afterRows,
+                              depts: x.depts, added: x.added, dropped: x.dropped, top: x.top.map(function (c) {
+                                return { agent: c.agent, depts: c.depts, d: c.d };
+                              }) };
+                   }) });
+}
+
+/**
+ * Editor-run wrapper (the picker hides `_` names). Set DQE_BEFORE_AFTER_FROM
+ * / _TO to the rebuilt dates, run AFTER the bulk rebuild and BEFORE
+ * backfillDQEHistoryUpsert(), read the Execution log. The window is kept
+ * (not self-cleared): it is the same batch the upsert is about to cover, and a
+ * re-run after fixing a rebuild should compare the same dates.
+ */
+function runDqeBeforeAfterReport() {
+  assertAdmin_();   // editor-run, but the bare name is RPC-reachable
+  return compareDqeBeforeAfter_();
+}
+
 /**
  * Lightweight read-timing log for the F1 cutover readers. Emits one line
  * to the Execution log / Cloud Logging per DQE read so you can compare

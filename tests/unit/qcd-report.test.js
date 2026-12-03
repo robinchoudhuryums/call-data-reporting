@@ -993,3 +993,73 @@ test('RUN-3: a Neon fetch that FAILS on every read stays in the projection (noth
   assert.equal(data.meta.partial, true, 'each department pays the failed fetches again, so the budget still stops the run');
   assert.equal(data.depts.length, 1, 'the second department (180 s more) is not started -- discounting the failed fetches would start it');
 });
+
+// ── FO-261-13 (#81): the all-department queue report NAMES the exception days
+// it leaves out (meta, per section, and the band's wider month windows), and an
+// admin's include switch reaches it. A payload with no exception day is what
+// it was -- no key at all, so the cached blob is byte-identical.
+function fo13Install_(days) {
+  h.ctx.computeQcdAllDepartments_ = REAL_ALLDEPT_;
+  install(rosterGrid({ Alpha: ['Anna, 201'], Beta: ['Bob, 202'] }),
+          [dcRow('Alpha', 'A_Q_Alpha'), dcRow('Beta', 'A_Q_Beta')],
+          [qcdRow('2026-06-02', 'A_Q_Alpha', 30, 30, 0, 0),
+           qcdRow('2026-06-10', 'A_Q_Alpha', 80, 70, 10, 1),
+           qcdRow('2026-06-10', 'A_Q_Beta', 40, 35, 5, 0),
+           qcdRow('2026-06-11', 'A_Q_Alpha', 20, 20, 0, 0),
+           qcdRow('2026-06-11', 'A_Q_Beta', 10, 10, 0, 0)]);
+  if (days) h.state.cache.set('excDays:v1', JSON.stringify(days));
+}
+const fo13Dept_ = function (data, name) { return data.depts.filter(function (d) { return d.dept === name; })[0]; };
+
+test('FO-261-13: no exception day -> no exceptionDays key anywhere in the payload', function () {
+  fo13Install_(null);
+  const data = h.call('computeQcdAllDepartments_', '2026-06-10', '2026-06-11');
+  assert.doesNotMatch(JSON.stringify(data), /exceptionDays/);
+  assert.equal(data.grandTotals.totalCalls, 150);
+});
+
+test('FO-261-13: an all-department day is left out and named once, in meta (not on every section)', function () {
+  fo13Install_([{ date: '2026-06-10', depts: [], reason: '8x8 outage' }]);
+  const data = JSON.parse(JSON.stringify(h.call('computeQcdAllDepartments_', '2026-06-10', '2026-06-11')));
+  assert.deepEqual(data.meta.exceptionDays, [{ date: '2026-06-10', reason: '8x8 outage' }]);
+  assert.equal(data.grandTotals.totalCalls, 30, 'only 06-11 counts');
+  data.depts.forEach(function (d) { assert.equal(d.exceptionDays, undefined, d.dept + ' carries no section mark'); });
+  assert.deepEqual(data.mtd.exceptionDays, [{ date: '2026-06-10', reason: '8x8 outage' }],
+    'the month band leaves it out too, and says so');
+});
+
+test('FO-261-13: a one-department day marks that section only, and meta names its department', function () {
+  fo13Install_([{ date: '2026-06-10', depts: ['Beta'], reason: 'Beta line down' }]);
+  const data = JSON.parse(JSON.stringify(h.call('computeQcdAllDepartments_', '2026-06-10', '2026-06-11')));
+  assert.deepEqual(data.meta.exceptionDays, [{ date: '2026-06-10', reason: 'Beta line down — Beta only' }]);
+  assert.deepEqual(fo13Dept_(data, 'Beta').exceptionDays, [{ date: '2026-06-10', reason: 'Beta line down' }]);
+  assert.equal(fo13Dept_(data, 'Alpha').exceptionDays, undefined);
+  assert.equal(fo13Dept_(data, 'Beta').totals.totalCalls, 10, 'Beta leaves 06-10 out');
+  assert.equal(fo13Dept_(data, 'Alpha').totals.totalCalls, 100, 'Alpha keeps it');
+});
+
+test('FO-261-13: a day only the band\'s month windows reach is named in mtd, not meta', function () {
+  fo13Install_([{ date: '2026-06-02', depts: [], reason: 'fire drill' }]);
+  const data = JSON.parse(JSON.stringify(h.call('computeQcdAllDepartments_', '2026-06-10', '2026-06-11')));
+  assert.equal(data.meta.exceptionDays, undefined, 'the report window holds none');
+  assert.deepEqual(data.mtd.exceptionDays, [{ date: '2026-06-02', reason: 'fire drill' }]);
+  assert.equal(data.mtd.totalCalls, 150, 'the 06-02 calls leave the month-to-date figure');
+});
+
+test('FO-261-13: the RPC honours an admin\'s include switch -- counted, nothing named, a separate cache key', function () {
+  fo13Install_([{ date: '2026-06-10', depts: [], reason: '8x8 outage' }]);
+  h.ctx.getLatestDataDates = function () { return { dqe: '2026-06-11', qcd: '2026-06-11', max: '2026-06-11' }; };
+  try {
+    const out = JSON.parse(JSON.stringify(h.call('getQcdAllDepartments', { from: '2026-06-10', to: '2026-06-11' })));
+    assert.equal(out.grandTotals.totalCalls, 30);
+    assert.equal(out.meta.exceptionDays.length, 1);
+    const inc = JSON.parse(JSON.stringify(h.call('getQcdAllDepartments',
+      { from: '2026-06-10', to: '2026-06-11', includeExceptionDays: true })));
+    assert.equal(inc.meta.cacheHit, false, 'the included form is never served from the excluded blob');
+    assert.equal(inc.grandTotals.totalCalls, 150, 'the day counts again');
+    assert.equal(inc.meta.exceptionDays, undefined, 'and is not named as left out');
+    // The subscriber email's path (no request, no switch) still leaves it out.
+    const mail = JSON.parse(JSON.stringify(h.call('qcdAllDeptCachedData_', '2026-06-10', '2026-06-11', { fresh: true })));
+    assert.equal(mail.data.grandTotals.totalCalls, 30);
+  } finally { d1Restore_(); }
+});

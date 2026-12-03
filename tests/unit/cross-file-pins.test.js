@@ -357,6 +357,7 @@ const EXCEPTION_DAYS_FN_ALLOWED = {
   'DqeSilenceWatch.gs::dqeSilenceReadDay_': 'a watchdog sees what happened',
   'NeonRead.gs::sheetFetchDqeRowsUncached_': 'the DAL primitive itself -- every caller applies the step',
   'NeonRead.gs::compareDqeSources_': 'the parity gate compares the two sources row for row',
+  'NeonRead.gs::compareDqeBeforeAfter_': 'FO-261-15 editor-run backfill report: compares the stored figures as they are, every day',
   'OrphanFix.gs::computeOrphans_': 'an unmatched name is an orphan on any day, outage or not',
   'SystemHealth.gs::healthUnmappedQueueRow_': 'G5 detector: a queue mapped to no department is unmapped on an outage day too',
 };

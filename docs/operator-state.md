@@ -717,7 +717,15 @@ When something looks wrong, before assuming a code bug, check:
     the Neon mirror DEFERRED (`skipNeon`), exactly like DQE. **After a bulk
     rebuild, run `backfillDirectCallToNeon()` from the CDR Import editor** to
     mirror those dates to `direct_call_history` (`ON CONFLICT DO UPDATE`); the
-    bulk-complete alert reminds you. Tunable Script Properties (cdr-import):
+    bulk-complete alert reminds you. **Before it, see what changed (FO-261-16):**
+    set the DASHBOARD Script Properties `DIRECT_BEFORE_AFTER_FROM` / `_TO` to
+    the rebuilt dates (at most 31 days) and run `runDirectBeforeAfterReport`
+    (dashboard editor, admin, read-only) -- per date, each department's
+    answered / missed / missed while busy / talk / answer rate and calls to
+    colleagues / outside numbers before -> after, the (agent, department) rows
+    added or dropped, and the five largest per-agent changes. It must run
+    before the backfill; afterwards Neon matches the sheet and the before is
+    gone. The DQE twin is `runDqeBeforeAfterReport` (#56). Tunable Script Properties (cdr-import):
     `DIRECT_UPSERT_RESUME` (resume index; clear to re-run from the top) and
     `DIRECT_UPSERT_SINCE` (YYYY-MM-DD date floor, so you mirror only the
     recently-rebuilt dates). Idempotent (re-run safe); reuses the same `NEON_*`
@@ -2303,9 +2311,21 @@ When something looks wrong, before assuming a code bug, check:
     (option a: no old-date per-call data written to Neon); a split tab not yet
     rebuilt is kept and named on the prune's Pipeline Health row. One week at a time
     keeps the CDR Import workbook's cell space (#62) in bounds; at most 31 days
-    per split. After a batch of weeks, `backfillDQEHistoryUpsert()`
-    (cdr-report) and `backfillDirectCallToNeon` (#26) bring the Neon copies
-    level. **Where the gains are (2026-12-02):** the per-agent numbers change
+    per split. **Before the upsert, see what changed (FO-261-15):** set the
+    dashboard Script Properties `DQE_BEFORE_AFTER_FROM` / `_TO` to the
+    batch's dates (at most 31 days) and run `runDqeBeforeAfterReport`
+    (dashboard editor, admin, read-only). Neon still holds each date's OLD
+    figures until the upsert, so it logs per date each department's rung /
+    answered / missed / talk / answer rate before -> after, the agents the
+    rebuild added or dropped, and the five largest per-agent changes; a date
+    the rebuild has NO rows for is flagged (fix it before the upsert). It
+    MUST run before the upsert -- afterwards Neon matches the sheet and the
+    before is gone (every date then reads "no change", and the log says so).
+    The window is kept for a re-run. Its Direct twin,
+    `runDirectBeforeAfterReport` (`DIRECT_BEFORE_AFTER_FROM` / `_TO`, #26),
+    does the same for `Direct Call History` before `backfillDirectCallToNeon`.
+    Then `backfillDQEHistoryUpsert()` (cdr-report) and
+    `backfillDirectCallToNeon` (#26) bring the Neon copies level. **Where the gains are (2026-12-02):** the per-agent numbers change
     most before 2026-03-09 (the old pipeline) and before mid-September 2026
     (no per-queue split, col AI, #40; the CSR family's earlier start, R49,
     2026-09-16); TT-1 measured 1 of 615 answered calls (FO-261-2), so it is no
@@ -3924,10 +3944,15 @@ When something looks wrong, before assuming a code bug, check:
     and the insurer drill follow the admin "Include them" switch, and since
     FO-261-9 (2026-12-01) so do the outbound report, its callback /
     direct-line sections and drills, and the department-day abandons drill
-    -- everywhere EXCEPT on the Overview, which has no switch. The report
-    emails and the all-department queue report never include them (an email
-    has no admin view to compare; the queue report shows no exception-day
-    note, so including there would change its figures unannounced -- FO-261-13). Cached reports re-key on deploy (`inbound:v18`,
+    -- everywhere EXCEPT on the Overview, which has no switch. Since FO-261-13
+    (2026-12-03) the all-department queue report follows it too: its page
+    note names every day left out of the window (a one-department day "...
+    — Sales only"), that department's section heading carries an "N exception
+    day(s)" mark, a day only the month-to-date / prior-month band reaches is
+    named under the band, and the CSV and print carry the note. The report
+    emails never include them (an email has no admin view to compare; the
+    subscriber queue email shares the report's cache helper, which never
+    reads the switch). Cached reports re-key on deploy (`inbound:v18`,
     `inboundHeatmap:v5`, `outboundReport:v12`, `outboundDirect:v6`). **Still
     not covered:** the callbacks alert reason's own miss list (#78 -- it
     already skips the day as a workday), the admin-only Outbound report's
