@@ -499,7 +499,8 @@ function processBulkQueue() {
   SpreadsheetApp.getActiveSpreadsheet().toast("Archiving all dates...", "Final Step", -1);
   const tally = bulkReportTally_(report);   // RB-7: before the archive lines join the report
   try {
-    const archiveResult = processBatchArchive(true, /*callerHoldsLock=*/true);
+    // BA-2: the sort runs after the run is closed (below), not inside the archive.
+    const archiveResult = processBatchArchive(true, /*callerHoldsLock=*/true, { skipSort: true });
     report.push("---");
     report.push(`✅ Batch archive complete (CDR: +${archiveResult.cdrCount}, QPath: +${archiveResult.qpathCount}, QCD: +${archiveResult.qcdCount}, CSR: +${archiveResult.csrCount})`);
     appendToAuditLog(targetSS, "processBulkQueue",
@@ -557,15 +558,19 @@ function processBulkQueue() {
     + "Run backfillInboundCalls() and backfillOutboundCalls() (THIS project) to fill from surviving "
     + "Call_Legs_* sheets -- reach is limited by their ~14-day retention.");
 
+  // BA-2: close the run BEFORE the sort and the alert, so neither a sort that
+  // outlasts the execution nor a long-open alert leaves the queue open.
+  props.deleteProperty("bulkQueue");
+  props.deleteProperty("bulkIndex");
+  props.deleteProperty("bulkReport");
+  const sortNote = sortHistoryAfterArchive_(targetSS, batchStartTime + TIME_LIMIT);
+  if (sortNote) report.push("ℹ️ " + sortNote);
+
   // RB-1 / RB-7: a run with failed dates must not close under a plain "Complete".
   ui.alert(tally.failed
       ? `⚠️ Bulk finished — ${tally.failed} date(s) FAILED or were not fully rebuilt (marked ❌)`
       : "Bulk Complete",
     report.join("\n"), ui.ButtonSet.OK);
-
-  props.deleteProperty("bulkQueue");
-  props.deleteProperty("bulkIndex");
-  props.deleteProperty("bulkReport");
 
   } finally {
     bulkMarkerClear_(bulkMarkerSS);   // CR-5 -- a pause ends the marker too
@@ -1593,8 +1598,9 @@ function bulkArchiveMirrorResumed_(targetSS, type, batch, kept) {
   return done;
 }
 
-function processBatchArchive(silent = false, callerHoldsLock = false) {
+function processBatchArchive(silent = false, callerHoldsLock = false, opts = null) {
   const ui = SpreadsheetApp.getUi();
+  const archiveT0 = Date.now();
   // F-17: the standalone menu path ("Process Batch Archive") writes the four
   // history sheets, so it must hold the same script lock as the import
   // paths. LockService locks are NOT reentrant -- processBulkQueue already
@@ -1636,6 +1642,17 @@ function processBatchArchive(silent = false, callerHoldsLock = false) {
   pendingData.forEach((row, index) => {
     const type    = row[1];
     const dispRow = pendingDisplay[index];
+    // BA-1 (owner report 2026-12-04): the Month / Week cells are rebuilt from
+    // the row's DATE, exactly as the daily path writes them, never read back.
+    // Sheets coerces the queued "September, 26" text to a Date in Pending
+    // Archive, so getValues() handed the QCD mirror a Date whose String() form
+    // ("Sat Sep 26 2026 00:00:00 GMT-0500 ...") overflowed qcd_history's
+    // varchar(20) month_year -- "value too long for type character
+    // varying(20)" failed the whole bulk QCD mirror -- and the history sheets
+    // got a Date where the daily path writes the text.
+    const pDate   = parsePendingDate(row[0]);
+    row[3] = getMonthYearStr(pDate);
+    row[4] = getWeekOfMonthStr(pDate);
 
     if (type === "CDR") {
       cdrBatch.push([
@@ -1826,40 +1843,18 @@ function processBatchArchive(silent = false, callerHoldsLock = false) {
     throw writeErr;
   }
 
-  // Ensure all writes are committed before sorting and clearing
+  // Ensure all writes are committed before clearing
   SpreadsheetApp.flush();
 
-  // Sort all historical sheets by date column (col 3) after bulk write
-  const sheetsToSort = [
-    { sheet: obcHD,   label: "CDR" },
-    { sheet: salesHD, label: "QPath" },
-    { sheet: qcdHD,   label: "QCD" },
-    { sheet: csrHD,   label: "CSR" }
-  ];
-
-  sheetsToSort.forEach(({ sheet, label }) => {
-    if (!sheet || sheet.getLastRow() < 3) return;
-    try {
-      sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn())
-           .sort({ column: 3, ascending: true });
-    } catch (e) {
-      // Batch 4 / Phase 2: this used to be console.warn, which goes to Cloud
-      // Logging -- nowhere an operator looks -- so a sort that failed here
-      // left the sheet out of date order with no trace. Log a Pipeline Health
-      // FAILURE row under the nightly sort check's step name (the
-      // guardForceRebuildLoss_ pattern: log, never throw, so the written
-      // sheets stand); the check's next clean run supersedes it.
-      logPipelineHealthWithFallback_(targetSS, {
-        step:       'historicalSort:' + label,
-        status:     'failure',
-        rows:       null,
-        durationMs: null,
-        notes:      'bulk-path post-write sort threw: ' + (e && e.message ? e.message : e)
-                  + ' -- the sheet may be out of date order until the nightly sort check runs (Operator State #61)',
-      });
-    }
-  });
-
+  // BA-2 (owner report 2026-12-04): Pending Archive is cleared and the run's
+  // outcome recorded BEFORE the history sheets are sorted. The sort used to
+  // come first, and a resumed ten-date archive spent the rest of the 30-minute
+  // execution in it and was killed -- which skips every later line, so
+  // Pending Archive stayed full and each Resume would re-mirror every date and
+  // re-run the same sort. The appends above are already flushed; the sort
+  // only reorders rows, so a kill during it now loses nothing but the order
+  // (the nightly sort check, Operator State #61, and every span-bounded
+  // reader cope with that).
   // Clear data rows only — preserves header without needing to rewrite it
   if (pendingSheet.getLastRow() > 1) {
     pendingSheet.getRange(2, 1, pendingSheet.getLastRow() - 1, 34).clearContent();
@@ -1877,19 +1872,6 @@ function processBatchArchive(silent = false, callerHoldsLock = false) {
       + (dedupSkipped > 0 ? ` (${dedupSkipped} already-archived rows skipped by dedup)` : ''),
     `CDR: +${cdrRows.length}, QPath: +${qPathRows.length}, QCD: +${qcdRows.length}, CSR: +${csrRows.length}`
   );
-
-  if (!silent) {
-    ui.alert(
-      "✅ Archive Complete",
-      `CDR History: +${cdrRows.length}\n` +
-      `Q Path History: +${qPathRows.length}\n` +
-      `QCD History: +${qcdRows.length}\n` +
-      `CSR Transfer History: +${csrRows.length}\n` +
-      (dedupSkipped > 0 ? `(${dedupSkipped} already-archived rows skipped)\n` : '') +
-      `\nPending Archive cleared.`,
-      ui.ButtonSet.OK
-    );
-  }
 
   // RB-7: the STANDALONE menu run ("Process Batch Archive") is the documented
   // retry after a failed final archive, but only processBulkQueue ever logged
@@ -1917,6 +1899,25 @@ function processBatchArchive(silent = false, callerHoldsLock = false) {
     } catch (eDone) { /* best-effort: the archive itself is complete */ }
   }
 
+  // BA-2: the bulk queue sorts AFTER it has closed the run (opts.skipSort);
+  // the standalone menu run sorts here, inside its own time budget.
+  const sortNote = (opts && opts.skipSort) ? ''
+    : sortHistoryAfterArchive_(targetSS, archiveT0 + bulkTimeLimitMs_());
+
+  if (!silent) {
+    ui.alert(
+      "✅ Archive Complete",
+      `CDR History: +${cdrRows.length}\n` +
+      `Q Path History: +${qPathRows.length}\n` +
+      `QCD History: +${qcdRows.length}\n` +
+      `CSR Transfer History: +${csrRows.length}\n` +
+      (dedupSkipped > 0 ? `(${dedupSkipped} already-archived rows skipped)\n` : '') +
+      `\nPending Archive cleared.` +
+      (sortNote ? `\n\n${sortNote}` : ''),
+      ui.ButtonSet.OK
+    );
+  }
+
   // F-55: report rows ACTUALLY APPENDED (post-dedup), not the pre-dedup
   // batch sizes -- a recovery re-run previously overstated every count.
   return {
@@ -1929,6 +1930,61 @@ function processBatchArchive(silent = false, callerHoldsLock = false) {
   } finally {
     if (archiveLock) archiveLock.releaseLock();   // F-17
   }
+}
+
+/**
+ * BA-2 (owner report 2026-12-04): re-sorts the four bulk-archived history
+ * sheets by date (col 3) after the archive. Starts no sort past `deadlineMs`
+ * (a sort cannot be interrupted once begun -- on a slow workbook one took
+ * longer than the rest of the execution), logs each sort's duration, and
+ * logs a `historicalSort:<label>` FAILURE row for a sort that threw or was
+ * skipped -- never console.warn alone (Batch 4 / Phase 2); the nightly sort
+ * check's next clean run supersedes it. Never throws. Returns '' when every
+ * sheet was sorted, else a one-line note for the operator's alert.
+ */
+function sortHistoryAfterArchive_(targetSS, deadlineMs) {
+  const sheets = [
+    { name: "CDR Historical Data",          label: "CDR" },
+    { name: "Q Path Historical Data",       label: "QPath" },
+    { name: "QCD Historical Data",          label: "QCD" },
+    { name: "CSR Transfer Historical Data", label: "CSR" }
+  ];
+  const skipped = [], failed = [];
+  sheets.forEach(function (o) {
+    let sheet = null;
+    try { sheet = targetSS.getSheetByName(o.name); } catch (e) { sheet = null; }
+    if (!sheet) return;
+    let why = '';
+    if (Date.now() > deadlineMs) {
+      skipped.push(o.label);
+      why = 'bulk-path post-write sort SKIPPED: the run\'s time budget was spent before it could start';
+    } else {
+      const t0 = Date.now();
+      try {
+        if (sheet.getLastRow() < 3) return;
+        sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn())
+             .sort({ column: 3, ascending: true });
+        console.log('processBatchArchive: sorted ' + o.name + ' in ' + Math.round((Date.now() - t0) / 1000) + ' s.');
+        return;
+      } catch (e) {
+        failed.push(o.label);
+        why = 'bulk-path post-write sort threw: ' + (e && e.message ? e.message : e);
+      }
+    }
+    try {
+      logPipelineHealthWithFallback_(targetSS, {
+        step:       'historicalSort:' + o.label,
+        status:     'failure',
+        rows:       null,
+        durationMs: null,
+        notes:      why + ' -- the sheet may be out of date order until the nightly sort check runs (Operator State #61)',
+      });
+    } catch (eLog) { /* best-effort */ }
+  });
+  if (!skipped.length && !failed.length) return '';
+  return 'Not re-sorted by date: ' + skipped.concat(failed).join(', ')
+    + (skipped.length ? ' (out of time)' : '') + (failed.length ? ' (the sort failed)' : '')
+    + '. The rows are all written; the nightly sort check (Operator State #61) puts them in order.';
 }
 
 /**

@@ -2314,6 +2314,14 @@ When something looks wrong, before assuming a code bug, check:
     a flush after each. If the timeouts repeat, keep the export in its OWN
     spreadsheet (paste its link) rather than a tab of the CDR Import workbook,
     and split a week at a time.
+    **If the bulk run's final archive is killed (BA-2, 2026-12-04)** -- an
+    "Exceeded maximum execution time" after the dates are done -- click
+    **Resume Bulk Processing** once: the dates already written are skipped
+    (only re-mirrored to Neon from the sheets) and the archive finishes.
+    Pending Archive is now cleared and the run closed BEFORE the history
+    sheets are re-sorted, so a slow sort can no longer leave the archive
+    unfinished; a sort the run had no time for is left to the nightly sort
+    check (#61) and logged on Health as `historicalSort:<sheet>`.
     **Then, per week:** let Bulk Export finish ("Resume Bulk Processing" if it
     pauses), then **"Remove split tabs already rebuilt"** -- it deletes a split
     tab only once the build ledger (#96) shows a DQE rebuild after the split.

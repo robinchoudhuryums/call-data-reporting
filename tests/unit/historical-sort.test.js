@@ -339,8 +339,9 @@ test('Phase 2 (source pins): the CDR Tools menu wires all four entry points, and
       assert.equal(typeof h.ctx[fn], 'function', fn + ' is defined (menu items must resolve)');
     });
   const auto = fs.readFileSync(path.join(root, 'cdr-import', 'autoImport.js'), 'utf8');
-  const block = auto.slice(auto.indexOf('const sheetsToSort = ['), auto.indexOf('const sheetsToSort = [') + 1600);
-  assert.ok(/logPipelineHealthWithFallback_\(targetSS, \{\s*step:\s*'historicalSort:' \+ label,\s*status:\s*'failure'/.test(block),
+  // BA-2: the bulk-path sort lives in sortHistoryAfterArchive_ since 2026-12-04.
+  const block = auto.slice(auto.indexOf('function sortHistoryAfterArchive_('), auto.indexOf('function sortHistoryAfterArchive_(') + 3000);
+  assert.ok(/logPipelineHealthWithFallback_\(targetSS, \{\s*step:\s*'historicalSort:' \+ o\.label,\s*status:\s*'failure'/.test(block),
     'the bulk-path sort catch logs a historicalSort:<label> FAILURE row');
   assert.ok(!/console\.warn\(`Sort failed/.test(auto),
     'the swallowed console.warn is gone (Cloud Logging is nowhere an operator looks)');

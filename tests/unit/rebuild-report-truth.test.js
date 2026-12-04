@@ -330,6 +330,78 @@ test('RB-7: the standalone "Process Batch Archive" clears the Health row and clo
   assert.equal(phRows(q.ss).filter(function (r) { return r.step === 'bulkBackfill:paused'; }).length, 0);
 });
 
+// ── BA-1 / BA-2 (owner report 2026-12-04): the resumed ten-date archive ──────
+// The bulk QCD mirror failed with "value too long for type character
+// varying(20)", then the post-archive sort outlasted the execution.
+
+test('BA-1: Month / Week come from the row\'s DATE, so a Month cell Sheets coerced to a Date never reaches Neon or the history sheet', function () {
+  const a = archiveHarness(false);
+  // What Sheets does to the queued "July, 26" text: getValues() returns a Date.
+  const pending = a.ss._sheet('Pending Archive')._data;
+  pending.slice(1).forEach(function (r) { r[3] = new Date(2026, 6, 26); r[4] = 'Week 2'; });
+  const seen = [];
+  a.h.ctx.writeQCDRowsToNeon = function (rows) { seen.push(rows[0]); return {}; };
+  a.h.call('processBatchArchive', true, true);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].monthYear, 'July, 26', 'the daily path\'s text, never String(Date)');
+  assert.ok(seen[0].monthYear.length <= 20, 'fits qcd_history.month_year varchar(20)');
+  assert.equal(seen[0].week, 'Week 2');
+  const qcd = a.ss._sheet('QCD Historical Data')._data[1];
+  assert.equal(qcd[0], 'July, 26');
+  assert.equal(a.ss._sheet('CDR Historical Data')._data[1][0], 'July, 26');
+});
+
+test('BA-2: the archive clears Pending Archive and closes a finished run BEFORE it sorts; a past deadline starts no sort', function () {
+  const a = archiveHarness(false);
+  a.h.state.props.bulkQueue = JSON.stringify(['2026-07-08']);
+  a.h.state.props.bulkIndex = '1';
+  const atSort = [];
+  const realSort = a.h.ctx.sortHistoryAfterArchive_;
+  a.h.ctx.sortHistoryAfterArchive_ = function (ss, deadline) {
+    atSort.push({
+      pending: a.ss._sheet('Pending Archive')._data.slice(1).filter(function (r) { return r[0] !== ''; }).length,
+      closed: a.h.state.props.bulkQueue === undefined,
+      healthDone: phRows(a.ss).some(function (r) { return r.step === 'bulkBackfill:paused' && r.status === 'success'; }),
+    });
+    return realSort(ss, deadline);
+  };
+  a.h.call('processBatchArchive', true, false);
+  assert.deepEqual(atSort, [{ pending: 0, closed: true, healthDone: true }],
+    'a kill during the sort can no longer leave the archive half-done');
+
+  // Called by the bulk queue: no sort inside the archive at all.
+  const q = archiveHarness(false);
+  let sorted = 0;
+  q.h.ctx.sortHistoryAfterArchive_ = function () { sorted++; return ''; };
+  q.h.call('processBatchArchive', true, true, { skipSort: true });
+  assert.equal(sorted, 0);
+
+  // The helper: a spent deadline sorts nothing and logs one failure row per sheet.
+  const d = archiveHarness(false);
+  const note = d.h.call('sortHistoryAfterArchive_', d.ss, Date.now() - 1);
+  assert.match(note, /^Not re-sorted by date: CDR, QPath, QCD, CSR \(out of time\)\. The rows are all written/);
+  const rows = phRows(d.ss).filter(function (r) { return /^historicalSort:/.test(r.step); });
+  assert.deepEqual(rows.map(function (r) { return r.step + '|' + r.status; }),
+    ['historicalSort:CDR|failure', 'historicalSort:QPath|failure', 'historicalSort:QCD|failure', 'historicalSort:CSR|failure']);
+  assert.match(rows[0].notes, /SKIPPED: the run's time budget was spent/);
+  assert.equal(d.h.call('sortHistoryAfterArchive_', d.ss, Date.now() + 60000), '', 'in time: every sheet sorted, nothing to say');
+});
+
+test('BA-2: the bulk queue closes its run, THEN sorts, and the closing alert carries the sort note', function () {
+  const b = bulkHarness();
+  let archiveOpts = null;
+  b.h.ctx.processBatchArchive = function (silent, holds, opts) { archiveOpts = opts; return { cdrCount: 0, qpathCount: 0, qcdCount: 0, csrCount: 0 }; };
+  let closedAtSort = null;
+  b.h.ctx.sortHistoryAfterArchive_ = function () {
+    closedAtSort = b.h.state.props.bulkQueue === undefined && b.h.state.props.bulkIndex === undefined;
+    return 'Not re-sorted by date: CDR (out of time).';
+  };
+  b.h.call('processBulkQueue');
+  assert.deepEqual(JSON.parse(JSON.stringify(archiveOpts)), { skipSort: true });
+  assert.equal(closedAtSort, true, 'the queue is closed before the sort starts');
+  assert.match(b.alerts[b.alerts.length - 1][1], /ℹ️ Not re-sorted by date: CDR \(out of time\)\./);
+});
+
 // ── RB-2: the editor-run Direct build ──────────────────────────────────────────
 
 function directHarness() {
