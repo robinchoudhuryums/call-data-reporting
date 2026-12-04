@@ -255,3 +255,48 @@ test('Direct: the editor wrapper is admin-gated', function () {
   hd.state.props.ADMIN_EMAILS = 'admin@x.com';
   assert.throws(function () { hd.call('runDirectBeforeAfterReport'); });
 });
+
+// ── BA-3: both reports in one editor run ────────────────────────────────────
+test('BA-3: runBackfillBeforeAfter stores one window for both reports and runs both; blank reuses; invalid runs nothing', function () {
+  const saved = { dqe: hd.ctx.compareDqeBeforeAfter_, direct: hd.ctx.compareDirectBeforeAfter_, gate: hd.ctx.assertAdmin_ };
+  hd.ctx.assertAdmin_ = function () {};   // the real gate is exercised at the end
+  const seen = [];
+  hd.ctx.compareDqeBeforeAfter_ = function () {
+    seen.push(['dqe', hd.state.props.DQE_BEFORE_AFTER_FROM, hd.state.props.DQE_BEFORE_AFTER_TO]); return { ok: true };
+  };
+  hd.ctx.compareDirectBeforeAfter_ = function () {
+    seen.push(['direct', hd.state.props.DIRECT_BEFORE_AFTER_FROM, hd.state.props.DIRECT_BEFORE_AFTER_TO]); return { ok: true };
+  };
+  try {
+    hd.state.userEmail = 'admin@x.com';
+    hd.state.props.ADMIN_EMAILS = 'admin@x.com';
+    hd.state.props.OTHER_KEY = 'kept';
+    hd.ctx.BACKFILL_BA_FROM = '2026-09-21';
+    hd.ctx.BACKFILL_BA_TO = '2026-09-30';
+    hd.call('runBackfillBeforeAfter');
+    assert.deepEqual(seen, [['dqe', '2026-09-21', '2026-09-30'], ['direct', '2026-09-21', '2026-09-30']]);
+    assert.equal(hd.state.props.OTHER_KEY, 'kept', 'only the four window keys are touched');
+
+    seen.length = 0;
+    hd.ctx.BACKFILL_BA_FROM = ''; hd.ctx.BACKFILL_BA_TO = '';
+    hd.call('runBackfillBeforeAfter');
+    assert.deepEqual(seen.map(function (x) { return x[1]; }), ['2026-09-21', '2026-09-21'], 'blank reuses the stored window');
+
+    seen.length = 0;
+    hd.ctx.BACKFILL_BA_FROM = '2026-09-30'; hd.ctx.BACKFILL_BA_TO = '2026-09-21';
+    const res = hd.call('runBackfillBeforeAfter');
+    assert.match(res.error, /invalid/);
+    assert.equal(seen.length, 0, 'an invalid window runs neither report');
+    assert.equal(hd.state.props.DQE_BEFORE_AFTER_FROM, '2026-09-21', 'and stores nothing');
+
+    hd.ctx.assertAdmin_ = saved.gate;
+    hd.state.userEmail = 'manager@x.com';
+    hd.ctx.BACKFILL_BA_FROM = '2026-09-21'; hd.ctx.BACKFILL_BA_TO = '2026-09-30';
+    seen.length = 0;
+    assert.throws(function () { hd.call('runBackfillBeforeAfter'); }, undefined, 'admin-gated');
+    assert.equal(seen.length, 0, 'a non-admin runs nothing');
+  } finally {
+    hd.ctx.compareDqeBeforeAfter_ = saved.dqe; hd.ctx.compareDirectBeforeAfter_ = saved.direct; hd.ctx.assertAdmin_ = saved.gate;
+    hd.ctx.BACKFILL_BA_FROM = ''; hd.ctx.BACKFILL_BA_TO = '';
+  }
+});
