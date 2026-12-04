@@ -1125,3 +1125,36 @@ function runDirectBeforeAfterReport() {
   assertAdmin_();   // editor-run, but the bare name is RPC-reachable
   return compareDirectBeforeAfter_();
 }
+
+/**
+ * BA-3 (owner 2026-12-04): BOTH before/after reports in one editor run, for
+ * one backfill batch. Type the batch's first and last date into the two lines
+ * below in the web editor, pick runBackfillBeforeAfter and Run: it stores the
+ * window in all four Script Properties (DQE_ / DIRECT_BEFORE_AFTER_FROM / _TO
+ * -- no other key is touched), then runs the DQE report
+ * and the Direct report into the same Execution log. Left blank (as the repo
+ * ships them, so a deploy resets them), it reuses the window already stored.
+ * Run it AFTER the bulk rebuild and BEFORE backfillDQEHistoryUpsert() /
+ * backfillDirectCallToNeon(); at most 31 days, as each report.
+ */
+var BACKFILL_BA_FROM = '';   // e.g. '2026-09-21'
+var BACKFILL_BA_TO   = '';   // e.g. '2026-09-30'
+function runBackfillBeforeAfter() {
+  assertAdmin_();   // editor-run, but the bare name is RPC-reachable
+  var from = String(BACKFILL_BA_FROM || '').trim();
+  var to = String(BACKFILL_BA_TO || '').trim();
+  if (from || to) {
+    if (!isIsoDate_(from) || !isIsoDate_(to) || from > to) {
+      Logger.log('runBackfillBeforeAfter: BACKFILL_BA_FROM / BACKFILL_BA_TO must both be YYYY-MM-DD with '
+        + 'from <= to (got "%s" / "%s"). Nothing was stored or run.', from, to);
+      return { error: 'BACKFILL_BA_FROM / BACKFILL_BA_TO invalid', from: from, to: to };
+    }
+    var sp = PropertiesService.getScriptProperties();
+    sp.setProperty('DQE_BEFORE_AFTER_FROM', from);    sp.setProperty('DQE_BEFORE_AFTER_TO', to);
+    sp.setProperty('DIRECT_BEFORE_AFTER_FROM', from); sp.setProperty('DIRECT_BEFORE_AFTER_TO', to);
+    Logger.log('runBackfillBeforeAfter: window %s .. %s stored for both reports.', from, to);
+  } else {
+    Logger.log('runBackfillBeforeAfter: no dates typed in -- using the windows already stored.');
+  }
+  return { dqe: compareDqeBeforeAfter_(), direct: compareDirectBeforeAfter_() };
+}

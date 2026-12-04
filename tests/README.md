@@ -367,7 +367,10 @@ tests/
                               reachability refusals, read-only; FO-261-16: its
                               Direct twin over Direct Call History vs Neon
                               direct_call_history, per (agent, department) row,
-                              incl. the Neon read's column mapping),
+                              incl. the Neon read's column mapping; BA-3: the
+                              one-step runBackfillBeforeAfter stores one window
+                              for both and runs both, blank reuses, an invalid
+                              window or a non-admin runs nothing),
                               config-neon-c3, parity-gate (ST3: parityGate_,
                               the one verdict every key-by-key flip gate
                               reaches -- duplicates, `compared`, empty =

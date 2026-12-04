@@ -725,7 +725,8 @@ When something looks wrong, before assuming a code bug, check:
     colleagues / outside numbers before -> after, the (agent, department) rows
     added or dropped, and the five largest per-agent changes. It must run
     before the backfill; afterwards Neon matches the sheet and the before is
-    gone. The DQE twin is `runDqeBeforeAfterReport` (#56). Tunable Script Properties (cdr-import):
+    gone. The DQE twin is `runDqeBeforeAfterReport` (#56); `runBackfillBeforeAfter`
+    runs both for one window in one step (BA-3, #56). Tunable Script Properties (cdr-import):
     `DIRECT_UPSERT_RESUME` (resume index; clear to re-run from the top) and
     `DIRECT_UPSERT_SINCE` (YYYY-MM-DD date floor, so you mirror only the
     recently-rebuilt dates). Idempotent (re-run safe); reuses the same `NEON_*`
@@ -2343,6 +2344,13 @@ When something looks wrong, before assuming a code bug, check:
     The window is kept for a re-run. Its Direct twin,
     `runDirectBeforeAfterReport` (`DIRECT_BEFORE_AFTER_FROM` / `_TO`, #26),
     does the same for `Direct Call History` before `backfillDirectCallToNeon`.
+    **One step for both (BA-3):** in the dashboard web editor, type the
+    batch's first and last date into `BACKFILL_BA_FROM` / `BACKFILL_BA_TO`
+    (top of `runBackfillBeforeAfter`, DirectCallReport.gs) and run
+    `runBackfillBeforeAfter` -- it stores the window in all four properties
+    and runs both reports into one Execution log (blank = reuse the stored
+    window; an invalid pair stores and runs nothing; a deploy resets the two
+    lines to blank, the stored window stays).
     Then `backfillDQEHistoryUpsert()` (cdr-report) and
     `backfillDirectCallToNeon` (#26) bring the Neon copies level. **Where the gains are (2026-12-02):** the per-agent numbers change
     most before 2026-03-09 (the old pipeline) and before mid-September 2026
