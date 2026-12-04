@@ -181,6 +181,103 @@ test('SPL-1 flow: a sheet in ANOTHER spreadsheet is read through its link', func
   assert.equal(scratch.getSheets().length, 1, 'the scratch spreadsheet is only read');
 });
 
+// ── SPL-2: a write that times out part-way, and the resume ──────────────────
+// Owner report 2026-12-04: a ten-day split died on its second day with
+// "Service Spreadsheets timed out", the first day's tab neither held nor
+// recorded. Makes the Nth new tab's row write throw that error.
+function failNthWrite(ss, n) {
+  const orig = ss.insertSheet.bind(ss);
+  let calls = 0;
+  ss.insertSheet = function (name) {
+    const sh = orig(name);
+    if (++calls === n) {
+      sh.getRange = function () {
+        return { setValues: function () { throw new Error('Service Spreadsheets timed out while accessing document with id x.'); } };
+      };
+    }
+    return sh;
+  };
+}
+
+test('SPL-2: a failed write stops the run, the tabs already written are held and recorded, and Bulk Export is not offered', function () {
+  const ss = makeFakeSpreadsheet({ sheets: { Week: weekGrid(30) } });
+  failNthWrite(ss, 2);
+  h.state.props = {};
+  const r = run('splitMultiDaySheet', ss, ['', 'Week', '']);
+  assert.equal(r.last.title, 'Split stopped early');
+  assert.match(r.last.msg, /Wrote 1 daily tab\(s\); 1 failed: Call_Legs_2026-09-08: failed: Service Spreadsheets timed out.*\(the new tab was removed; re-run to retry\)/);
+  assert.match(r.last.msg, /3 day\(s\) not attempted: 2026-09-09, 2026-09-10, 2026-09-11/);
+  assert.ok(ss._sheet('Call_Legs_2026-09-07'), 'the first day stands');
+  ['2026-09-08', '2026-09-09', '2026-09-10', '2026-09-11'].forEach((d) => assert.equal(ss._sheet('Call_Legs_' + d), null, d));
+  const holds = JSON.parse(h.state.props.RETENTION_HOLD);
+  assert.ok(holds['Call_Legs_2026-09-07'] - Date.now() > 29 * 86400000, 'the written tab is held');
+  assert.ok(JSON.parse(h.state.props.SPLIT_TABS_CREATED)['Call_Legs_2026-09-07'], 'and recorded');
+  assert.equal(r.bulk.length, 0, 'no Bulk Export offered');
+  assert.equal(h.state.props.bulkQueue, undefined);
+
+  // The re-run resumes: the complete tab is left alone and joins the offer.
+  const r2 = run('splitMultiDaySheet', ss, ['', 'Week', '', 'YES']);
+  const summary = r2.seen.filter((x) => x.kind === 'prompt')[2].msg;
+  assert.match(summary, /Mon 2026-09-07: .*written by an earlier split run, complete/);
+  assert.match(summary, /Tue 2026-09-08: .*-- write/);
+  ['2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10', '2026-09-11'].forEach((d) =>
+    assert.equal(ss._sheet('Call_Legs_' + d)._data.length, 31, d + ' complete'));
+  assert.match(r2.seen.find((x) => x.kind === 'alert' && /Queue Bulk Export/.test(x.msg)).msg,
+    /these 5 date\(s\) now\? \(1 of them written by an earlier split run\.\)/);
+  assert.deepEqual(r2.bulk, [['2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10', '2026-09-11']]);
+});
+
+test('SPL-2: a tab the split wrote only PART-way is rewritten; a part-filled tab it did not write is only compared', function () {
+  const grid = weekGrid(30);
+  const monPart = [HEADER].concat(day('09/07/2026', 30, 'M').slice(0, 10));
+  const tuePart = [HEADER].concat(day('09/08/2026', 30, 'T').slice(0, 20));
+  const ss = makeFakeSpreadsheet({ sheets: { Week: grid, 'Call_Legs_2026-09-07': monPart, 'Call_Legs_2026-09-08': tuePart } });
+  h.state.props = { SPLIT_TABS_CREATED: JSON.stringify({ 'Call_Legs_2026-09-07': Date.now() - 3600000 }) };
+  const r = run('splitMultiDaySheet', ss, ['', 'Week', '', 'NO']);
+  const summary = r.seen.filter((x) => x.kind === 'prompt')[2].msg;
+  assert.match(summary, /Mon 2026-09-07: .*written only PART-WAY by an earlier split run \(10 of 30 legs\) -- rewrite/);
+  assert.match(summary, /Tue 2026-09-08: .*tab exists, not written; compared: 10 legs missing from the tab/);
+  assert.equal(ss._sheet('Call_Legs_2026-09-07')._data.length, 31, 'the split\'s own part-written tab is rewritten whole');
+  assert.equal(ss._sheet('Call_Legs_2026-09-08')._data.length, 21, 'a tab the split did not write is never touched');
+});
+
+test('SPL-2: rows go in blocks with a flush after each; the time budget stops the run after the first day', function () {
+  const ss = makeFakeSpreadsheet({ sheets: { Week: weekGrid(30) } });
+  h.state.props = {};
+  const saved = { chunk: h.ctx.CALL_LEGS_WRITE_CHUNK_ROWS_, flush: h.ctx.SpreadsheetApp.flush, budget: h.ctx.bulkTimeLimitMs_ };
+  let flushes = 0;
+  h.ctx.CALL_LEGS_WRITE_CHUNK_ROWS_ = 7;
+  h.ctx.SpreadsheetApp.flush = function () { flushes++; };
+  try {
+    run('splitMultiDaySheet', ss, ['', 'Week', '', 'NO']);
+    assert.equal(flushes, 5 * 5, 'five days, 31 rows each in blocks of 7');
+    ['2026-09-07', '2026-09-11'].forEach((d) => {
+      const data = ss._sheet('Call_Legs_' + d)._data;
+      assert.equal(data.length, 31);
+      assert.equal(String(data[30][0]).charAt(0), d === '2026-09-07' ? 'M' : 'F', 'the last block landed');
+    });
+
+    const ss2 = makeFakeSpreadsheet({ sheets: { Week: weekGrid(30) } });
+    h.state.props = {};
+    h.ctx.bulkTimeLimitMs_ = function () { return -1; };
+    const r = run('splitMultiDaySheet', ss2, ['', 'Week', '']);
+    assert.match(r.last.msg, /Stopped because the time budget was reached; 4 day\(s\) not attempted/);
+    assert.ok(ss2._sheet('Call_Legs_2026-09-07') && !ss2._sheet('Call_Legs_2026-09-08'), 'one day per run at least');
+  } finally {
+    h.ctx.CALL_LEGS_WRITE_CHUNK_ROWS_ = saved.chunk;
+    h.ctx.SpreadsheetApp.flush = saved.flush;
+    h.ctx.bulkTimeLimitMs_ = saved.budget;
+  }
+});
+
+test('SPL-2: the shared tab write never throws -- a timeout on the lookup is a failed outcome (the CSV importer too)', function () {
+  const ss = makeFakeSpreadsheet({ sheets: {} });
+  ss.getSheetByName = function () { throw new Error('Service Spreadsheets timed out while accessing document with id x.'); };
+  const out = h.call('writeCallLegsTab_', ss, 'Call_Legs_2026-09-07', [HEADER, leg('A1', 1, '09/07/2026 9:00:00', true)]);
+  assert.match(out, /^failed: Service Spreadsheets timed out/);
+  assert.equal(ss.getSheets().length, 0);
+});
+
 test('SPL-1 cleanup: removes the rebuilt split tabs, keeps the rest, and clears their holds', function () {
   const ss = makeFakeSpreadsheet({ sheets: {
     'Call_Legs_2026-09-07': [HEADER], 'Call_Legs_2026-09-09': [HEADER], 'Call_Legs_2026-12-01': [HEADER] } });

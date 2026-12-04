@@ -2303,6 +2303,17 @@ When something looks wrong, before assuming a code bug, check:
     cut-short export -- Bulk Export force-rebuilds, so a partial day would
     replace complete history; type its date to write it anyway). It holds the
     new tabs from the prune for 30 days and offers to queue Bulk Export.
+    **If it stops early (SPL-2, 2026-12-04)** -- a "Service Spreadsheets timed
+    out" on a big day, or the bulk time budget (`BULK_TIME_LIMIT_MS`, #70) --
+    it says which days were written and which were not attempted. Run it
+    again on the same sheet: a day it already wrote completely is left alone,
+    one it wrote only part-way is rewritten, the rest are written, and Bulk
+    Export is offered (for every day, earlier runs' included) only once all
+    are written. Each tab is held and recorded the moment it is created, so a
+    stopped run leaves nothing for the prune. Rows go in blocks of 5,000 with
+    a flush after each. If the timeouts repeat, keep the export in its OWN
+    spreadsheet (paste its link) rather than a tab of the CDR Import workbook,
+    and split a week at a time.
     **Then, per week:** let Bulk Export finish ("Resume Bulk Processing" if it
     pauses), then **"Remove split tabs already rebuilt"** -- it deletes a split
     tab only once the build ledger (#96) shows a DQE rebuild after the split.

@@ -109,26 +109,48 @@ function importCallLegsCsv_(ss, sheetName, csvText) {
  * (splitMultiDay.js) -- same outcomes and the same ING-5 rules: never
  * overwrite a tab with data, fill an empty one, pad rows to one width, and
  * remove a tab this call created if the write fails.
+ *
+ * SPL-2 (owner report 2026-12-04): a ten-day split timed out ("Service
+ * Spreadsheets timed out while accessing document") on the SECOND day's
+ * getSheetByName -- the first day's single whole-day setValues was still
+ * being applied, the timeout surfaced on the next call, and that call sat
+ * OUTSIDE the try, so the throw escaped and stopped the run. Now every
+ * spreadsheet call is inside the try (a failure is always a 'failed: ...'
+ * outcome, never a throw), the grid is written in CALL_LEGS_WRITE_CHUNK_ROWS_
+ * blocks with a flush after each, so a slow write surfaces on THIS tab, and
+ * `opts.beforeWrite(name)` runs once the tab exists and before any row is
+ * written -- the split records and holds the tab there, so a write that dies
+ * part-way never leaves an unrecorded, unheld tab behind.
  */
-function writeCallLegsTab_(ss, sheetName, rows) {
+var CALL_LEGS_WRITE_CHUNK_ROWS_ = 5000;
+function writeCallLegsTab_(ss, sheetName, rows, opts) {
   if (!rows || !rows.length) return 'skipped: no rows';
   const width = rows.reduce(function (w, r) { return Math.max(w, r.length); }, 0);
   const grid = rows.map(function (r) {
     return r.length === width ? r : r.concat(new Array(width - r.length).fill(''));
   });
-  let sheet = ss.getSheetByName(sheetName);
+  let sheet = null;
   let created = false;
-  if (sheet && sheet.getLastRow() > 0) return 'skipped: ' + sheetName + ' already exists with data';
   try {
+    sheet = ss.getSheetByName(sheetName);
+    if (sheet && sheet.getLastRow() > 0) return 'skipped: ' + sheetName + ' already exists with data';
     // IG-1: insertSheet inside the try -- a cell-cap refusal is THIS file's
     // failure, not the whole run's (it used to surface as "Could not access folder").
     if (!sheet) { sheet = ss.insertSheet(sheetName); created = true; }
+    if (opts && typeof opts.beforeWrite === 'function') opts.beforeWrite(sheetName);
     if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
-    sheet.getRange(1, 1, grid.length, width).setValues(grid);
+    for (let i = 0; i < grid.length; i += CALL_LEGS_WRITE_CHUNK_ROWS_) {
+      const chunk = grid.slice(i, i + CALL_LEGS_WRITE_CHUNK_ROWS_);
+      sheet.getRange(i + 1, 1, chunk.length, width).setValues(chunk);
+      SpreadsheetApp.flush();
+    }
     return 'imported';
   } catch (err) {
-    if (created) { try { ss.deleteSheet(sheet); } catch (de) { /* reported below */ } }
-    return 'failed: ' + err.message + (created ? ' (the new tab was removed; re-run to retry)' : '');
+    let removed = false;
+    if (created) { try { ss.deleteSheet(sheet); removed = true; } catch (de) { /* reported below */ } }
+    return 'failed: ' + ((err && err.message) ? err.message : String(err))
+      + (!created ? ''
+        : removed ? ' (the new tab was removed; re-run to retry)'
+        : ' (the new tab could NOT be removed and may hold only part of the day)');
   }
 }
-
