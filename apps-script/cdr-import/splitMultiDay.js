@@ -23,6 +23,17 @@
  *     6. new tabs are held from the nightly prune (SPLIT_HOLD_DAYS_) and
  *        recorded in SPLIT_TABS_CREATED; then Bulk Export can be queued.
  *
+ *   SPL-2 (owner report 2026-12-04, a ten-day split that timed out on its
+ *   second day): each tab is recorded and held the moment it is created,
+ *   BEFORE its rows are written, so a write that dies part-way leaves no
+ *   unrecorded, unheld tab; the rows go in blocks (writeCallLegsTab_); the
+ *   run stops at the first failed write or at the bulk time budget
+ *   (bulkTimeLimitMs_) and says which days were not attempted; and a re-run
+ *   RESUMES -- a tab an earlier split run wrote completely is left alone and
+ *   joins the Bulk Export offer, one it wrote only PART of (every leg it holds
+ *   matches, some are missing) is rewritten. Bulk Export is offered only once
+ *   every day is written.
+ *
  *   "Remove split tabs already rebuilt" deletes a split tab once the build
  *   ledger (ST3, Operator State #96) shows a DQE rebuild after the split. The
  *   nightly prune applies the SAME rule once a split tab's hold ends
@@ -187,6 +198,13 @@ function splitCreatedRead_() {
 function splitCreatedWrite_(map) {
   PropertiesService.getScriptProperties().setProperty(SPLIT_TABS_PROP_, JSON.stringify(map || {}));
 }
+/** SPL-2: records + holds one tab the split is about to write (writeCallLegsTab_'s beforeWrite). */
+function splitRecordTab_(name) {
+  var map = splitCreatedRead_();
+  map[name] = Date.now();
+  splitCreatedWrite_(map);
+  retentionHoldTabs_([name], SPLIT_HOLD_DAYS_);
+}
 
 /** Opens the source: a spreadsheet link or id, or '' for this workbook. */
 function splitOpenSource_(ref) {
@@ -200,6 +218,7 @@ function splitOpenSource_(ref) {
 function splitMultiDaySheet() {
   var ui = SpreadsheetApp.getUi();
   var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var t0 = Date.now();
   var a = ui.prompt('Split a multi-day sheet (1 of 2)',
     'Paste the link (or id) of the spreadsheet holding the multi-day 8x8 export.\nLeave blank if the tab is in THIS workbook.',
     ui.ButtonSet.OK_CANCEL);
@@ -217,8 +236,9 @@ function splitMultiDaySheet() {
   }
 
   var range = sh.getDataRange();
-  var grid = splitMergeGrid_(range.getValues(), range.getDisplayValues());
-  var layout = sourceLayoutProblem_(range.getDisplayValues());
+  var displays = range.getDisplayValues();
+  var grid = splitMergeGrid_(range.getValues(), displays);
+  var layout = sourceLayoutProblem_(displays);
   if (layout) {
     ui.alert('Not split: the columns do not look like the 8x8 call-legs export',
       layout + '. Nothing was written (CAP-3 -- the same check every import runs).', ui.ButtonSet.OK);
@@ -233,7 +253,8 @@ function splitMultiDaySheet() {
     return;
   }
   var short = splitShortDays_(plan.days);
-  var lines = [], toWrite = [], flagged = [];
+  var recorded = splitCreatedRead_();
+  var lines = [], toWrite = [], flagged = [], earlier = [], redo = {};
   plan.days.forEach(function (d) {
     var name = 'Call_Legs_' + d.iso;
     var label = SPLIT_WEEKDAY_NAMES_[splitIsoWeekday_(d.iso)] + ' ' + d.iso + ': ' + d.legs + ' legs, ' + d.calls + ' calls -- ';
@@ -242,9 +263,21 @@ function splitMultiDaySheet() {
       var er = existing.getDataRange();
       var c = splitCompareDay_(d.rows, splitMergeGrid_(er.getValues(), er.getDisplayValues()));
       var same = !c.missing && !c.extra && !c.differing;
-      lines.push(label + 'tab exists, not written; compared: ' + (same ? 'IDENTICAL'
-        : (c.missing + ' legs missing from the tab, ' + c.extra + ' only in the tab, ' + c.differing + ' differ'
-          + (c.sample ? ' (e.g. ' + c.sample + ')' : ''))));
+      if (recorded[name] && same) {
+        earlier.push(name);
+        lines.push(label + 'written by an earlier split run, complete');
+      } else if (recorded[name] && c.missing && !c.extra && !c.differing) {
+        // SPL-2: the signature of a write that died part-way -- every leg the
+        // tab holds matches, some are missing. It is the split's own tab.
+        redo[name] = true;
+        toWrite.push(d);
+        lines.push(label + 'written only PART-WAY by an earlier split run (' + c.tabLegs + ' of ' + c.splitLegs
+          + ' legs) -- rewrite');
+      } else {
+        lines.push(label + 'tab exists, not written; compared: ' + (same ? 'IDENTICAL'
+          : (c.missing + ' legs missing from the tab, ' + c.extra + ' only in the tab, ' + c.differing + ' differ'
+            + (c.sample ? ' (e.g. ' + c.sample + ')' : ''))));
+      }
     } else if (short[d.iso]) {
       flagged.push(d.iso);
       lines.push(label + 'HELD BACK: ' + short[d.iso]);
@@ -264,22 +297,41 @@ function splitMultiDaySheet() {
   toWrite.sort(function (x, y) { return x.iso < y.iso ? -1 : 1; });
   if (!toWrite.length) { ui.alert('Nothing to write.'); return; }
 
-  var created = [], failed = [];
-  toWrite.forEach(function (d) {
+  // SPL-2: one day at a time; stop at the first failed write (a timeout
+  // means the spreadsheet service is struggling -- piling on makes it worse)
+  // or once the bulk time budget is spent, and say what was not attempted.
+  var budget = bulkTimeLimitMs_();
+  var created = [], failed = [], notTried = [], stopped = '';
+  toWrite.forEach(function (d, k) {
     var name = 'Call_Legs_' + d.iso;
-    var outcome = writeCallLegsTab_(ss, name, [plan.header].concat(d.rows));
+    if (!stopped && k > 0 && Date.now() - t0 > budget) stopped = 'the time budget was reached';
+    if (stopped) { notTried.push(d.iso); return; }
+    if (redo[name]) {
+      try { ss.deleteSheet(ss.getSheetByName(name)); }
+      catch (e) {
+        failed.push(name + ': could not remove the part-written tab (' + ((e && e.message) ? e.message : e) + ')');
+        stopped = 'a failed write';
+        return;
+      }
+    }
+    var outcome = writeCallLegsTab_(ss, name, [plan.header].concat(d.rows), { beforeWrite: splitRecordTab_ });
     if (outcome === 'imported') created.push(name);
-    else failed.push(name + ': ' + outcome);
+    else {
+      failed.push(name + ': ' + outcome);
+      if (outcome.indexOf('failed') === 0) stopped = 'a failed write';
+    }
   });
-  if (created.length) {
-    retentionHoldTabs_(created, SPLIT_HOLD_DAYS_);
-    var map = splitCreatedRead_(), now = Date.now();
-    created.forEach(function (n) { map[n] = now; });
-    splitCreatedWrite_(map);
-  }
   var msg = 'Wrote ' + created.length + ' daily tab(s)' + (failed.length ? '; ' + failed.length + ' failed: ' + failed.join('; ') : '') + '.'
     + (created.length ? ' They are held from the nightly prune for ' + SPLIT_HOLD_DAYS_ + ' days -- after the rebuild, use '
       + '"Remove split tabs already rebuilt" -- or the nightly prune removes each one after the hold, once it is rebuilt.' : '');
+  if (stopped) {
+    ui.alert('Split stopped early', msg + '\n\nStopped because ' + stopped
+      + (notTried.length ? '; ' + notTried.length + ' day(s) not attempted: ' + notTried.join(', ') : '') + '.'
+      + '\n\nRun the split again on the same sheet: it leaves the tabs already written complete alone, rewrites one '
+      + 'written only part-way, and writes the rest. Bulk Export is offered once every day is written.', ui.ButtonSet.OK);
+    return;
+  }
+  var ready = created.concat(earlier).sort();
   if (!created.length) { ui.alert('Split', msg, ui.ButtonSet.OK); return; }
 
   var props = PropertiesService.getScriptProperties();
@@ -288,13 +340,14 @@ function splitMultiDaySheet() {
   if (q.length && qi < q.length) {
     ui.alert('Split', msg + '\n\nA Bulk Export queue is still in progress (' + qi + ' of ' + q.length
       + ' done), so these dates were NOT queued. Finish it with "Resume Bulk Processing", then run Bulk Export for '
-      + created[0].slice(10) + ' to ' + created[created.length - 1].slice(10) + '.', ui.ButtonSet.OK);
+      + ready[0].slice(10) + ' to ' + ready[ready.length - 1].slice(10) + '.', ui.ButtonSet.OK);
     return;
   }
-  var go = ui.alert('Split', msg + '\n\nQueue Bulk Export for these ' + created.length + ' date(s) now? It force-rebuilds '
-    + 'each date (all five history sheets + Direct) from its new tab.', ui.ButtonSet.YES_NO);
+  var go = ui.alert('Split', msg + '\n\nQueue Bulk Export for these ' + ready.length + ' date(s) now?'
+    + (earlier.length ? ' (' + earlier.length + ' of them written by an earlier split run.)' : '') + ' It force-rebuilds '
+    + 'each date (all five history sheets + Direct) from its tab.', ui.ButtonSet.YES_NO);
   if (go !== ui.Button.YES) return;
-  var dates = created.map(function (n) { return n.slice(10); });
+  var dates = ready.map(function (n) { return n.slice(10); });
   props.setProperty('bulkQueue', JSON.stringify(dates));
   props.setProperty('bulkIndex', '0');
   props.setProperty('bulkReport', JSON.stringify([]));

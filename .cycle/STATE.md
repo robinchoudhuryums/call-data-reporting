@@ -6,7 +6,7 @@ Phase: implement
 Scope: broad (/broad-scan, whole codebase)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-12-03
+Updated: 2026-12-04
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -21,6 +21,8 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-261-11 | SystemHealth.gs healthRuleRegisterRow_ (ST3): a date after the ledger's start with no row (a failed ledger write) reads like pre-ledger history; compare DQE's dates since the ledger began and name the unrecorded ones | -> next audit
 
 ## OPEN NOW (read this first)
+- **2026-12-04 -- SPL-2 FIXED (owner report; no block -- a direct bug fix, not a /broad-implement).** A ten-day split stopped on its second day with "Service Spreadsheets timed out"; the first day's tab was left unheld and unrecorded. The shared tab write now never throws, writes in 5,000-row blocks with a flush each, and the split records + holds each tab before writing it, stops at the first failure or the bulk time budget, and resumes on a re-run (its own complete tab kept and queued, its own part-written tab rewritten). 3,331 tests + lint + INV-16 guard green; cdr-import only (no client change).
+  **Where I left off:** committed + pushed on claude/wonderful-bardeen-vcbwse (restarted from main after #426). Owner-side: deploy cdr-import; DELETE the Call_Legs tab the stopped run wrote (unrecorded, unheld, possibly part-written -- nothing was built from it), then re-run the split. Next after that: the cycle close (/verify in a fresh session, then /health-synthesis).
 - **2026-12-03 (2) -- FO-261-16 IMPLEMENTED (block `.cycle/blocks/261-fo-261-16-broad-implement.md`).** Owner chose the Direct twin. `runDirectBeforeAfterReport` (dashboard, DirectCallReport.gs, admin, read-only): set `DIRECT_BEFORE_AFTER_FROM` / `_TO` (<= 31 days) and run it AFTER the bulk rebuild and BEFORE `backfillDirectCallToNeon()` -- per date, each department's direct-line figures before -> after, (agent, department) rows added / dropped, the five largest changes (#26, #56). 3,327 tests + lint + INV-16 guard green; no client change (ci:ui not needed); net 1. No new follow-ons.
   **Where I left off:** committed + pushed on claude/wonderful-bardeen-vcbwse; no PR (not asked). Owner-side: deploy the dashboard; before each backfill batch's two upserts run both before/after reports. Next: the cycle close (/verify in a fresh session, then /health-synthesis).
 - **2026-12-03 -- FO-261-13 + FO-261-15 IMPLEMENTED (block `.cycle/blocks/261-fo-261-13-15-broad-implement.md`).** The all-department queue report names the exception days it leaves out (`meta` / per-section / the MTD band; page note, section mark, CSV + print) and now honours the admin include switch (the subscriber email still never does). `runDqeBeforeAfterReport` (dashboard, NeonRead.gs, admin, read-only): set `DQE_BEFORE_AFTER_FROM` / `_TO` to a rebuilt batch (<= 31 days) and run it AFTER the bulk rebuild and BEFORE `backfillDQEHistoryUpsert()` -- per date, department totals before -> after, agents added / dropped, the five largest per-agent changes (#56). 3,321 tests + ci:ui + lint + INV-16 guard green; net 0. New: FO-261-16 (decision: a Direct-history twin of the report?).
