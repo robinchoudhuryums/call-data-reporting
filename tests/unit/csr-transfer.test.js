@@ -466,7 +466,7 @@ test('ING-3: a skipped bulk-archive mirror logs a processBatchArchive:<type>:neo
   } finally { h.ctx.logPipelineHealthWithFallback_ = orig; }
   // Wired on BOTH the skip and the throw path of BOTH mirrors.
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'autoImport.js'), 'utf8');
-  const body = src.slice(src.indexOf('function processBatchArchive('), src.indexOf('function processBatchArchive(') + 12000);
+  const body = src.slice(src.indexOf('function processBatchArchive('), src.indexOf('function processBatchArchive(') + 14000);
   assert.equal((body.match(/bulkArchiveMirrorGap_\(targetSS, 'CDR'/g) || []).length, 2);
   assert.equal((body.match(/bulkArchiveMirrorGap_\(targetSS, 'QCD'/g) || []).length, 2);
 });
