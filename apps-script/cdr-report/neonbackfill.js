@@ -511,6 +511,13 @@ function backfillDQEHistory() {
 // YYYY-MM-DD date to upsert ONLY rows on/after it (e.g. after a bulk rebuild
 // of just a few recent days, so you don't redo the whole sheet). Unset =
 // whole-sheet. Clear it to return to whole-sheet behavior.
+// BU-1 (owner 2026-12-07): DQE_UPSERT_UNTIL is the matching CEILING (rows
+// on/before it), so one re-import batch mirrors only its own dates; a
+// malformed value is ignored and SAID so, and an UNTIL before SINCE refuses.
+// BU-2: rows are written as inline literals packed by size
+// (neonInsertInline_ with neonWrite.js's DQE head/tail/tuple -- the same
+// SQL text this function used to build, INV-68), not 37 binds per row; the
+// bound insert stays the per-row fallback for an oversize row.
 function backfillDQEHistoryUpsert() {
   var ss    = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('DQE Historical Data');
@@ -536,16 +543,30 @@ function backfillDQEHistoryUpsert() {
   // limited. Clear DQE_UPSERT_SINCE to return to whole-sheet behavior.
   var sinceFloor = props.getProperty('DQE_UPSERT_SINCE');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(sinceFloor || ''))) sinceFloor = null;
+  // BU-1: the ceiling. Unlike the floor, a value that is set but unreadable is
+  // reported -- silently ignoring it would mirror everything after the floor.
+  var untilRaw = String(props.getProperty('DQE_UPSERT_UNTIL') || '').trim();
+  var untilCap = /^\d{4}-\d{2}-\d{2}$/.test(untilRaw) ? untilRaw : null;
+  if (untilRaw && !untilCap) {
+    Logger.log('DQE upsert: DQE_UPSERT_UNTIL "' + untilRaw + '" is not YYYY-MM-DD -- IGNORED, no end date applies.');
+  }
+  if (sinceFloor && untilCap && untilCap < sinceFloor) {
+    Logger.log('DQE upsert: DQE_UPSERT_UNTIL (' + untilCap + ') is before DQE_UPSERT_SINCE (' + sinceFloor
+      + ') -- nothing would match. Nothing was written; fix the two dates and run again.');
+    return;
+  }
   Logger.log('DQE upsert: starting at index ' + startIndex + ' of ' + data.length
-    + (sinceFloor ? ' (date floor >= ' + sinceFloor + ')' : ''));
+    + (sinceFloor ? ' (date floor >= ' + sinceFloor + ')' : '')
+    + (untilCap ? ' (date ceiling <= ' + untilCap + ')' : ''));
   if (startIndex >= data.length) {
     Logger.log('DQE upsert complete. Clear DQE_UPSERT_RESUME to re-run.');
     return;
   }
 
-  var BATCH_SIZE    = 50;   // 50 rows * 34 cols keeps the SQL string + the
-                            // DO UPDATE SET clause well under Apps Script's
-                            // Jdbc statement-size limit (see neonWrite A3).
+  // BU-2: the batch is now the COMMIT + resume-pointer unit only; statement
+  // size is handled by neonInsertInline_, which packs the batch's tuples under
+  // NEON_INLINE_STMT_CHARS_. (It was 50 while every row cost 37 binds.)
+  var BATCH_SIZE    = 200;
   var TIME_LIMIT_MS = 240000;
   var startTime     = Date.now();
   var totalUpserted = 0;
@@ -583,6 +604,9 @@ function backfillDQEHistoryUpsert() {
         if (!cd) { i++; continue; }
         // Date floor (DQE_UPSERT_SINCE): skip rows older than the floor.
         if (sinceFloor && cd < sinceFloor) { i++; continue; }
+        // BU-1: date ceiling (DQE_UPSERT_UNTIL). A skip, never a stop -- the
+        // sheet is not reliably date-ordered (INV-67).
+        if (untilCap && cd > untilCap) { i++; continue; }
         var san = nbSanitizeDqeCells_(r, sanTally);   // T-7
         batch.push({
           monthYear:        r[0]  || null,
@@ -643,82 +667,14 @@ function backfillDQEHistoryUpsert() {
 
       try {
         keptFromNeon += nbKeepStoredForLostCells_(conn, batch);   // CRT-4
-        var placeholderRow  = '(' + new Array(35).fill('?').join(',') + ",NULLIF(?, '')::int,NULLIF(?, '')::int)";   // +queue_split (Phase 1), +after_hours pair (Batch 3)
-        var allPlaceholders = batch.map(function() { return placeholderRow; }).join(',');
-        var sql = 'INSERT INTO dqe_history (' +
-          'month_year, call_date, agent_name, queue_extensions, ' +
-          'total_unique, total_rung, total_missed, total_answered, ttt, att, ' +
-          'slot_0800_0830, slot_0830_0900, slot_0900_0930, slot_0930_1000, slot_1000_1030, ' +
-          'slot_1030_1100, slot_1100_1130, slot_1130_1200, slot_1200_1230, slot_1230_1300, ' +
-          'slot_1300_1330, slot_1330_1400, slot_1400_1430, slot_1430_1500, slot_1500_1530, ' +
-          'slot_1530_1600, slot_1600_1630, slot_1630_1700, slot_1700_1730, ' +
-          'abandoned_parent_ids, abandoned_missed_ids, abandoned_missed_times, ' +
-          'avg_abd_wait, csr_avg_abd_wait, queue_split, after_hours_answered, after_hours_ttt' +
-          ') VALUES ' + allPlaceholders +
-          ' ON CONFLICT ON CONSTRAINT uq_dqe_history DO UPDATE SET ' +
-          'month_year = EXCLUDED.month_year, ' +
-          'queue_extensions = EXCLUDED.queue_extensions, ' +
-          'total_unique = EXCLUDED.total_unique, ' +
-          'total_rung = EXCLUDED.total_rung, ' +
-          'total_missed = EXCLUDED.total_missed, ' +
-          'total_answered = EXCLUDED.total_answered, ' +
-          'ttt = EXCLUDED.ttt, att = EXCLUDED.att, ' +
-          'slot_0800_0830 = EXCLUDED.slot_0800_0830, slot_0830_0900 = EXCLUDED.slot_0830_0900, ' +
-          'slot_0900_0930 = EXCLUDED.slot_0900_0930, slot_0930_1000 = EXCLUDED.slot_0930_1000, ' +
-          'slot_1000_1030 = EXCLUDED.slot_1000_1030, slot_1030_1100 = EXCLUDED.slot_1030_1100, ' +
-          'slot_1100_1130 = EXCLUDED.slot_1100_1130, slot_1130_1200 = EXCLUDED.slot_1130_1200, ' +
-          'slot_1200_1230 = EXCLUDED.slot_1200_1230, slot_1230_1300 = EXCLUDED.slot_1230_1300, ' +
-          'slot_1300_1330 = EXCLUDED.slot_1300_1330, slot_1330_1400 = EXCLUDED.slot_1330_1400, ' +
-          'slot_1400_1430 = EXCLUDED.slot_1400_1430, slot_1430_1500 = EXCLUDED.slot_1430_1500, ' +
-          'slot_1500_1530 = EXCLUDED.slot_1500_1530, slot_1530_1600 = EXCLUDED.slot_1530_1600, ' +
-          'slot_1600_1630 = EXCLUDED.slot_1600_1630, slot_1630_1700 = EXCLUDED.slot_1630_1700, ' +
-          'slot_1700_1730 = EXCLUDED.slot_1700_1730, ' +
-          'abandoned_parent_ids = EXCLUDED.abandoned_parent_ids, ' +
-          'abandoned_missed_ids = EXCLUDED.abandoned_missed_ids, ' +
-          'abandoned_missed_times = EXCLUDED.abandoned_missed_times, ' +
-          'avg_abd_wait = EXCLUDED.avg_abd_wait, ' +
-          'csr_avg_abd_wait = EXCLUDED.csr_avg_abd_wait, ' +
-          // Phase 1: COALESCE, not a plain overwrite. This backfill re-reads the
-          // SHEET, so a pre-Phase-1 sheet row would send NULL and erase a
-          // queue_split that a later build had already mirrored. Keep the stored
-          // value whenever the incoming one is NULL.
-          'queue_split = COALESCE(EXCLUDED.queue_split, dqe_history.queue_split), ' +
-          // Batch 3: same COALESCE rule for the after-hours pair.
-          'after_hours_answered = COALESCE(EXCLUDED.after_hours_answered, dqe_history.after_hours_answered), ' +
-          'after_hours_ttt = COALESCE(EXCLUDED.after_hours_ttt, dqe_history.after_hours_ttt)';
-
-        var stmt = conn.prepareStatement(sql);
-        var p = 1;
-        for (var b = 0; b < batch.length; b++) {
-          var row = batch[b];
-          stmt.setString(p++, row.monthYear);
-          stmt.setString(p++, row.callDate);
-          stmt.setString(p++, row.agentName);
-          stmt.setString(p++, row.queueExtensions);
-          stmt.setInt(p++,    row.totalUnique);
-          stmt.setInt(p++,    row.totalRung);
-          stmt.setInt(p++,    row.totalMissed);
-          stmt.setInt(p++,    row.totalAnswered);
-          stmt.setString(p++, row.ttt);
-          stmt.setString(p++, row.att);
-          for (var s = 0; s < 19; s++) {
-            stmt.setString(p++, row.slots[s] || null);
-          }
-          stmt.setString(p++, row.abParentIds);
-          stmt.setString(p++, row.abMissedIds);
-          stmt.setString(p++, row.abMissedTimes);
-          stmt.setString(p++, row.avgAbdWait);
-          stmt.setString(p++, row.csrAvgAbdWait);
-          stmt.setString(p++, row.queueSplit ? String(row.queueSplit) : null);
-          stmt.setString(p++, neonBindIntOrNull_(row.afterHoursAnswered));   // Batch 3 (AJ)
-          stmt.setString(p++, neonBindIntOrNull_(row.afterHoursTtt));        // Batch 3 (AK)
-        }
-        stmt.execute();
-        stmt.close();
+        // BU-2: one inline-literal pass (INV-68). DQE_INSERT_HEAD_ / _TAIL_ are
+        // the statement this function used to build, COALESCEs included;
+        // dqeBoundInsert_ is the per-row fallback for a tuple over the cap.
+        var inlineRes = neonInsertInline_(conn, DQE_INSERT_HEAD_, DQE_INSERT_TAIL_, batch, dqeInlineTuple_, dqeBoundInsert_);
         conn.commit();
         totalUpserted += batch.length;
-        Logger.log('Upserted batch ending at index ' + i + ' (' + batch.length +
-          ' rows). Cumulative: ' + totalUpserted);
+        Logger.log('Upserted batch ending at index ' + i + ' (' + batch.length + ' rows'
+          + neonInlineNote_(inlineRes).replace(/^ \(/, ', ').replace(/\)$/, '') + '). Cumulative: ' + totalUpserted);
       } catch (e) {
         try { conn.rollback(); } catch (re) {}
         nbResumeWrite_(props, 'DQE_UPSERT_RESUME', batchStartIdx, data, NB_DQE_KEY_COLS_);

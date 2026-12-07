@@ -36,10 +36,27 @@ function dqeRow(date, agent, over) {
   return Object.assign(r, over || {});
 }
 
-// One upsert statement per batch; every row binds 37 params (34 cols +
-// queue_split; Batch 3 appended after_hours_answered + after_hours_ttt).
-// Row count per statement = binds / 37.
+// Every row carries 37 values (34 cols + queue_split; Batch 3 appended
+// after_hours_answered + after_hours_ttt). BU-2: the upsert writes them as
+// INLINE literals (INV-68), so the fake conn decodes each statement's VALUES
+// back into the same flat `binds` list the bound path recorded -- text as its
+// string, a bare integer as its digits, NULL as null. Row count = values / 37.
 const DQE_BINDS_PER_ROW = 37;
+function decodeInlineValues(sql) {
+  const at = sql.indexOf(') VALUES ');
+  const end = sql.indexOf(' ON CONFLICT');
+  const body = sql.slice(at + 9, end < 0 ? sql.length : end);
+  const out = [];
+  const re = /\$(nqx*)\$([\s\S]*?)\$\1\$|NULL|'(\d{4}-\d{2}-\d{2})'::date|-?\d+(?:\.\d+)?/g;
+  let m;
+  while ((m = re.exec(body))) {
+    if (m[1] !== undefined) out.push(m[2]);
+    else if (m[0] === 'NULL') out.push(null);
+    else if (m[3] !== undefined) out.push(m[3]);
+    else out.push(m[0]);
+  }
+  return out;
+}
 
 // The fingerprint key joins the key columns with U+0001 (nbResumeKey_).
 function K() { return Array.prototype.slice.call(arguments).join('\u0001'); }
@@ -47,7 +64,15 @@ function K() { return Array.prototype.slice.call(arguments).join('\u0001'); }
 function fakeConn(cap) {
   return {
     setAutoCommit: function () {},
-    createStatement: function () { return { execute: function () { return true; }, close: function () {} }; },
+    createStatement: function () {
+      return {
+        execute: function (sql) {
+          if (/^INSERT INTO dqe_history/.test(sql)) cap.statements.push({ sql: sql, binds: decodeInlineValues(sql), inline: true });
+          return true;
+        },
+        close: function () {},
+      };
+    },
     prepareStatement: function (sql) {
       const binds = [];
       const st = {
@@ -133,9 +158,8 @@ test('T-8: a legacy bare-integer pointer has no fingerprint -> restart from 0 (n
 test('T-8: the pointer written on a batch failure carries the fingerprint (index, rowCount, key)', function () {
   const cap = install(ROWS);
   const conn = fakeConn(cap);
-  conn.prepareStatement = function () {
-    return { setString: function () {}, setInt: function () {}, setDouble: function () {},
-             execute: function () { throw new Error('boom'); }, close: function () {} };
+  conn.createStatement = function () {
+    return { execute: function () { throw new Error('boom'); }, close: function () {} };
   };
   h.ctx.getNeonConn_backfill = function () { return conn; };
   assert.throws(function () { h.call('backfillDQEHistoryUpsert'); }, /boom/);
@@ -201,7 +225,111 @@ test('Batch 3: the upsert binds AJ/AK from a 37-wide sheet, and NULL (never 0) w
   assert.equal(b[2 * DQE_BINDS_PER_ROW + 35], null, 'blank AJ -> NULL (COALESCE keeps the stored value)');
   assert.equal(b[2 * DQE_BINDS_PER_ROW + 36], null);
   assert.match(cap.statements[0].sql, /after_hours_answered = COALESCE\(EXCLUDED\.after_hours_answered, dqe_history\.after_hours_answered\)/);
-  assert.match(cap.statements[0].sql, /NULLIF\(\?, ''\)::int,NULLIF\(\?, ''\)::int\)/, 'the pair binds through NULLIF casts');
+  assert.equal(cap.statements[0].inline, true, 'BU-2: written inline, not bound');
+  assert.match(cap.statements[0].sql, /,2,500\)/, 'a captured pair renders as bare integers');
+  assert.match(cap.statements[0].sql, /,NULL,NULL\)/, 'a blank pair renders as NULL, never 0');
+});
+
+// ── BU-1: the DQE_UPSERT_UNTIL ceiling ─────────────────────────────────────
+function withLog(fn) {
+  const lines = [];
+  const real = h.ctx.Logger;
+  h.ctx.Logger = { log: function () { lines.push(Array.prototype.join.call(arguments, ' ')); } };
+  try { fn(); } finally { h.ctx.Logger = real; }
+  return lines.join('\n');
+}
+function upsertedDates(cap) {
+  const out = [];
+  cap.statements.forEach(function (st) {
+    for (let i = 1; i < st.binds.length; i += DQE_BINDS_PER_ROW) out.push(st.binds[i]);
+  });
+  return out;
+}
+const WINDOW_ROWS = [
+  dqeRow('09/20/2026', 'Anna'), dqeRow('09/21/2026', 'Anna'), dqeRow('10/02/2026', 'Ben'),
+  dqeRow('09/30/2026', 'Ben'),   // out of date order on purpose: a skip, never a stop
+  dqeRow('10/01/2026', 'Anna'),
+];
+
+test('BU-1: DQE_UPSERT_SINCE + DQE_UPSERT_UNTIL mirror only the window, wherever its rows sit', function () {
+  const cap = install(WINDOW_ROWS);
+  h.state.props.DQE_UPSERT_SINCE = '2026-09-21';
+  h.state.props.DQE_UPSERT_UNTIL = '2026-09-30';
+  const log = withLog(function () { h.call('backfillDQEHistoryUpsert'); });
+  assert.deepEqual(upsertedDates(cap), ['2026-09-21', '2026-09-30']);
+  assert.match(log, /date floor >= 2026-09-21\) \(date ceiling <= 2026-09-30\)/);
+  assert.equal(h.state.props.DQE_UPSERT_RESUME, undefined, 'a finished window clears the pointer');
+});
+
+test('BU-1: the ceiling alone keeps every earlier row; unset keeps the old behaviour', function () {
+  let cap = install(WINDOW_ROWS);
+  h.state.props.DQE_UPSERT_UNTIL = '2026-09-30';
+  h.call('backfillDQEHistoryUpsert');
+  assert.deepEqual(upsertedDates(cap).sort(), ['2026-09-20', '2026-09-21', '2026-09-30']);
+  cap = install(WINDOW_ROWS);
+  h.call('backfillDQEHistoryUpsert');
+  assert.equal(upsertedDates(cap).length, 5);
+});
+
+test('BU-1: an unreadable ceiling is ignored AND said; one before the floor writes nothing', function () {
+  let cap = install(WINDOW_ROWS);
+  h.state.props.DQE_UPSERT_SINCE = '2026-09-21';
+  h.state.props.DQE_UPSERT_UNTIL = '9/30/2026';
+  let log = withLog(function () { h.call('backfillDQEHistoryUpsert'); });
+  assert.match(log, /DQE_UPSERT_UNTIL "9\/30\/2026" is not YYYY-MM-DD -- IGNORED/);
+  assert.equal(upsertedDates(cap).length, 4, 'floor only');
+
+  cap = install(WINDOW_ROWS);
+  h.state.props.DQE_UPSERT_SINCE = '2026-09-30';
+  h.state.props.DQE_UPSERT_UNTIL = '2026-09-21';
+  log = withLog(function () { h.call('backfillDQEHistoryUpsert'); });
+  assert.match(log, /is before DQE_UPSERT_SINCE .* Nothing was written/);
+  assert.equal(cap.statements.length, 0);
+  assert.equal(cap.commits, 0);
+  assert.equal(h.state.props.DQE_UPSERT_LAST, undefined, 'a refused run records no outcome');
+});
+
+// ── BU-2: inline literals, equal to the bound statement value for value ────
+test('BU-2: the inline write equals the bound write value for value (INV-68), awkward text included', function () {
+  const rows = [
+    dqeRow('09/21/2026', "O'Neil $nq$ (Bob)", { 34: '{"A_Q_CSR":{"u":1,"n":"a\\"b\\\\c"}}', 35: '2', 36: '500', 10: '10:23:33,10:08:41' }),
+    dqeRow('09/21/2026', 'Ben', { 29: '1762242202191,1762242165529', 31: '10:23:33', 33: '0:00:41' }),
+    dqeRow('09/22/2026', 'Cara', { 4: '', 32: 'No abd calls' }),
+  ];
+  const inlineCap = install(rows);
+  h.call('backfillDQEHistoryUpsert');
+  assert.ok(inlineCap.statements.every(function (st) { return st.inline; }));
+  assert.match(inlineCap.statements[0].sql, /queue_split = COALESCE\(EXCLUDED\.queue_split, dqe_history\.queue_split\)/,
+    'the non-authoritative upsert keeps its COALESCE');
+
+  // Force every tuple over the cap -> each row goes through the bound fallback.
+  const realCap = h.ctx.NEON_INLINE_STMT_CHARS_;
+  h.ctx.NEON_INLINE_STMT_CHARS_ = 10;
+  let boundCap;
+  try {
+    boundCap = install(rows);
+    h.call('backfillDQEHistoryUpsert');
+  } finally { h.ctx.NEON_INLINE_STMT_CHARS_ = realCap; }
+  assert.ok(boundCap.statements.length === 3 && boundCap.statements.every(function (st) { return !st.inline; }));
+  const norm = function (v) { return v === null || v === undefined ? null : String(v); };
+  const inlineVals = [].concat.apply([], inlineCap.statements.map(function (st) { return st.binds; })).map(norm);
+  const boundVals = [].concat.apply([], boundCap.statements.map(function (st) { return st.binds; })).map(norm);
+  assert.equal(inlineVals.length, 3 * DQE_BINDS_PER_ROW);
+  assert.deepEqual(inlineVals, boundVals);
+  assert.equal(inlineVals[2], "O'Neil $nq$ (Bob)");
+  assert.equal(inlineVals[34], '{"A_Q_CSR":{"u":1,"n":"a\\"b\\\\c"}}');
+});
+
+test('BU-2: 200 rows per commit, packed into statements by size (not one per row)', function () {
+  const rows = [];
+  for (let i = 0; i < 450; i++) rows.push(dqeRow('09/21/2026', 'Agent ' + i));
+  const cap = install(rows);
+  const log = withLog(function () { h.call('backfillDQEHistoryUpsert'); });
+  assert.equal(upsertedRows(cap), 450);
+  assert.equal(cap.commits, 3, '200 + 200 + 50');
+  assert.ok(cap.statements.length < 30, 'packed, got ' + cap.statements.length + ' statements');
+  assert.ok(cap.statements.every(function (st) { return st.sql.length <= h.ctx.NEON_INLINE_STMT_CHARS_ + 6000; }));
+  assert.match(log, /Upserted batch ending at index 200 \(200 rows, \d+ statement\(s\)\)\. Cumulative: 200/);
 });
 
 test('T-7: nbSanitizeDqeCells_ tallies without changing what the sanitizers return', function () {
@@ -239,9 +367,8 @@ test('Batch 2 follow-on: the upsert leaves a Pipeline Health row -- success when
     rows.length = 0;
     cap = install(ROWS);
     const conn = fakeConn(cap);
-    conn.prepareStatement = function () {
-      return { setString: function () {}, setInt: function () {}, setDouble: function () {},
-               execute: function () { throw new Error('boom'); }, close: function () {} };
+    conn.createStatement = function () {
+      return { execute: function () { throw new Error('boom'); }, close: function () {} };
     };
     h.ctx.getNeonConn_backfill = function () { return conn; };
     assert.throws(function () { h.call('backfillDQEHistoryUpsert'); }, /boom/);

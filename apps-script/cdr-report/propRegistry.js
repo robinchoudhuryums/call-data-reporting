@@ -45,6 +45,7 @@ var CDR_REPORT_PROP_REGISTRY_ = Object.freeze({
     CRB_DIAG_COL: 'engine',                                            // dashboardCDR diagnostic column memo
     // tool -- diagnostic parameters
     DQE_UPSERT_SINCE: 'tool',                 // backfillDQEHistoryUpsert floor date
+    DQE_UPSERT_UNTIL: 'tool',                 // backfillDQEHistoryUpsert ceiling date (BU-1)
     QUEUE_OVERLAP_DATE: 'tool',               // queueOverlapAudit's date pick
   }),
 });

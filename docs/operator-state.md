@@ -421,7 +421,15 @@ When something looks wrong, before assuming a code bug, check:
     a sheet change since the last run restarts from 0 on its own, logged),
     and takes an optional **`DQE_UPSERT_SINCE`** Script Property
     -- a `YYYY-MM-DD` floor that upserts only rows on/after that date, so
-    a bulk rebuild of a few recent days doesn't redo the whole history.
+    a bulk rebuild of a few recent days doesn't redo the whole history --
+    and, since BU-1, **`DQE_UPSERT_UNTIL`**, the matching ceiling (rows
+    on/before it), so one re-import batch mirrors only its own dates. An
+    unreadable ceiling is ignored and the log says so; one before the floor
+    writes nothing. Change the window only after a run has FINISHED (a
+    partial run's resume pointer carries on from its index under the new
+    window). Since BU-2 it writes inline literals (INV-68) in 200-row
+    commits instead of 37 bound values per row -- the old ~50 rows a minute
+    is gone, so a batch usually finishes in one run.
     (`DIRECT_UPSERT_SINCE` is the same knob on the Direct backfill, item
     26.) Unset = full history. The Alerts modal
     shows a **Neon mirror health** line (`computeNeonMirrorHealth_`:
@@ -2351,7 +2359,8 @@ When something looks wrong, before assuming a code bug, check:
     and runs both reports into one Execution log (blank = reuse the stored
     window; an invalid pair stores and runs nothing; a deploy resets the two
     lines to blank, the stored window stays).
-    Then `backfillDQEHistoryUpsert()` (cdr-report) and
+    Then `backfillDQEHistoryUpsert()` (cdr-report; set `DQE_UPSERT_SINCE` /
+    `DQE_UPSERT_UNTIL` to the batch's first and last date, BU-1) and
     `backfillDirectCallToNeon` (#26) bring the Neon copies level. **Where the gains are (2026-12-02):** the per-agent numbers change
     most before 2026-03-09 (the old pipeline) and before mid-September 2026
     (no per-queue split, col AI, #40; the CSR family's earlier start, R49,
