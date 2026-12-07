@@ -41,6 +41,12 @@ function fakeConn(capture) {
       setString: function (i, v) { binds[i - 1] = v; },
       setInt: function (i, v) { binds[i - 1] = v; },
       execute: function () { capture.executed.push({ sql: sql, binds: binds.slice(), bound: true }); return true; },
+      // DBR-1: the backfill's per-date DELETE reports how many rows it removed
+      // (capture.deleted[date], default 0).
+      executeUpdate: function () {
+        capture.executed.push({ sql: sql, binds: binds.slice(), bound: true });
+        return (capture.deleted && capture.deleted[binds[0]]) || 0;
+      },
       close: function () {},
     };
   }
@@ -97,7 +103,7 @@ function install(sheetRows) {
   });
 }
 
-test('backfillDirectCallToNeon: one connection, per-row dates, ON CONFLICT upsert', function () {
+test('backfillDirectCallToNeon: one connection, each date replaced (DELETE + upsert, one commit per date)', function () {
   install(SHEET_ROWS);
   const cap = { executed: [], prepared: [], commits: 0, rollbacks: 0, closes: 0, ddl: 0 };
   let opened = 0;
@@ -105,14 +111,17 @@ test('backfillDirectCallToNeon: one connection, per-row dates, ON CONFLICT upser
 
   const res = h.call('backfillDirectCallToNeon');
   assert.equal(res.upserted, 3);
+  assert.equal(res.dates, 2);
   assert.equal(opened, 1, 'opens exactly one connection for the whole pass');
   assert.equal(cap.autoCommit, false, 'runs in an explicit transaction');
   assert.ok(cap.ddl >= 1, 'ensures the table');
-  assert.equal(cap.executed.length, 1, 'one batched statement (< BATCH_SIZE rows)');
-  assert.equal(cap.commits, 1);
+  // DBR-1: per date, the DELETE then that date's upsert, then a commit.
+  assert.deepEqual(cap.executed.map(function (e) { return /^DELETE/.test(e.sql) ? 'DEL ' + e.binds[0] : 'UPS ' + tuplesOf(e.sql).map(function (r) { return r[1]; }).join(','); }),
+    ['DEL 2026-03-09', 'UPS 2026-03-09,2026-03-09', 'DEL 2026-03-10', 'UPS 2026-03-10']);
+  assert.equal(cap.commits, 2, 'each date commits on its own');
   assert.equal(cap.closes, 1);
 
-  const ex = cap.executed[0];
+  const ex = cap.executed[1];
   assert.match(ex.sql, /INSERT INTO direct_call_history/);
   assert.match(ex.sql, /ON CONFLICT \(call_date, department, agent_name\) DO UPDATE SET/);
   assert.match(ex.sql, /updated_at = now\(\)/);
@@ -123,13 +132,57 @@ test('backfillDirectCallToNeon: one connection, per-row dates, ON CONFLICT upser
   assert.equal(ex.bound, false, 'the upsert is inline (R39), not a prepared statement');
   assert.equal(ex.binds.length, 0);
   const rows = tuplesOf(ex.sql);
-  assert.equal(rows.length, 3);
+  assert.equal(rows.length, 2);
   assert.equal(rows[0][0], 'March 2026');
   assert.equal(rows[0][1], '2026-03-09', 'call_date rendered per row (ISO from MM/DD/YYYY)');
   assert.equal(rows[0][2], 'CSR');
   assert.equal(rows[0][3], 'Anna');
   assert.deepEqual(rows[0].slice(4), [8, 1, 0, 480, 12, 2, 1, 720, 3, 2, 120, 4, 3, 200]);
-  assert.equal(rows[2][1], '2026-03-10', 'multi-date: row 3 carries its own date');
+  assert.equal(tuplesOf(cap.executed[3].sql)[0][1], '2026-03-10', 'multi-date: the second date carries its own date');
+});
+
+test('DBR-1: an agent the rebuild dropped is removed from Neon, and the count is said', function () {
+  install(SHEET_ROWS);
+  // Neon held 3 rows on 03/09 (one agent the rebuild no longer credits) and 1 on 03/10.
+  const cap = { executed: [], prepared: [], commits: 0, rollbacks: 0, closes: 0, ddl: 0, deleted: { '2026-03-09': 3, '2026-03-10': 1 } };
+  h.ctx.getReachableNeonConn_ = function () { return fakeConn(cap); };
+  const log = [];
+  const prevLog = h.ctx.Logger;
+  h.ctx.Logger = { log: function () { log.push(Array.prototype.slice.call(arguments).join(' ')); } };
+  try {
+    const res = h.call('backfillDirectCallToNeon');
+    assert.equal(res.removed, 1, 'the phantom row is gone');
+    assert.equal(res.upserted, 3);
+  } finally { h.ctx.Logger = prevLog; }
+});
+
+test('DBR-1: a failed date rolls back alone; earlier dates stay committed and the pointer resumes after them', function () {
+  install(SHEET_ROWS);
+  const cap = { executed: [], prepared: [], commits: 0, rollbacks: 0, closes: 0, ddl: 0 };
+  h.ctx.getReachableNeonConn_ = function () {
+    const c = fakeConn(cap);
+    const create = c.createStatement;
+    c.createStatement = function () {
+      const st = create();
+      const ex = st.execute;
+      st.execute = function (sql) { if (/'2026-03-10'|\$nq\$2026-03-10/.test(sql) || /2026-03-10/.test(sql) && /INSERT/.test(sql)) throw new Error('boom'); return ex(sql); };
+      return st;
+    };
+    return c;
+  };
+  assert.throws(function () { h.call('backfillDirectCallToNeon'); }, /boom/);
+  assert.equal(cap.commits, 1, '03/09 committed');
+  assert.equal(cap.rollbacks, 1, '03/10 rolled back');
+  const st = JSON.parse(h.state.props.DIRECT_UPSERT_RESUME);
+  assert.equal(st.afterDate, '2026-03-09');
+
+  // The re-run picks up at 03/10 only.
+  const cap2 = { executed: [], prepared: [], commits: 0, rollbacks: 0, closes: 0, ddl: 0 };
+  h.ctx.getReachableNeonConn_ = function () { return fakeConn(cap2); };
+  const res = h.call('backfillDirectCallToNeon');
+  assert.equal(res.dates, 1);
+  assert.equal(cap2.executed[0].binds[0], '2026-03-10');
+  assert.equal(h.state.props.DIRECT_UPSERT_RESUME, undefined, 'cleared on completion');
 });
 
 test('DIRECT_UPSERT_SINCE date floor limits which rows upsert', function () {
@@ -139,7 +192,9 @@ test('DIRECT_UPSERT_SINCE date floor limits which rows upsert', function () {
   h.ctx.getReachableNeonConn_ = function () { return fakeConn(cap); };
   const res = h.call('backfillDirectCallToNeon');
   assert.equal(res.upserted, 1, 'only the 03/10 row is on/after the floor');
-  const rows = tuplesOf(cap.executed[0].sql);
+  assert.deepEqual(cap.executed.filter(function (e) { return /^DELETE/.test(e.sql); }).map(function (e) { return e.binds[0]; }),
+    ['2026-03-10'], 'only the floor\'s dates are replaced; 03/09 is never cleared');
+  const rows = tuplesOf(cap.executed[1].sql);
   assert.equal(rows.length, 1);
   assert.equal(rows[0][1], '2026-03-10');
 });
@@ -173,8 +228,7 @@ test('dcUpsertRows_ + writeDirectCallRowsToNeon_ share the same single-date SQL'
   // IMP-5: the daily single-date writer is AUTHORITATIVE -- it deletes the
   // date's rows in the same transaction before the upsert, so a force
   // re-import whose rebuilt day drops an agent removes the phantom Neon
-  // row. (The multi-date backfill above stays upsert-only: its 50-row
-  // batches can hold PARTIAL dates.)
+  // row. (The multi-date backfill replaces each date the same way, DBR-1.)
   assert.equal(cap.executed.length, 2, 'DELETE + upsert');
   assert.match(cap.executed[0].sql, /DELETE FROM direct_call_history WHERE call_date = \?::date/);
   assert.equal(cap.executed[0].binds[0], '2026-03-09');
@@ -361,40 +415,36 @@ function displayGrid(rows) {
   return rows.map(function (r) { return r.map(function (v) { return String(v); }); });
 }
 
-test('IG-2: a fingerprinted pointer resumes only while the sheet is unchanged', function () {
+test('IG-2 / DBR-1: the date pointer resumes only while the sheet is unchanged', function () {
   const props = h.ctx.PropertiesService.getScriptProperties();
   const data = displayGrid(SHEET_ROWS);
-  h.call('dcResumeWrite_', props, 2, data);
+  h.call('dcResumeWrite_', props, '2026-03-09', data);
   const st = JSON.parse(h.state.props.DIRECT_UPSERT_RESUME);
-  assert.equal(st.index, 2);
+  assert.equal(st.afterDate, '2026-03-09');
   assert.equal(st.rowCount, 3);
-  assert.equal(h.call('dcResumeRead_', props, data), 2, 'unchanged sheet -> resume where it stopped');
-
-  // A force re-import deleted 03/09's two rows and appended its rebuild at the
-  // END: same row count, but a different row now sits at index 2. The old bare
-  // index resumed at 2 and the rows that slid under the pointer were never upserted.
-  const reshuffled = displayGrid([SHEET_ROWS[2], SHEET_ROWS[0], SHEET_ROWS[1]]);
-  assert.equal(h.call('dcResumeRead_', props, reshuffled), 0, 'row at the pointer changed -> restart');
-  assert.equal(h.call('dcResumeRead_', props, data.slice(0, 2)), 0, 'row count changed -> restart');
+  assert.equal(h.call('dcResumeRead_', props, data), '2026-03-09', 'unchanged sheet -> resume after that date');
+  assert.equal(h.call('dcResumeRead_', props, data.slice(0, 2)), null, 'row count changed -> restart');
 
   h.state.props.DIRECT_UPSERT_RESUME = '2';
-  assert.equal(h.call('dcResumeRead_', props, data), 0, 'a legacy bare index has no fingerprint -> restart');
+  assert.equal(h.call('dcResumeRead_', props, data), null, 'a legacy bare index -> restart');
+  h.state.props.DIRECT_UPSERT_RESUME = JSON.stringify({ index: 2, rowCount: 3, key: 'x' });
+  assert.equal(h.call('dcResumeRead_', props, data), null, 'an older index pointer -> restart, never a skip');
   delete h.state.props.DIRECT_UPSERT_RESUME;
 });
 
-test('IG-2: backfillDirectCallToNeon honours a valid pointer and restarts on a stale one', function () {
+test('IG-2 / DBR-1: backfillDirectCallToNeon honours a valid pointer and restarts on a stale one', function () {
   install(SHEET_ROWS);
   const props = h.ctx.PropertiesService.getScriptProperties();
-  h.call('dcResumeWrite_', props, 2, displayGrid(SHEET_ROWS));
+  h.call('dcResumeWrite_', props, '2026-03-09', displayGrid(SHEET_ROWS));
   let cap = { executed: [], prepared: [], commits: 0, rollbacks: 0, closes: 0, ddl: 0 };
   h.ctx.getReachableNeonConn_ = function () { return fakeConn(cap); };
-  assert.equal(h.call('backfillDirectCallToNeon').upserted, 1, 'resumed at index 2: one row left');
+  assert.equal(h.call('backfillDirectCallToNeon').upserted, 1, 'resumed after 03/09: one date left');
   assert.equal(h.state.props.DIRECT_UPSERT_RESUME, undefined, 'cleared on completion');
 
   install(SHEET_ROWS.slice(0, 2));   // the sheet shrank since the pointer was written
-  h.state.props.DIRECT_UPSERT_RESUME = JSON.stringify({ index: 1, rowCount: 3, key: 'x' });
+  h.state.props.DIRECT_UPSERT_RESUME = JSON.stringify({ afterDate: '2026-03-09', rowCount: 3 });
   cap = { executed: [], prepared: [], commits: 0, rollbacks: 0, closes: 0, ddl: 0 };
-  assert.equal(h.call('backfillDirectCallToNeon').upserted, 2, 'stale pointer -> every row from the top');
+  assert.equal(h.call('backfillDirectCallToNeon').upserted, 2, 'stale pointer -> every date from the first');
 });
 
 // ---- ADT-3 (owner 2026-11-06): P-9 for the direct writers -----------------
@@ -406,7 +456,8 @@ function seqConn(seq) {
     setAutoCommit: function (v) { seq.push('AUTOCOMMIT:' + v); },
     createStatement: function () { return { execute: function (sql) { seq.push(String(sql).slice(0, 40)); return true; }, close: function () {} }; },
     prepareStatement: function (sql) {
-      return { setString: function () {}, setInt: function () {}, execute: function () { seq.push(String(sql).slice(0, 40)); return true; }, close: function () {} };
+      return { setString: function () {}, setInt: function () {}, execute: function () { seq.push(String(sql).slice(0, 40)); return true; },
+        executeUpdate: function () { seq.push(String(sql).slice(0, 40)); return 0; }, close: function () {} };
     },
     commit: function () { seq.push('COMMIT'); }, rollback: function () { seq.push('ROLLBACK'); }, close: function () {},
   };

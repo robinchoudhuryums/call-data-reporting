@@ -1061,7 +1061,9 @@ runs its authoritative date-DELETE even for an EMPTY row set (matching
 `dcWriteSheet_`'s unconditional clear), skipping only when there is no
 date at all. The deferred bulk mirror is flushed by the editor-run
 **`backfillDirectCallToNeon()`** (cdr-import-local; resumable via
-`DIRECT_UPSERT_RESUME`, optional `DIRECT_UPSERT_SINCE` floor); the shared
+`DIRECT_UPSERT_RESUME` -- a DATE pointer since DBR-1 -- optional
+`DIRECT_UPSERT_SINCE` floor), which since DBR-1 replaces each date the same
+authoritative way (DELETE + upsert, one commit per date); the shared
 `dcUpsertRows_` holds the upsert SQL for both writers -- since R39 it emits
 inline literals through `neonWrite.js`'s `neonInsertInline_` (same project,
 so the Direct writer now DEPENDS on that helper family; suites that call it

@@ -1179,7 +1179,7 @@ function dcUpsertRows_(conn, rows) {
   // row a second time"). The sheet-derived backfill (backfillDirectCallToNeon)
   // can carry duplicated rows (known-issues: pre-F-3 re-import duplicates are
   // NOT auto-removed) -- one such batch previously threw and re-threw at the
-  // same DIRECT_UPSERT_RESUME index forever. Last-write-wins dedupe (the
+  // same DIRECT_UPSERT_RESUME pointer forever. Last-write-wins dedupe (the
   // later sheet row is the fresher rebuild).
   const seen = {};
   const order = [];
@@ -1343,8 +1343,8 @@ function writeDirectCallRowsToNeon_(rows, monthYear, isoDate, events) {
     // replace the date authoritatively -- an agent who drops out of a
     // force-rebuilt day no longer lingers as a phantom Neon row. Same
     // transaction: a failed insert rolls the delete back too. The
-    // multi-date backfill (dcUpsertRows_ direct, partial 50-row batches)
-    // deliberately does NOT get this.
+    // multi-date backfill (backfillDirectCallToNeon) replaces each date the
+    // same way since DBR-1.
     const del = conn.prepareStatement('DELETE FROM direct_call_history WHERE call_date = ?::date');
     del.setString(1, isoDate);
     del.execute();
@@ -1371,70 +1371,60 @@ function writeDirectCallRowsToNeon_(rows, monthYear, isoDate, events) {
 }
 
 // -- Deferred Neon mirror backfill (Phase 3) ----------------------------------
-// IG-2 (broad-scan 2026-10-01): DIRECT_UPSERT_RESUME was the last BARE
-// positional index (cdr-report's four *_RESUME pointers got fingerprints in
-// T-8). dcWriteSheet_ deletes a rebuilt date's rows and appends them at the
-// END, so a force re-import between two runs slid every later row up under the
-// pointer and the resumed run skipped those rows for good -- the backfill does
-// no per-date replace, so the gap was permanent. Same fix as T-8, kept local
-// (different project): the pointer carries the grid's row count and the key of
-// the row it resumes AT; any mismatch -- or a legacy bare integer -- restarts
-// from 0, which is always safe because the upsert is ON CONFLICT idempotent.
-var DC_RESUME_KEY_COLS_ = [1, 2, 3];   // Direct Call History: B date, C dept, D agent
-
-function dcResumeKey_(row) {
-  return DC_RESUME_KEY_COLS_.map(function (c) {
-    return String(row && row[c] != null ? row[c] : '').trim();
-  }).join('\u0001');
-}
-
+// DBR-1 (owner report 2026-12-07): the backfill REPLACES each date it mirrors
+// -- DELETE the date, insert the sheet's rows for it, commit -- exactly as the
+// daily writer has since IMP-5. It used to upsert 50-row batches with no
+// delete, so an agent a rebuild stopped crediting (the DCA rules, a roster
+// edit) kept their OLD row in direct_call_history and the Direct Calls report
+// over-counted every re-imported date. The sheet holds a date's COMPLETE
+// per-agent set (dcWriteSheet_ refreshes a date as a whole), so replacing a
+// date from it is safe; a date with no sheet rows is never touched.
+//
+// The resume pointer is therefore a DATE, not a row index: `afterDate` is the
+// last date fully replaced, and a resumed run starts after it. IG-2's rule
+// stands -- a pointer is honoured only while the sheet is unchanged (its row
+// count), and anything else (a legacy index pointer, a changed sheet) restarts
+// from the first date, which is always safe because a replace is idempotent.
 function dcResumeRead_(props, data) {
   const raw = props.getProperty('DIRECT_UPSERT_RESUME');
-  if (!raw) return 0;
+  if (!raw) return null;
   let st = null;
   try { st = JSON.parse(raw); } catch (e) { st = null; }
-  if (!st || typeof st !== 'object') {
-    dcLog_('DIRECT_UPSERT_RESUME = "%s" is a legacy positional pointer with no row fingerprint '
-      + '-- restarting from 0 so no row can be skipped (IG-2).', raw);
-    return 0;
+  if (!st || typeof st !== 'object' || !/^\d{4}-\d{2}-\d{2}$/.test(String(st.afterDate || ''))) {
+    dcLog_('DIRECT_UPSERT_RESUME = "%s" is not a date pointer (an older run) -- restarting from the first date '
+      + 'so no date is skipped (DBR-1).', raw);
+    return null;
   }
-  let idx = parseInt(st.index, 10);
-  if (isNaN(idx) || idx < 0) idx = 0;
-  let why = null;
-  if (st.rowCount !== data.length) why = 'row count changed (' + st.rowCount + ' -> ' + data.length + ')';
-  else if (idx < data.length && dcResumeKey_(data[idx]) !== st.key) why = 'the row at index ' + idx + ' changed';
-  if (why) {
-    dcLog_('DIRECT_UPSERT_RESUME: the sheet changed since the last run -- %s. Restarting from 0 '
-      + 'so no row is skipped (IG-2).', why);
-    return 0;
+  if (st.rowCount !== data.length) {
+    dcLog_('DIRECT_UPSERT_RESUME: the sheet changed since the last run -- row count changed (%s -> %s). '
+      + 'Restarting from the first date so no date is skipped (IG-2).', st.rowCount, data.length);
+    return null;
   }
-  return idx;
+  return st.afterDate;
 }
 
-function dcResumeWrite_(props, idx, data) {
+function dcResumeWrite_(props, afterDate, data) {
   props.setProperty('DIRECT_UPSERT_RESUME', JSON.stringify({
-    index: idx,
+    afterDate: afterDate,
     rowCount: data.length,
-    key: idx < data.length ? dcResumeKey_(data[idx]) : '',
     writtenAt: new Date().toISOString(),
   }));
 }
 
 /**
- * Editor-run: mirror the WHOLE `Direct Call History` sheet to Neon
- * `direct_call_history` with ON CONFLICT DO UPDATE. The companion to the
- * bulk-backfill path, which builds the SHEET per date with skipNeon (the
- * per-date JDBC latency dominates a long multi-date run) and defers the mirror
- * to this single end-pass -- exactly the DQE skipNeon + backfillDQEHistoryUpsert
- * pattern, but cdr-import-local (the Direct writer + table DDL live here, so no
- * cross-project move).
+ * Editor-run: mirror the `Direct Call History` sheet to Neon
+ * `direct_call_history`, REPLACING each date (DBR-1): the date's Neon rows are
+ * deleted and the sheet's rows for it inserted, in one transaction per date.
+ * The companion to the bulk-backfill path, which builds the SHEET per date
+ * with skipNeon (the per-date JDBC latency dominates a long multi-date run)
+ * and defers the mirror to this end-pass -- the DQE skipNeon +
+ * backfillDQEHistoryUpsert pattern, cdr-import-local.
  *
  * One connection for the whole pass (the slow handshake is paid once).
  * Resumable via the `DIRECT_UPSERT_RESUME` Script Property (clear to re-run
- * from the top); optional `DIRECT_UPSERT_SINCE` (YYYY-MM-DD) date floor so you
- * can mirror only recently-rebuilt dates. Commits per 50-row batch + saves the
- * resume index so a timeout (or a batch error) loses no committed progress;
- * the upsert is idempotent so a re-run is always safe.
+ * from the first date); optional `DIRECT_UPSERT_SINCE` (YYYY-MM-DD) date floor
+ * so you can mirror only recently-rebuilt dates. A timeout (or a failed date)
+ * keeps every date already committed; a re-run is always safe.
  */
 function backfillDirectCallToNeon() {
   const ss = SpreadsheetApp.openById(getTargetSsId_());
@@ -1445,12 +1435,38 @@ function backfillDirectCallToNeon() {
 
   const data = sheet.getRange(2, 1, lastRow - 1, DIRECT_CALL_HISTORY_HEADERS.length).getDisplayValues();
   const props = PropertiesService.getScriptProperties();
-  let startIndex = dcResumeRead_(props, data);   // IG-2
   let sinceFloor = props.getProperty('DIRECT_UPSERT_SINCE');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(sinceFloor || ''))) sinceFloor = null;
-  dcLog_('Direct upsert: starting at index %s of %s%s', startIndex, data.length,
-    sinceFloor ? ' (date floor >= ' + sinceFloor + ')' : '');
-  if (startIndex >= data.length) { dcLog_('Direct upsert complete. Clear DIRECT_UPSERT_RESUME to re-run.'); return { upserted: 0 }; }
+  const afterDate = dcResumeRead_(props, data);   // IG-2 / DBR-1
+
+  // Group the sheet's rows by date: each date is replaced as a whole.
+  const byDate = {};
+  for (let i = 0; i < data.length; i++) {
+    const r = data[i];
+    const dept = String(r[2] || '').trim();
+    const agent = String(r[3] || '').trim();
+    const cd = (typeof parseDateForNeon === 'function') ? parseDateForNeon(r[1]) : null;
+    if (!cd || !dept || !agent) continue;             // skip blank/malformed rows
+    if (sinceFloor && cd < sinceFloor) continue;      // date floor
+    (byDate[cd] = byDate[cd] || []).push({
+      monthYear: r[0] || null, isoDate: cd, dept: dept, agent: agent,
+      ib_int_answered: parseInt(r[4], 10) || 0, ib_int_missed_free: parseInt(r[5], 10) || 0,
+      ib_int_missed_busy: parseInt(r[6], 10) || 0, ib_int_talk_sec: parseInt(r[7], 10) || 0,
+      ib_ext_answered: parseInt(r[8], 10) || 0, ib_ext_missed_free: parseInt(r[9], 10) || 0,
+      ib_ext_missed_busy: parseInt(r[10], 10) || 0, ib_ext_talk_sec: parseInt(r[11], 10) || 0,
+      ob_int_total: parseInt(r[12], 10) || 0, ob_int_connected: parseInt(r[13], 10) || 0, ob_int_talk_sec: parseInt(r[14], 10) || 0,
+      ob_ext_total: parseInt(r[15], 10) || 0, ob_ext_connected: parseInt(r[16], 10) || 0, ob_ext_talk_sec: parseInt(r[17], 10) || 0,
+    });
+  }
+  const dates = Object.keys(byDate).sort().filter(function (d) { return !afterDate || d > afterDate; });
+  dcLog_('Direct upsert: %s date(s) to replace%s%s', dates.length,
+    sinceFloor ? ' (date floor >= ' + sinceFloor + ')' : '',
+    afterDate ? ' (resuming after ' + afterDate + ')' : '');
+  if (!dates.length) {
+    props.deleteProperty('DIRECT_UPSERT_RESUME');
+    dcLog_('Direct upsert complete: nothing left to replace.');
+    return { upserted: 0, dates: 0, removed: 0 };
+  }
 
   const conn = getReachableNeonConn_();
   if (!conn) { dcLog_('Direct upsert: Neon unreachable (NEON_* Script Properties set?).'); return { upserted: 0, unreachable: true }; }
@@ -1463,54 +1479,45 @@ function backfillDirectCallToNeon() {
   }
   conn.setAutoCommit(false);
 
-  const BATCH_SIZE = 50;
   const TIME_LIMIT_MS = 240000;
   const startTime = Date.now();
-  let totalUpserted = 0;
-  let i = startIndex;
+  let totalUpserted = 0, totalRemoved = 0, done = 0;
   try {
-    while (i < data.length) {
+    for (let di = 0; di < dates.length; di++) {
+      const iso = dates[di];
       if (Date.now() - startTime > TIME_LIMIT_MS) {
-        dcResumeWrite_(props, i, data);
-        dcLog_('Direct upsert: time limit reached; resume at index %s. Upserted %s. Run again to continue.', i, totalUpserted);
-        return { upserted: totalUpserted, resumeAt: i };   // finally closes conn
+        if (di > 0) dcResumeWrite_(props, dates[di - 1], data);
+        dcLog_('Direct upsert: time limit reached after %s date(s); resume after %s. Upserted %s, removed %s stale row(s). Run again to continue.',
+          done, di > 0 ? dates[di - 1] : '(none yet)', totalUpserted, totalRemoved);
+        return { upserted: totalUpserted, removed: totalRemoved, dates: done, resumeAfter: di > 0 ? dates[di - 1] : null };
       }
-      const batchStartIdx = i;
-      const batch = [];
-      const batchEnd = Math.min(i + BATCH_SIZE, data.length);
-      while (i < batchEnd) {
-        const r = data[i];
-        i++;
-        const dept = String(r[2] || '').trim();
-        const agent = String(r[3] || '').trim();
-        const cd = (typeof parseDateForNeon === 'function') ? parseDateForNeon(r[1]) : null;
-        if (!cd || !dept || !agent) continue;             // skip blank/malformed rows
-        if (sinceFloor && cd < sinceFloor) continue;      // date floor
-        batch.push({
-          monthYear: r[0] || null, isoDate: cd, dept: dept, agent: agent,
-          ib_int_answered: parseInt(r[4], 10) || 0, ib_int_missed_free: parseInt(r[5], 10) || 0,
-          ib_int_missed_busy: parseInt(r[6], 10) || 0, ib_int_talk_sec: parseInt(r[7], 10) || 0,
-          ib_ext_answered: parseInt(r[8], 10) || 0, ib_ext_missed_free: parseInt(r[9], 10) || 0,
-          ib_ext_missed_busy: parseInt(r[10], 10) || 0, ib_ext_talk_sec: parseInt(r[11], 10) || 0,
-          ob_int_total: parseInt(r[12], 10) || 0, ob_int_connected: parseInt(r[13], 10) || 0, ob_int_talk_sec: parseInt(r[14], 10) || 0,
-          ob_ext_total: parseInt(r[15], 10) || 0, ob_ext_connected: parseInt(r[16], 10) || 0, ob_ext_talk_sec: parseInt(r[17], 10) || 0,
-        });
-      }
-      if (!batch.length) continue;
       try {
-        dcUpsertRows_(conn, batch);
+        const del = conn.prepareStatement('DELETE FROM direct_call_history WHERE call_date = ?::date');
+        del.setString(1, iso);
+        const deleted = del.executeUpdate();
+        del.close();
+        const n = dcUpsertRows_(conn, byDate[iso]);
         conn.commit();
-        totalUpserted += batch.length;
+        totalUpserted += n;
+        // Rows Neon held for this date that the sheet no longer has (an agent
+        // the rebuild stopped crediting). The last-write-wins dedupe can make n
+        // smaller than the sheet's row count, so this is never negative.
+        const removed = Math.max(0, (Number(deleted) || 0) - n);
+        totalRemoved += removed;
+        done++;
+        if (removed > 0) dcLog_('Direct upsert: %s replaced -- %s row(s), %s stale row(s) removed.', iso, n, removed);
       } catch (e) {
         try { conn.rollback(); } catch (re) {}
-        dcResumeWrite_(props, batchStartIdx, data);
-        dcLog_('Direct upsert batch failed, rolled back. Resume at %s. Error: %s', batchStartIdx, (e && e.message ? e.message : e));
+        if (di > 0) dcResumeWrite_(props, dates[di - 1], data);
+        dcLog_('Direct upsert: %s failed, rolled back (its Neon rows are as they were). Resume after %s. Error: %s',
+          iso, di > 0 ? dates[di - 1] : '(none yet)', (e && e.message ? e.message : e));
         throw e;
       }
     }
     props.deleteProperty('DIRECT_UPSERT_RESUME');
-    dcLog_('Direct upsert complete. Total upserted into Neon: %s', totalUpserted);
-    return { upserted: totalUpserted };
+    dcLog_('Direct upsert complete: %s date(s) replaced, %s row(s) upserted, %s stale row(s) removed.',
+      done, totalUpserted, totalRemoved);
+    return { upserted: totalUpserted, removed: totalRemoved, dates: done };
   } finally {
     try { conn.close(); } catch (ce) {}
   }
