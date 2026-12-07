@@ -345,7 +345,11 @@ tests/
                               this batch),
                               cache-warm-budget (the
                               O-4 whole-run budget), neon-backfill-resume
-                              (T-8 fingerprinted resume pointers + the
+                              (T-8 fingerprinted resume pointers; BU-1 the
+                              DQE_UPSERT_UNTIL ceiling, the refusal when it
+                              precedes the floor; BU-2 the inline write ==
+                              the bound fallback value for value, 200-row
+                              commits packed by size; + the
                               T-7 sanitizer-loss tally + the R33 zero-bind
                               phones-only refill, the R34 missing-parents
                               pass, the R35 inline parent upsert, the R37

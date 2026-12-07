@@ -6,7 +6,7 @@ Phase: implement
 Scope: broad (/broad-scan, whole codebase)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-12-04
+Updated: 2026-12-07
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -19,8 +19,12 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-261-4 | script-6-ir.html resolveComparisonWindow_ 'prevPeriod' preview: the client mirror of computePriorWindow_ reads all-department exception days only, so the hint can differ by a day from the server's PE-5 window on a one-department day (the request sends priorMode; results are right) | -> next audit
 - FO-261-8 | TransferRetries.gs getTransferRetries: the admin case list neither leaves out nor marks an exception day (EXC-2 says a call-level view marks one) | -> next audit
 - FO-261-11 | SystemHealth.gs healthRuleRegisterRow_ (ST3): a date after the ledger's start with no row (a failed ledger write) reads like pre-ledger history; compare DQE's dates since the ledger began and name the unrecorded ones | -> next audit
+- FO-261-17 | cdr-report neonbackfill.js: `backfillDQEHistory` (DO NOTHING) and `backfillQCDHistory` still bind every value per row; the INV-68 inline switch would speed them up | -> next audit
+- FO-261-18 | cdr-report backfillDQEHistoryUpsert: the resume pointer is not keyed on the DQE_UPSERT_SINCE/UNTIL window, so a window change mid-run resumes at the old index (documented only) | -> next audit
 
 ## OPEN NOW (read this first)
+- **2026-12-07 -- BU-1 + BU-2 IMPLEMENTED (block `.cycle/blocks/261-bu-1-2-broad-implement.md`).** Owner: the re-import batch's `backfillDQEHistoryUpsert` mirrored ~50 rows a minute. BU-1 adds the `DQE_UPSERT_UNTIL` ceiling (cdr-report) beside `DQE_UPSERT_SINCE`; BU-2 writes inline literals (INV-68) via neonWrite.js's DQE head/tail/tuple, 200-row commits. 3,340 tests + lint + INV-16 guard + module-deps green.
+  **Where I left off:** committed + pushed on claude/wonderful-bardeen-vcbwse; no PR (not asked). Owner-side: push cdr-report; per batch set SINCE/UNTIL and run the upsert (the current pointer sits mid-run at 32700 with SINCE=2026-09-21 -- finish it before changing the window). Next: the cycle close (/verify in a fresh session, then /health-synthesis).
 - **2026-12-04 (3) -- BA-3 ADDED (owner request; no block).** `runBackfillBeforeAfter` (dashboard, DirectCallReport.gs, admin): type the batch's dates into `BACKFILL_BA_FROM` / `_TO` at the top of the function in the web editor and run it -- stores the window for both before/after reports and runs DQE then Direct into one log (#26, #56). 3,335 tests + lint + INV-16 guard + module-deps green; dashboard deploy needed, no client change.
 - **2026-12-04 (2) -- BA-1 + BA-2 FIXED (owner report; direct bug fix, no block).** The first split batch's bulk rebuild: the QCD Neon mirror failed ("value too long for type character varying(20)": the Month cell, coerced to a Date in Pending Archive, overflowed `qcd_history.month_year`) and the resumed final archive was killed at the ceiling inside the post-archive sorts, leaving Pending Archive full. Month / Week now come from the row's date; Pending Archive is cleared and the run closed before any sort, and sorts past the run's budget are skipped (logged `historicalSort:<sheet>`). 3,334 tests + lint + INV-16 guard green; cdr-import only.
   **Where I left off:** committed + pushed on claude/wonderful-bardeen-vcbwse (restarted from main after #427). Owner-side: push cdr-import, click Resume Bulk Processing once to finish the archive (it re-mirrors CDR + QCD from the sheets), then the before/after reports and the two upserts. Open question, not chased: why the four sorts are that slow on the CDR Report workbook (the new per-sort timing lines will say).

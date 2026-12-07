@@ -63,7 +63,10 @@ Health bullet; per-call table semantics are in
   with ZERO bound params, packed to `NEON_INLINE_STMT_CHARS_` (30 KB -- R38
   in fix-history has the bridge's cap); a lone oversize tuple falls back to the ORIGINAL
   bound insert (`dqeBoundInsert_` / `qcdBoundInsert_` / `cdrBoundInsert_` /
-  `dcBoundUpsert_`); the writer suites pin inline == bound value-for-value. One
+  `dcBoundUpsert_`); the writer suites pin inline == bound value-for-value.
+  cdr-report's `backfillDQEHistoryUpsert` writes the same way since BU-2 (the
+  DQE head/tail/tuple, committing per 200-row batch so its resume pointer
+  keeps working; `neon-backfill-resume.test.js` pins inline == bound). One
   `conn.commit()` after the loop: smaller commits add round-trips AND leave
   partial rows behind on a mid-loop timeout. (3) **One probed connection per
   writer** via `getReachableNeonConn_()` (above), not a separate probe +
