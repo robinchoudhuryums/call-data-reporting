@@ -586,7 +586,8 @@ test('RB-6: a reordered CSR header keeps the date\'s existing rows -- the check 
       'Raw Data': [['h']], 'CDR Output': [['h']], 'DO NOT EDIT!': [['h']],
       'CDR Historical Data': [['A', 'B', 'Date'], ['m', 'x', '09/23/2026']],
       'Q Path Historical Data': [['A', 'B', 'Date'], ['m', 'x', '09/23/2026']],
-      'QCD Historical Data': [['A', 'B', 'Date'], ['m', 'x', '09/23/2026']],
+      // WK-1: the existing QCD row carries a call, so clearing it is a real loss
+      'QCD Historical Data': [['A', 'B', 'Date', 'Q', 'S', 'T', 'An', 'Ab'], ['m', 'x', '09/23/2026', 'q', 's', 5, 4, 1]],
       'CSR Transfer Historical Data': [['A', 'B', 'Date'], ['m', 'x', '09/23/2026']],
       'DQE Historical Data': [['A', 'Date'], ['m', '09/23/2026']],
       'Direct Call History': [['A', 'Date'], ['m', '09/23/2026']],
@@ -632,4 +633,31 @@ test('RB-6: a reordered CSR header keeps the date\'s existing rows -- the check 
   assert.ok(ok.deleted.indexOf('CSR Transfer Historical Data') !== -1, 'a clean header force-rebuilds CSR as before');
   assert.deepEqual(ok.seen, { skipCSR: false, skipQCD: false, fdelCsr: true, fdelQcd: true });
   assert.equal(ok.logged.filter(function (e) { return e.step === 'processIntegratedHistory:CSR'; }).length, 0);
+});
+
+// ── WK-1: a weekend / holiday date held no calls, so clearing it loses nothing ──
+
+test('WK-1: qcdDateRowsWithCalls_ counts only the date\'s rows that carry a call, before the delete', function () {
+  const { makeFakeSheet } = require('../harness/fakeSheet');
+  const h = loadGas({ project: 'cdr-import', files: ['autoImport.js'] });
+  const sun = new Date(2026, 8, 13, 12), mon = new Date(2026, 8, 14, 12);
+  const row = function (d, t, a, b) { return ['Sep 2026', 'w', d, 'A_Q_CSR', 'Total Calls', t, a, b]; };
+  const hdr = ['Month', 'Week', 'Date', 'Queue', 'Source', 'Total', 'Answered', 'Abandoned'];
+  // Sunday: 48 zero rows, with a Monday row carrying calls in the middle of the span.
+  const rows = [hdr];
+  for (let i = 0; i < 24; i++) rows.push(row(sun, 0, 0, 0));
+  rows.push(row(mon, 9, 8, 1));
+  for (let i = 0; i < 24; i++) rows.push(row('9/13/2026', '', '', ''));
+  const sheet = makeFakeSheet('QCD Historical Data', rows);
+  assert.equal(h.call('qcdDateRowsWithCalls_', sheet, sun), 0, 'a no-call date reads 0 even with a busy day inside its span');
+  assert.equal(h.call('qcdDateRowsWithCalls_', sheet, mon), 1);
+  assert.equal(h.call('qcdDateRowsWithCalls_', sheet, new Date(2026, 8, 15, 12)), 0, 'no rows for the date');
+  sheet.getRange = function () { throw new Error('quota'); };
+  assert.equal(h.call('qcdDateRowsWithCalls_', sheet, sun), -1, 'an unreadable count keeps the guard armed');
+
+  // Wired: read before the QCD delete, and only a 0 (not -1) disarms the guard.
+  const blk = SRC.slice(SRC.indexOf('if (existsInQCD) {\n        const qcdHD'), SRC.indexOf('existsInQCD = false;', SRC.indexOf('if (existsInQCD) {\n        const qcdHD')));
+  const iCount = blk.indexOf('if (qcdDateRowsWithCalls_(qcdHD, dateObj) === 0) forceDeleted.qcd = false;');
+  assert.ok(iCount > 0 && iCount < blk.indexOf('deleteHistoricalRowsForDate(qcdHD'), 'counted before the rows are deleted');
+  assert.ok(SRC.indexOf('forceDeleted.qcd = !!existsInQCD;') < SRC.indexOf('if (qcdDateRowsWithCalls_(qcdHD'), 'refines the P26 capture, after it');
 });

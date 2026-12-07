@@ -1508,7 +1508,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   queue (`bulkBackfill:QCD`/`:CSR`, counted at `queueToPendingArchive`).
   **P26: every guard -- `refuseIfForce_`'s `opts.force` included -- fires
   only when force AND that sheet's date rows were ACTUALLY deleted** (the
-  caller's per-sheet `forceDeleted` capture), so an always-force Manual
+  caller's per-sheet `forceDeleted` capture; for QCD, only when those rows
+  carried a call -- WK-1, `qcdDateRowsWithCalls_`, so a weekend's 48 zero rows
+  never alarm), so an always-force Manual
   Export of a first-time light day is a legitimate rows:0, never a false
   "data may be lost" alarm. **CDR is guarded too (CR-9: its live reader is
   cdr-report's Custom Report Builder); Q Path has NO reader and is left

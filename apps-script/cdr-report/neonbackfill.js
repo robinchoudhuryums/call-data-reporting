@@ -23,8 +23,9 @@
 //   it to avoid nulling the JSONB). Resumable via CDR_BACKFILL_RESUME.
 //   (T-8: every *_RESUME pointer in THIS file is a fingerprinted JSON
 //   {index,rowCount,key}; a sheet change since the last run restarts from 0 --
-//   see nbResumeRead_. cdr-import's DIRECT_UPSERT_RESUME has carried the same
-//   fingerprint since IG-2, via its own dcResumeRead_ -- a different project.)
+//   see nbResumeRead_. cdr-import's DIRECT_UPSERT_RESUME carries the same
+//   row-count check since IG-2, via its own dcResumeRead_ -- a different
+//   project -- and since DBR-1 points at a DATE, the unit it replaces.)
 // ============================================================================
 
 

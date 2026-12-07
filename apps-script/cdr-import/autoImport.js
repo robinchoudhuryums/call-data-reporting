@@ -816,7 +816,14 @@ function processNewImport(force = false, specificDateStr = null, silent = false,
       }
       if (existsInQCD) {
         const qcdHD = targetSS.getSheetByName("QCD Historical Data");
-        if (qcdHD) { deleteHistoricalRowsForDate(qcdHD, dateObj, 3); if (histDateCache) histDateCache.qcd.delete(dateKey); }
+        if (qcdHD) {
+          // WK-1: a date whose existing QCD rows carry NO call (a weekend or
+          // holiday: the engine still writes 48 zero rows) loses nothing when
+          // it is cleared, so its 48-zero-row rebuild is not a possible loss.
+          // An unreadable count (-1) keeps the guard armed.
+          if (qcdDateRowsWithCalls_(qcdHD, dateObj) === 0) forceDeleted.qcd = false;
+          deleteHistoricalRowsForDate(qcdHD, dateObj, 3); if (histDateCache) histDateCache.qcd.delete(dateKey);
+        }
         existsInQCD = false;
       }
       // RB-6: `existsInCSR` stays true when the header check refused, so the
@@ -1283,6 +1290,37 @@ function qcdRowsWithCalls_(rows, totalIdx) {
     if ((Number(r[totalIdx]) || 0) + (Number(r[totalIdx + 1]) || 0) + (Number(r[totalIdx + 2]) || 0) > 0) n++;
   });
   return n;
+}
+
+/**
+ * WK-1: how many of a date's rows ALREADY in QCD Historical Data carry a call
+ * (cols F..H, the qcdRowsWithCalls_ rule), read before a force re-import
+ * clears them. Reads the date column (C) the same way the delete matches it,
+ * then only the matching rows' span. Returns -1 when the read fails, so a
+ * caller keeps its loss guard armed.
+ */
+function qcdDateRowsWithCalls_(sheet, dateObj) {
+  try {
+    const lastRow = sheet.getLastRow();
+    if (lastRow < 2) return 0;
+    const tz = historySheetTz_(sheet);
+    const targetKey = historyDateKey_(dateObj, tz);
+    const dates = sheet.getRange(2, 3, lastRow - 1, 1).getDisplayValues();
+    let first = -1, last = -1;
+    for (let i = 0; i < dates.length; i++) {
+      if (historyCellIso_(dates[i][0], tz) === targetKey) { if (first < 0) first = i; last = i; }
+    }
+    if (first < 0) return 0;
+    const span = sheet.getRange(first + 2, 6, last - first + 1, 3).getValues();
+    const rows = [];
+    for (let k = 0; k < span.length; k++) {
+      if (historyCellIso_(dates[first + k][0], tz) === targetKey) rows.push(span[k]);
+    }
+    return qcdRowsWithCalls_(rows, 0);
+  } catch (e) {
+    console.log('qcdDateRowsWithCalls_: ' + (e && e.message ? e.message : e) + ' -- keeping the QCD loss guard armed.');
+    return -1;
+  }
 }
 
 // ─────────────────────────────────────────────

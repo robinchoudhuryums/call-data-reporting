@@ -735,9 +735,13 @@ When something looks wrong, before assuming a code bug, check:
     before the backfill; afterwards Neon matches the sheet and the before is
     gone. The DQE twin is `runDqeBeforeAfterReport` (#56); `runBackfillBeforeAfter`
     runs both for one window in one step (BA-3, #56). Tunable Script Properties (cdr-import):
-    `DIRECT_UPSERT_RESUME` (resume index; clear to re-run from the top) and
+    `DIRECT_UPSERT_RESUME` (the last date fully replaced; clear to re-run from
+    the top -- an older index-shaped pointer restarts on its own, DBR-1) and
     `DIRECT_UPSERT_SINCE` (YYYY-MM-DD date floor, so you mirror only the
-    recently-rebuilt dates). Idempotent (re-run safe); reuses the same `NEON_*`
+    recently-rebuilt dates). **Since DBR-1 it REPLACES each date** (DELETE the
+    date, insert the sheet's rows, one commit per date), so an agent a rebuild
+    dropped no longer lingers in `direct_call_history`; the log names each
+    date's stale rows removed. Idempotent (re-run safe); reuses the same `NEON_*`
     props the inline mirror uses (#16). The daily import already mirrors Direct
     inline, so this is ONLY for the bulk path. **It restores the COUNTS only
     (`direct_call_history`), never the per-call list (`direct_calls`, #90)**,

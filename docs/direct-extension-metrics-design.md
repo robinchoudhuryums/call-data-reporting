@@ -48,8 +48,9 @@ dates, following the DQE skipNeon + end-pass-upsert pattern.
   per-date failure never aborts the run).
 - `backfillDirectCallToNeon()` (editor-run, `directCallMetrics.js`, **CDR
   Import** — the Direct writer + table DDL are cdr-import-local, so no
-  cross-project move): one connection for the whole pass, batched
-  `ON CONFLICT DO UPDATE`, resumable via `DIRECT_UPSERT_RESUME`, optional
+  cross-project move): one connection for the whole pass, each date
+  REPLACED (DELETE + `ON CONFLICT DO UPDATE`, one commit per date, DBR-1),
+  resumable via `DIRECT_UPSERT_RESUME` (a date pointer), optional
   `DIRECT_UPSERT_SINCE` (YYYY-MM-DD) date floor. The deferred end-pass that
   mirrors the sheet to Neon after a bulk rebuild (the DQE
   `backfillDQEHistoryUpsert` analogue). The bulk-complete alert reminds the
