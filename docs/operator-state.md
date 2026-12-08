@@ -722,18 +722,23 @@ When something looks wrong, before assuming a code bug, check:
 26. Direct-call history backfill (cdr-import; only relevant if you want Direct
     history for past dates rather than going-forward-only). The bulk-backfill
     path (`bulkHistoricalUpdate`) now builds `Direct Call History` per date with
-    the Neon mirror DEFERRED (`skipNeon`), exactly like DQE. **After a bulk
-    rebuild, run `backfillDirectCallToNeon()` from the CDR Import editor** to
-    mirror those dates to `direct_call_history` (`ON CONFLICT DO UPDATE`); the
-    bulk-complete alert reminds you. **Before it, see what changed (FO-261-16):**
+    the Neon mirror DEFERRED (`skipNeon`), exactly like DQE. **Since BM-1
+    (2026-12-08) the bulk run copies those dates to Neon itself when it
+    closes -- counts AND the per-call list (#56, #90)** -- so
+    `backfillDirectCallToNeon()` (cdr-import editor) is for repairs, and the
+    bulk-complete alert names it only when the run could not queue its dates.
+    **To see what changed first (FO-261-16), set `BULK_HOLD_NEON=true`
+    (cdr-import) before the bulk run**, then:
     set the DASHBOARD Script Properties `DIRECT_BEFORE_AFTER_FROM` / `_TO` to
     the rebuilt dates (at most 31 days) and run `runDirectBeforeAfterReport`
     (dashboard editor, admin, read-only) -- per date, each department's
     answered / missed / missed while busy / talk / answer rate and calls to
     colleagues / outside numbers before -> after, the (agent, department) rows
     added or dropped, and the five largest per-agent changes. It must run
-    before the backfill; afterwards Neon matches the sheet and the before is
-    gone. The DQE twin is `runDqeBeforeAfterReport` (#56); `runBackfillBeforeAfter`
+    while the copy is held (or, on a hand repair, before the backfill);
+    afterwards Neon matches the sheet and the before is gone. Without the
+    hold, the summary email's per-date Neon rows before -> after stand in
+    for it. The DQE twin is `runDqeBeforeAfterReport` (#56); `runBackfillBeforeAfter`
     runs both for one window in one step (BA-3, #56). Tunable Script Properties (cdr-import):
     `DIRECT_UPSERT_RESUME` (the last date fully replaced; clear to re-run from
     the top -- an older index-shaped pointer restarts on its own, DBR-1) and
@@ -2353,26 +2358,30 @@ When something looks wrong, before assuming a code bug, check:
     unfinished; a sort the run had no time for is left to the nightly sort
     check (#61) and logged on Health as `historicalSort:<sheet>`.
     **Then, per week:** let Bulk Export finish ("Resume Bulk Processing" if it
-    pauses), then **"Remove split tabs already rebuilt"** -- it deletes a split
-    tab only once the build ledger (#96) shows a DQE rebuild after the split.
+    pauses) and read the Neon-copy summary email (BM-1, above), then **"Remove
+    split tabs already rebuilt"** -- it deletes a split tab only once the build
+    ledger (#96) shows a DQE rebuild after the split AND the date's Neon copy is
+    done (a queued or FAILED date keeps its tab; "Drop failed Neon-copy dates"
+    releases a date that keeps failing).
     If you skip it, the nightly prune applies the same rule once the 30-day
     hold ends (FO-261-14) and NEVER runs its per-call catch-up for a split tab
     (option a: no old-date per-call data written to Neon); a split tab not yet
     rebuilt is kept and named on the prune's Pipeline Health row. One week at a time
     keeps the CDR Import workbook's cell space (#62) in bounds; at most 31 days
-    per split. **Before the upsert, see what changed (FO-261-15):** set the
+    per split. **Optional -- see what changed before Neon is overwritten
+    (FO-261-15), with `BULK_HOLD_NEON=true` set before the run:** set the
     dashboard Script Properties `DQE_BEFORE_AFTER_FROM` / `_TO` to the
     batch's dates (at most 31 days) and run `runDqeBeforeAfterReport`
     (dashboard editor, admin, read-only). Neon still holds each date's OLD
     figures until the upsert, so it logs per date each department's rung /
     answered / missed / talk / answer rate before -> after, the agents the
     rebuild added or dropped, and the five largest per-agent changes; a date
-    the rebuild has NO rows for is flagged (fix it before the upsert). It
-    MUST run before the upsert -- afterwards Neon matches the sheet and the
+    the rebuild has NO rows for is flagged (fix it before releasing the copy). It
+    MUST run while the copy is held -- afterwards Neon matches the sheet and the
     before is gone (every date then reads "no change", and the log says so).
     The window is kept for a re-run. Its Direct twin,
     `runDirectBeforeAfterReport` (`DIRECT_BEFORE_AFTER_FROM` / `_TO`, #26),
-    does the same for `Direct Call History` before `backfillDirectCallToNeon`.
+    does the same for `Direct Call History`.
     **One step for both (BA-3):** in the dashboard web editor, type the
     batch's first and last date into `BACKFILL_BA_FROM` / `BACKFILL_BA_TO`
     (top of `runBackfillBeforeAfter`, DirectCallReport.gs) and run
@@ -2380,9 +2389,11 @@ When something looks wrong, before assuming a code bug, check:
     and runs both reports into one Execution log (blank = reuse the stored
     window; an invalid pair stores and runs nothing; a deploy resets the two
     lines to blank, the stored window stays).
-    Then `backfillDQEHistoryUpsert()` (cdr-report; set `DQE_UPSERT_SINCE` /
-    `DQE_UPSERT_UNTIL` to the batch's first and last date, BU-1) and
-    `backfillDirectCallToNeon` (#26) bring the Neon copies level. **Where the gains are (2026-12-02):** the per-agent numbers change
+    Then release the held copy: CDR Tools -> Bulk Export -> "Finish Neon copy
+    for the last bulk run". The hand passes -- `backfillDQEHistoryUpsert()`
+    (cdr-report; `DQE_UPSERT_SINCE` / `DQE_UPSERT_UNTIL`, BU-1) and
+    `backfillDirectCallToNeon` (#26) -- stay for repairs and for a run that
+    could not queue its dates. **Where the gains are (2026-12-02):** the per-agent numbers change
     most before 2026-03-09 (the old pipeline) and before mid-September 2026
     (no per-queue split, col AI, #40; the CSR family's earlier start, R49,
     2026-09-16); TT-1 measured 1 of 615 answered calls (FO-261-2), so it is no

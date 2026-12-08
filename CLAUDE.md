@@ -2047,7 +2047,7 @@ items for anything it flags or doesn't cover.)
 23. Ingest-failure watchdog (optional; PUSHES the staleness signal the banner shows passively)
 24. Escalations notification flag + the one-time `backfillEscalationActivity()`
 25. `CONFIG_SOURCE` -- Dept + Alert + Digest config source switch (backfill -> compare -> flip)
-26. Direct-call history backfill after a bulk rebuild (`backfillDirectCallToNeon`)
+26. Direct-call history to Neon -- a bulk run copies its own dates since BM-1 (#56); `backfillDirectCallToNeon` is for repairs
 27. Company holidays -- the `Company Holidays` SHEET is the source since H1, the `COMPANY_HOLIDAYS` property only its fallback; maintain it yearly (team-tools reads the same tab, #68)
 28. Neon backup (optional but recommended; Drive, or the Sheets-workbook fallback when policy blocks the `drive` scope; `restoreNeonBackupFile()`)
 29. Retired server files must be deleted in the WEB EDITOR (INV-17) -- now DETECTED by `check-remote-orphans.mjs`
@@ -2077,7 +2077,7 @@ items for anything it flags or doesn't cover.)
 53. Script Properties past the settings page's 50-row cap -- set or clear one from a TEMPORARY editor-run function; the Health inventory is the complete read view
 54. Caller Lookup's one-time Neon index (`idx_inbound_calls_caller_hash`) -- create it in the Neon console; nothing auto-creates it
 55. The `DO NOT EDIT!` insurance block (cols X-AG) is read by ONE fixed-column reader -- moving it means two constants, a push and a re-sync
-56. Reprocessing historical dates -- CDR Tools -> Make a date whole for a date MISSING something (G1), Manual Export per date over the bulk path, the `DQE_UPSERT_RESUME` reset, the zero-talk post-rebuild scan and the duplicate-merge repair
+56. Reprocessing historical dates -- CDR Tools -> Make a date whole for a date MISSING something (G1), Manual Export per date over the bulk path, the bulk run's own Neon copy (BM-1; `BULK_HOLD_NEON` to check first), the zero-talk post-rebuild scan and the duplicate-merge repair
 57. Neon storage cap -- the `CDR_PHONES_MIRROR` write gate, the weekly `NEON_RETENTION_ENABLED` prune, `NEON_STORAGE_CAP_MB`, and the one-time reclaim runbook
 58. `EMAIL_BCC` / `ACCESS_WELCOME_EMAIL` / `ALL_DEPT_NOTIFY_OPT_IN` -- the admin-copy rule on every dashboard email, the welcome email a brand-new Access Control grant sends, and which ALL managers get dept-manager email
 59. `HR_BACKUP_SS_ID` (cdr-report) -- the repair-backup workbook every bulk `repair*` apply snapshots into first, and the restore procedure

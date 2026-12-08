@@ -1,4 +1,4 @@
-# Next steps — the sequenced roadmap (as of 2026-12-02; no next priority is chosen -- see "What is open" below)
+# Next steps — the sequenced roadmap (as of 2026-12-08; no next priority is chosen -- see "What is open" below)
 
 **What this is.** The one place that says what is queued, in which batch, and
 why in that order. Detailed designs stay in their own plan docs (linked); the
@@ -46,7 +46,7 @@ batch, items are independent unless marked.
 | — | **Phase 3 binary-search span** | deferred | — | after 5 has held |
 | — | **Follow-ons** | ride along with whichever batch touches the file | — | — |
 
-**What is open (2026-12-02).** Every owner plan and scan batch in the table
+**What is open (2026-12-08).** Every owner plan and scan batch in the table
 is implemented (cycle 261 included and deployed). **6c, the Outbound release to
 managers, shipped 2026-12-02** on a clean `ok parity` (Operator State #63; walk
 S46 after its deploy); the callback worklist's manager entry point is a later,
@@ -55,7 +55,9 @@ ending the timezone split (gated, design spike first); and **Phase 3**,
 deferred until Batch 5 has held. Cycle 261's FO-261-13 (the queue report's
 exception-day note + include switch) and FO-261-15 / FO-261-16 (`runDqeBeforeAfterReport` and its Direct twin
 `runDirectBeforeAfterReport`, the backfill's per-date before/after, #56 / #26)
-shipped 2026-12-03; its owner
+shipped 2026-12-03; the re-import backfill's own rounds followed through
+2026-12-08 (SPL-2 split resume, BA-1..3, BU-1/2, WK-1, DBR-1, and **BM-1: the
+bulk run copies its own dates to Neon**, with FO-261-19..22 -- #56); its owner
 decisions are all settled (F41 closed 2026-12-02:
 0 of 3,773 calls would move, the earliest-queue rule stays, #97). **No next priority is chosen** -- the last stated
 one (the per-department callback table) shipped on 2026-09-28. Choosing the

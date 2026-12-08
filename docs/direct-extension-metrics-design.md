@@ -51,18 +51,19 @@ dates, following the DQE skipNeon + end-pass-upsert pattern.
   cross-project move): one connection for the whole pass, each date
   REPLACED (DELETE + `ON CONFLICT DO UPDATE`, one commit per date, DBR-1),
   resumable via `DIRECT_UPSERT_RESUME` (a date pointer), optional
-  `DIRECT_UPSERT_SINCE` (YYYY-MM-DD) date floor. The deferred end-pass that
-  mirrors the sheet to Neon after a bulk rebuild (the DQE
-  `backfillDQEHistoryUpsert` analogue). The bulk-complete alert reminds the
-  operator to run it.
+  `DIRECT_UPSERT_SINCE` (YYYY-MM-DD) date floor. Since BM-1 (2026-12-08) the
+  bulk run's own end-pass (`bulkNeonFinish.js`) copies its dates -- counts and
+  the per-call `direct_calls` list -- so this is a repair tool; the
+  bulk-complete alert names it only when the run could not queue its dates.
 - Shared SQL: `dcUpsertRows_(conn, rows)` (the INSERT…ON CONFLICT template +
   per-row bind) is used by BOTH the single-date daily writer
   (`writeDirectCallRowsToNeon_`) AND the multi-date backfill, so the SQL lives
   in one place. Unit coverage in `tests/unit/direct-call-backfill.test.js`
   (one-connection, per-row dates, ON CONFLICT, date floor, missing-sheet /
   unreachable no-op, single-date refactor parity).
-- **Runbook:** after a bulk rebuild, run `backfillDirectCallToNeon()` from the
-  CDR Import editor (set `DIRECT_UPSERT_SINCE` to limit to recently-rebuilt
+- **Runbook:** a bulk rebuild copies its own dates to Neon (BM-1, Operator
+  State #56); for a repair, run `backfillDirectCallToNeon()` from the CDR
+  Import editor (set `DIRECT_UPSERT_SINCE` to limit to recently-rebuilt
   dates). Recommended only after the busy-carve-out numbers are spot-checked,
   since this writes Direct history across all backfilled dates; the report
   stays admin-only-while-vetted regardless, and both Phase-3 paths are

@@ -714,12 +714,12 @@ keep it fresh, in order of preference:
    writing Raw Data per date (the bulk path runs force-mode, so every
    date in the range rebuilds). Telemetry row: `bulkBackfill:DQE`. The bulk path
    **defers the per-date DQE→Neon mirror** (`skipNeon`) so the
-   sheet rebuild isn't slowed by Neon's JDBC latency — after a
-   bulk run, run **`backfillDQEHistoryUpsert()`** (CDR Report
-   project; resumable via `DQE_UPSERT_RESUME`) once to mirror the
-   rebuilt dates into `dqe_history` with `DO UPDATE` (so
-   re-calculated values overwrite stale rows). The bulk-complete
-   alert reminds you. Tip: rebuild in ~10-date ranges so the final
+   sheet rebuild isn't slowed by Neon's JDBC latency — since BM-1
+   the bulk run then copies its own dates to Neon in the background
+   (DQE, Direct, inbound / outbound calls; a per-date summary email
+   follows; `BULK_HOLD_NEON=true` holds it for a before/after check —
+   Operator State #56). **`backfillDQEHistoryUpsert()`** (CDR Report
+   project; resumable via `DQE_UPSERT_RESUME`) stays for repairs. Tip: rebuild in ~10-date ranges so the final
    batch-archive step stays well under the execution ceiling (measure it
    once with the probe and set `BULK_TIME_LIMIT_MS` -- Operator State #70).
 3. **Standalone safety-net trigger (transitional)** — the
