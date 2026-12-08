@@ -66,7 +66,7 @@ test('identical dates read "same"; one-sided dates read "new" / "gone"; sentinel
 
 function runReport(props, sheetRows, neonRows, opts) {
   opts = opts || {};
-  const lines = [];
+  const lines = [], numberArgs = [];
   const real = { Logger: h.ctx.Logger, s: h.ctx.sheetFetchDqeRows_, n: h.ctx.neonFetchDqeRows_, r: h.ctx.buildDeptsByAgent_ };
   Object.keys(h.state.props).forEach(function (k) { delete h.state.props[k]; });
   Object.assign(h.state.props, props);
@@ -74,6 +74,9 @@ function runReport(props, sheetRows, neonRows, opts) {
   h.ctx.Logger = { log: function () {
     const a = Array.prototype.slice.call(arguments);
     let i = 1;
+    // FO-261-20: Apps Script formats a NUMBER in a %s slot as a Java Double
+    // ("609.0"), so the report must hand the logger strings only.
+    a.slice(1).forEach(function (v) { if (typeof v === 'number') numberArgs.push(a[0]); });
     lines.push(String(a[0]).replace(/%s/g, function () { return String(a[i++]); }));
   } };
   h.ctx.sheetFetchDqeRows_ = function () { return sheetRows.slice(); };
@@ -90,6 +93,7 @@ function runReport(props, sheetRows, neonRows, opts) {
     h.ctx.neonFetchDqeRows_ = real.n; h.ctx.buildDeptsByAgent_ = real.r;
   }
   assert.equal(JSON.stringify(h.state.props), propsBefore, 'read-only: no property written or cleared');
+  assert.deepEqual(numberArgs, [], 'FO-261-20: a number reached the logger (Apps Script prints it as "609.0")');
   return { out: out, log: lines.join('\n') };
 }
 
@@ -172,7 +176,7 @@ test('Direct: a change in a column the headline does not show still reads "chang
 });
 
 function runDirect(props, sheetRows, neonRows) {
-  const lines = [];
+  const lines = [], numberArgs = [];
   const real = { Logger: hd.ctx.Logger, s: hd.ctx.directCallSheetRows_, n: hd.ctx.dcNeonHistoryRows_ };
   Object.keys(hd.state.props).forEach(function (k) { delete hd.state.props[k]; });
   Object.assign(hd.state.props, props);
@@ -180,6 +184,9 @@ function runDirect(props, sheetRows, neonRows) {
   hd.ctx.Logger = { log: function () {
     const a = Array.prototype.slice.call(arguments);
     let i = 1;
+    // FO-261-20: Apps Script formats a NUMBER in a %s slot as a Java Double
+    // ("609.0"), so the report must hand the logger strings only.
+    a.slice(1).forEach(function (v) { if (typeof v === 'number') numberArgs.push(a[0]); });
     lines.push(String(a[0]).replace(/%s/g, function () { return String(a[i++]); }));
   } };
   hd.ctx.directCallSheetRows_ = function () { return sheetRows ? { rows: sheetRows.slice() } : null; };
@@ -188,6 +195,7 @@ function runDirect(props, sheetRows, neonRows) {
   try { out = J(hd.call('compareDirectBeforeAfter_')); }
   finally { hd.ctx.Logger = real.Logger; hd.ctx.directCallSheetRows_ = real.s; hd.ctx.dcNeonHistoryRows_ = real.n; }
   assert.equal(JSON.stringify(hd.state.props), propsBefore, 'read-only: no property written or cleared');
+  assert.deepEqual(numberArgs, [], 'FO-261-20: a number reached the logger (Apps Script prints it as "609.0")');
   return { out: out, log: lines.join('\n') };
 }
 

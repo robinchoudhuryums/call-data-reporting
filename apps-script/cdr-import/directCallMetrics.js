@@ -1536,14 +1536,19 @@ function dcRowsByDateFromGrid_(data, keepDate) {
  * sheet's row count, so it is never negative.
  * @returns {{deleted: number, upserted: number, removed: number}}
  */
-function dcReplaceDateInNeon_(conn, iso, rows) {
+function dcReplaceDateInNeon_(conn, iso, rows, events) {
   const del = conn.prepareStatement('DELETE FROM direct_call_history WHERE call_date = ?::date');
   del.setString(1, iso);
   const deleted = Number(del.executeUpdate()) || 0;
   del.close();
   const n = dcUpsertRows_(conn, rows);
+  // FO-261-19: the per-call list too, in the same transaction, when the caller
+  // has it (undefined = counts only, as backfillDirectCallToNeon has no tab).
+  const ne = (events !== undefined) ? dcWriteEvents_(conn, iso, events) : null;
   conn.commit();
-  return { deleted: deleted, upserted: n, removed: Math.max(0, deleted - n) };
+  const out = { deleted: deleted, upserted: n, removed: Math.max(0, deleted - n) };
+  if (ne !== null) out.events = ne;
+  return out;
 }
 
 // -- Shared build core (Phase 1b) ---------------------------------------------
@@ -1558,7 +1563,16 @@ function dcReplaceDateInNeon_(conn, iso, rows) {
  * dated on any other day are dropped before the engine runs (ING-1 / S2C-3).
  * @returns {{wrote, dateStr, isoDate, monthYear, meta, neon}}
  */
-function buildDirectCallFromRaw_(ss, rawDisp, configSheet, opts) {
+/**
+ * FO-261-19 (extracted from buildDirectCallFromRaw_, unchanged): everything the
+ * build does BEFORE it writes -- the date (opts.expectedDate, P-4 refusal), the
+ * roster maps (C-5 refusal), the off-day leg drop (S2C-3), the engine with the
+ * per-call events (AC-6) and their dial-in reading (DID-1). Writes nothing, so
+ * the BM-1 end-pass can rebuild a date's per-call list without rewriting the
+ * Direct Call History sheet. Throws as the build does.
+ * @returns {{dateStr, isoDate, monthYear, strayLegs, result}}
+ */
+function dcComputeDayFromRaw_(rawDisp, configSheet, opts) {
   opts = opts || {};
   const toIso = function (ds) { return (typeof parseDateForNeon === 'function') ? parseDateForNeon(ds) : null; };
   const expIso = (opts.expectedDate instanceof Date && !isNaN(opts.expectedDate.getTime()))
@@ -1661,6 +1675,14 @@ function buildDirectCallFromRaw_(ss, rawDisp, configSheet, opts) {
       String(at.mismatch), String(at.otherCell), String((at.named || 0) + (at.namedUnlisted || 0) + (at.blankNamed || 0)),
       String(at.named || 0), String(at.namedUnlisted || 0), String(at.blankNamed || 0));
   }
+  return { dateStr: dateStr, isoDate: isoDate, monthYear: monthYear, strayLegs: strayLegs, result: result };
+}
+
+function buildDirectCallFromRaw_(ss, rawDisp, configSheet, opts) {
+  opts = opts || {};
+  const day = dcComputeDayFromRaw_(rawDisp, configSheet, opts);
+  const dateStr = day.dateStr, isoDate = day.isoDate, monthYear = day.monthYear;
+  const strayLegs = day.strayLegs, result = day.result;
 
   const sheetRes = dcWriteSheet_(ss, result.rows, monthYear, dateStr);
   if (sheetRes.written === 0 && sheetRes.deleted > 0) {

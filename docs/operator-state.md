@@ -2248,7 +2248,8 @@ When something looks wrong, before assuming a code bug, check:
     dozens of dates, not for a handful. **Since BM-1 (2026-12-08) it copies its
     own dates to Neon when it closes**: a background pass (a one-shot
     `runBulkNeonFinish_` trigger, cdr-import) replaces each date's inbound and
-    outbound calls, `dqe_history` and `direct_call_history`, continues itself
+    outbound calls, `dqe_history`, `direct_call_history` and -- since FO-261-19
+    -- the per-call Direct list `direct_calls` (#90), continues itself
     past its time budget, retries every 15 minutes while Neon is unreachable,
     and emails a per-date summary (Neon rows before -> after, stale rows
     removed, call counts) when the last date is done. Nothing to set or run by
@@ -4470,7 +4471,10 @@ When something looks wrong, before assuming a code bug, check:
     `direct_calls` (auto-created), each date replaced whole in the SAME
     transaction as `direct_call_history`, so the list and the day's counts
     cannot disagree; it uses `HMAC_SECRET` (#17). The bulk-backfill path
-    defers Neon (`skipNeon`), so it writes no list. **After the cdr-import
+    defers Neon (`skipNeon`); since FO-261-19 its BM-1 end-pass (#56) rebuilds
+    each bulk date's list from the date's `Call_Legs` tab with the counts, so a
+    re-import batch needs no `rebuildDirectCallHeldDates()` run (a date whose
+    tab is already gone keeps its old list, and the summary email says so). **After the cdr-import
     push, run `rebuildDirectCallHeldDates()` once** (cdr-import editor): it
     reruns the direct build for every held `Call_Legs_*` date (~14 days) --
     filling the list AND applying the current direct-credit rules (DCA-1..5, #83; since CAP-1 / CAP-4 / CAP-6, 2026-11-09, also the recording-leg rule, the ring-by-ring busy test and the dial-in reading -- run it once after that push) to those dates -- and logs a

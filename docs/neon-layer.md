@@ -288,7 +288,10 @@ Health bullet; per-call table semantics are in
   trigger replaces each date in Neon -- inbound, outbound, then `dqe_history`
   through the AUTHORITATIVE per-date writer (so agents the rebuild dropped are
   deleted and the PIPE-1 `pruneNeonExtraRows` step is not needed), then
-  `direct_call_history` through the DBR-1 replace -- rescheduling itself at
+  `direct_call_history` through the DBR-1 replace with `direct_calls` (the
+  per-call list, rebuilt from the date's `Call_Legs` tab by the build's own
+  compute, `dcComputeDayFromRaw_`) in the SAME transaction (FO-261-19) --
+  rescheduling itself at
   its time budget and emailing a per-date before -> after summary.
   `BULK_HOLD_NEON=true` holds the dates for a before/after check; CDR Tools ->
   Bulk Export -> "Finish Neon copy for the last bulk run" releases them

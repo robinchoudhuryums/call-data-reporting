@@ -93,12 +93,17 @@ function fakeConn(cap) {
     setAutoCommit: function (v) { cap.autoCommit = v; },
     createStatement: function () {
       return {
-        execute: function (s) { if (!/^CREATE TABLE/.test(s)) cap.log.push('upsert-direct ' + (s.match(/\$nq\$(\d{4}-\d{2}-\d{2})\$nq\$/) || [])[1]); return true; },
+        execute: function (s) {
+          if (/^INSERT INTO direct_calls/.test(s)) cap.log.push('insert-direct-calls ' + (s.match(/\$nq\$(\d{4}-\d{2}-\d{2})\$nq\$/) || [])[1]);
+          else if (/^INSERT/.test(s)) cap.log.push('upsert-direct ' + (s.match(/\$nq\$(\d{4}-\d{2}-\d{2})\$nq\$/) || [])[1]);
+          else if (/^(CREATE|ALTER)/.test(s)) cap.ddl.push(s.slice(0, 40));
+          return true;
+        },
         close: function () {},
       };
     },
     prepareStatement: stmt,
-    commit: function () { cap.commits++; },
+    commit: function () { cap.commits++; if (cap.logCommits) cap.log.push('commit'); },
     rollback: function () { cap.rollbacks++; },
     close: function () { cap.closes++; },
   };
@@ -117,7 +122,7 @@ function wire(cap, over) {
   };
 }
 function newCap() {
-  return { log: [], dqeOpts: [], commits: 0, rollbacks: 0, closes: 0,
+  return { log: [], ddl: [], dqeOpts: [], commits: 0, rollbacks: 0, closes: 0,
            dqeBefore: { '2026-09-08': ['Anna', 'Bob', 'Gone'], '2026-09-09': ['Anna'] },
            directBefore: { '2026-09-08': ['CSR\u0001Anna', 'CSR\u0001Gone', 'Sales\u0001Gone2'], '2026-09-09': ['CSR\u0001Anna'] } };
 }
@@ -177,7 +182,7 @@ test('BM-1: each date is replaced inbound -> outbound -> DQE -> Direct, with bef
   const mail = h.state.sentEmails[0];
   assert.equal(mail.to, 'ops@example.com');
   assert.match(mail.subject, /Bulk Neon copy done: 2 date\(s\)/);
-  assert.match(mail.body, /2026-09-08  DQE Neon 3 -> 2 rows \(1 stale removed\) \| Direct Neon 3 -> 2 rows \(2 stale removed\) \| inbound 40 \| outbound 25/);
+  assert.match(mail.body, /2026-09-08  DQE Neon 3 -> 2 rows \(1 stale removed\) \| Direct Neon 3 -> 2 rows \(2 stale removed\) \| direct calls list kept as it was \(no Call_Legs tab\) \| inbound 40 \| outbound 25/);
   assert.match(mail.body, /2026-09-09  DQE Neon 1 -> 1 rows \(0 stale removed\) \| Direct Neon 1 -> 1 rows \(0 stale removed\)/);
   assert.match(mail.body, /Totals: DQE 4 -> 3 \(1 stale removed\); Direct 4 -> 3 \(2 stale removed\)/);
 });
@@ -264,6 +269,52 @@ test('BM-1: a failed date is set aside, the pass goes on, and the menu item retr
   const res2 = h.call('finishBulkNeonMirror');
   assert.deepEqual(plain(res2), { copied: 1, done: 1, failed: 0 });
   assert.equal(h.state.props.BULK_NEON_PENDING, undefined);
+});
+
+test('FO-261-19: the per-call Direct list is rebuilt from the Call_Legs tab in the Direct transaction', function () {
+  install();
+  h.state.spreadsheet.insertSheet('Call_Legs_2026-09-08');
+  h.state.spreadsheet.getSheetByName('Call_Legs_2026-09-08').getRange(1, 1, 2, 3).setValues([['h', 'h', 'h'], ['a', 'b', '9/8/2026']]);
+  h.state.spreadsheet.insertSheet('DO NOT EDIT!');
+  h.call('bulkNeonQueueDates_', ['2026-09-08']);
+  const cap = newCap();
+  cap.logCommits = true;
+  wire(cap);
+  const seen = [];
+  const real = h.ctx.dcComputeDayFromRaw_;
+  h.ctx.dcComputeDayFromRaw_ = function (grid, cfg, opts) {
+    seen.push({ rows: grid.length, cfg: cfg && cfg.getName(), day: opts.expectedDate.getDate(), hour: opts.expectedDate.getHours() });
+    return { result: { events: [
+      { callId: 'C1', agent: 'Anna', dept: 'CSR', direction: 'in', side: 'ext', callStart: '10:00:00', ringSec: 5, talkSec: 60, outcome: 'answered', inWindow: true },
+      { callId: 'C2', agent: 'Anna', dept: 'CSR', direction: 'out', side: 'int', callStart: '11:00:00', ringSec: 0, talkSec: 30, outcome: 'connected', inWindow: true },
+    ] } };
+  };
+  try { h.call('runBulkNeonFinish_'); } finally { h.ctx.dcComputeDayFromRaw_ = real; }
+  assert.deepEqual(seen, [{ rows: 2, cfg: 'DO NOT EDIT!', day: 8, hour: 12 }], 'the tab, the roster, the date pinned (P-4)');
+  const i = cap.log.indexOf('delete-direct 2026-09-08');
+  assert.deepEqual(cap.log.slice(i), ['delete-direct 2026-09-08', 'upsert-direct 2026-09-08',
+    'bound DELETE FROM direct_calls WHERE', 'insert-direct-calls 2026-09-08', 'commit'],
+    'counts and the per-call list replaced, then ONE commit');
+  assert.ok(cap.ddl.some(function (d) { return /^CREATE TABLE IF NOT EXISTS direct_calls/.test(d); }), 'the list table DDL runs first (autocommit)');
+  assert.match(h.state.sentEmails[0].body, /Direct Neon 3 -> 2 rows \(2 stale removed\) \| direct calls listed 2 \|/);
+});
+
+test('FO-261-19: a per-call compute refusal fails the date but still replaces its counts', function () {
+  install();
+  h.state.spreadsheet.insertSheet('Call_Legs_2026-09-08');
+  h.state.spreadsheet.getSheetByName('Call_Legs_2026-09-08').getRange(1, 1, 2, 3).setValues([['h', 'h', 'h'], ['a', 'b', '9/7/2026']]);
+  h.state.spreadsheet.insertSheet('DO NOT EDIT!');
+  h.call('bulkNeonQueueDates_', ['2026-09-08']);
+  const cap = newCap();
+  wire(cap);
+  const real = h.ctx.dcComputeDayFromRaw_;
+  h.ctx.dcComputeDayFromRaw_ = function () { throw new Error('Raw Data derives date 2026-09-07'); };
+  let res;
+  try { res = h.call('runBulkNeonFinish_'); } finally { h.ctx.dcComputeDayFromRaw_ = real; }
+  assert.equal(res.failed, 1);
+  assert.ok(cap.log.indexOf('upsert-direct 2026-09-08') >= 0, 'the counts still replaced');
+  assert.equal(cap.log.indexOf('bound DELETE FROM direct_calls WHERE'), -1, 'the old per-call list is left alone');
+  assert.match(stateOf().failed['2026-09-08'], /^Direct calls list: Raw Data derives date 2026-09-07/);
 });
 
 test('BM-1: the span read keeps the per-row date filter on an out-of-order sheet (INV-67)', function () {

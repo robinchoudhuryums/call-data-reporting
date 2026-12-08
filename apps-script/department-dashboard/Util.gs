@@ -290,6 +290,20 @@ function clearToolParamsAfterCleanRun_(keys, toolLabel) {
 
 // -- Formatting (was IndividualReport.gs) ----------------------------------
 
+/**
+ * FO-261-20 (owner report 2026-12-08): Logger.log with a format string hands
+ * each argument to Java's String.format, so a JS number in a %s slot prints as
+ * a Double -- "609.0". The editor-run reports whose log the owner reads pass
+ * their figures through this instead: every number argument becomes its own
+ * String() first. Same signature as Logger.log.
+ */
+function logPlain_() {
+  var args = Array.prototype.slice.call(arguments).map(function (x, i) {
+    return (i > 0 && typeof x === 'number') ? String(x) : x;
+  });
+  Logger.log.apply(Logger, args);
+}
+
 function formatSecondsHms_(totalSeconds) {
   if (!totalSeconds || totalSeconds === 0) return '0:00:00';
   totalSeconds = Math.round(totalSeconds);

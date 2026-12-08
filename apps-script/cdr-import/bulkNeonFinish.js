@@ -17,7 +17,11 @@
 //   3. dqe_history      -- AUTHORITATIVE per-date replace from DQE Historical
 //                          Data (the IMP-5 writer; agents the rebuild dropped
 //                          are deleted, so the PIPE-1 prune is not needed)
-//   4. direct_call_history -- the DBR-1 per-date replace from Direct Call History
+//   4. direct_call_history -- the DBR-1 per-date replace from Direct Call History,
+//      and in the SAME transaction direct_calls, the per-call list behind the
+//      agent panel's Direct tab (#90), rebuilt from the Call_Legs tab with
+//      the build's own rules (FO-261-19: the bulk build skips Neon, so it
+//      never wrote that list, and nothing else had it once the tab went)
 //
 // It runs from a one-shot trigger about a minute after the bulk run closes,
 // stops at its time budget and schedules itself again, and emails a per-date
@@ -37,7 +41,9 @@
 //     (the mirrorDqeForDate_ rule): an empty rebuild is not proof the date is
 //     empty, and the force-path guards already flag a lost rebuild.
 //   - The split tabs: removeRebuiltSplitTabs keeps a tab whose date is still
-//     queued here, since the inbound / outbound copy reads it.
+//     queued here, since the inbound / outbound copy and the per-call Direct
+//     list read it. A date whose tab is gone keeps its old direct_calls rows
+//     (the summary says "no Call_Legs tab"); the counts are still replaced.
 //
 // State lives in one Script Property, BULK_NEON_PENDING (engine state, never
 // set by hand): {dates, failed, results, unreachableRuns, queuedAt}.
@@ -46,8 +52,8 @@
 var BULK_NEON_STATE_PROP_ = 'BULK_NEON_PENDING';
 var BULK_NEON_HOLD_PROP_ = 'BULK_HOLD_NEON';
 var BULK_NEON_HANDLER_ = 'runBulkNeonFinish_';
-// One run's budget. Each date costs roughly half a minute to a minute
-// (the two per-call captures dominate); the pass reschedules itself for the rest.
+// One run's budget. Each date costs roughly half a minute to a minute and a half
+// (the per-call captures and the Direct list compute dominate); the pass reschedules itself for the rest.
 var BULK_NEON_BUDGET_MS_ = 270000;
 var BULK_NEON_MAX_UNREACHABLE_ = 8;
 var BULK_NEON_RESULTS_CAP_ = 120;   // keeps the state property well under its ~9 KB value cap
@@ -132,7 +138,7 @@ function bulkNeonQueueDates_(dates) {
     }
     var scheduled = bnSchedule_(1);
     return [scheduled
-      ? 'ℹ️ Neon: these ' + n + ' date(s) are copied to Neon in the background (DQE, Direct, inbound and outbound calls), '
+      ? 'ℹ️ Neon: these ' + n + ' date(s) are copied to Neon in the background (DQE, Direct with its per-call list, inbound and outbound calls), '
         + 'starting in about a minute. A summary email follows when it is done; nothing to run by hand.'
       : 'ℹ️ Neon: these ' + n + ' date(s) are queued, but the background copy could not be scheduled. '
         + 'Run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run".'];
@@ -248,11 +254,29 @@ function bnStale_(beforeKeys, afterKeys) {
 }
 
 /**
- * One date, four tables. Returns {unreachable:true} when Neon went away
+ * FO-261-19: the date's per-call Direct list, from its Call_Legs tab through
+ * the build's own compute (dcComputeDayFromRaw_ -- the P-4 date check, the C-5
+ * roster check, the S2C-3 off-day drop, DID-1). {noTab:true} when the tab is
+ * gone; throws as the build does.
+ */
+function bnDirectEvents_(iso, configSheet) {
+  var tab = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Call_Legs_' + iso);
+  if (!tab) return { noTab: true };
+  var grid = tab.getDataRange().getDisplayValues();
+  if (grid.length < 2) return { noTab: true };
+  if (!configSheet) throw new Error('the "DO NOT EDIT!" roster sheet was not found');
+  var p = iso.split('-');
+  var day = dcComputeDayFromRaw_(grid, configSheet,
+    { expectedDate: new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12, 0, 0) });
+  return { events: day.result.events || [] };
+}
+
+/**
+ * One date, five tables. Returns {unreachable:true} when Neon went away
  * mid-date (the date stays queued; every step is idempotent), else the
  * date's result row with any step errors.
  */
-function bnMirrorDate_(conn, iso, dqeRows, directRows) {
+function bnMirrorDate_(conn, iso, dqeRows, directRows, configSheet) {
   var out = { date: iso, errors: [] };
   var msgOf = function (e) { return (e && e.message) ? e.message : String(e); };
 
@@ -286,16 +310,34 @@ function bnMirrorDate_(conn, iso, dqeRows, directRows) {
     out.dqe = { none: true };
   }
 
-  // Direct: the DBR-1 per-date replace, on the pass's own connection.
+  // Direct: the DBR-1 per-date replace, on the pass's own connection, with the
+  // per-call list (FO-261-19) in the same transaction when the tab still has it.
   if (directRows.length) {
+    var events;
+    try {
+      var ev = bnDirectEvents_(iso, configSheet);
+      if (ev.noTab) out.directCalls = 'no Call_Legs tab';
+      else events = ev.events;
+    } catch (e) {
+      out.errors.push('Direct calls list: ' + msgOf(e));
+    }
     try {
       var byDate = dcRowsByDateFromGrid_(directRows, function (d) { return d === iso; });
       var rows = byDate[iso] || [];
       var beforeD = bnNeonKeys_(conn,
         "SELECT department || '\u0001' || agent_name FROM direct_call_history WHERE call_date = ?::date", iso);
-      var rep = dcReplaceDateInNeon_(conn, iso, rows);
+      var rep = dcReplaceDateInNeon_(conn, iso, rows, events);
       var afterKeys = rows.map(function (r) { return r.dept + '\u0001' + r.agent; });
       out.direct = { before: beforeD.length, after: rep.upserted, removed: bnStale_(beforeD, afterKeys) };
+      if (rep.events != null) {
+        out.directCalls = rep.events;
+        // The per-call list for iso was rebuilt (FO-261-12's ledger row, as the daily writer records it).
+        try {
+          if (typeof recordBuildLedger_ === 'function' && typeof buildLedgerTargetSs_ === 'function') {
+            recordBuildLedger_(buildLedgerTargetSs_(), iso, 'DirectCalls', rep.events);
+          }
+        } catch (le) { /* the ledger is best-effort */ }
+      }
     } catch (e) {
       try { conn.rollback(); } catch (re) {}
       out.errors.push('Direct: ' + msgOf(e));
@@ -313,6 +355,8 @@ function bnLine_(r) {
     return 'Neon ' + x.before + ' -> ' + x.after + ' rows (' + x.removed + ' stale removed)';
   };
   return r.date + '  DQE ' + t(r.dqe) + ' | Direct ' + t(r.direct)
+    + (typeof r.directCalls === 'number' ? ' | direct calls listed ' + r.directCalls
+      : (r.directCalls ? ' | direct calls list kept as it was (' + r.directCalls + ')' : ''))
     + ' | inbound ' + (r.inbound != null ? r.inbound : '-') + ' | outbound ' + (r.outbound != null ? r.outbound : '-')
     + (r.errors && r.errors.length ? '  FAILED: ' + r.errors.join('; ') : '');
 }
@@ -339,11 +383,13 @@ function bnRun_(st, opts) {
 
   var copied = 0;
   try {
-    // P-9 (ADT-3): the Direct table's DDL in autocommit, before the transaction.
+    // P-9 (ADT-3): the Direct tables' DDL in autocommit, before the transaction.
     dcEnsureNeonTable_(conn);
+    dcEnsureEventsTable_(conn);
     conn.setAutoCommit(false);
 
     var ss = SpreadsheetApp.openById(getTargetSsId_());
+    var configSheet = ss.getSheetByName('DO NOT EDIT!');
     var set = {};
     st.dates.forEach(function (d) { set[d] = true; });
     var dqe = bnRowsForDates_(ss.getSheetByName('DQE Historical Data'), 2, 37, set);
@@ -352,7 +398,7 @@ function bnRun_(st, opts) {
     while (st.dates.length) {
       if (copied > 0 && Date.now() - t0 > BULK_NEON_BUDGET_MS_) break;
       var iso = st.dates[0];
-      var r = bnMirrorDate_(conn, iso, dqe[iso] || [], dir[iso] || []);
+      var r = bnMirrorDate_(conn, iso, dqe[iso] || [], dir[iso] || [], configSheet);
       if (r.unreachable) return bnUnreachable_(st, opts, copied);
       st.dates.shift();
       st.results.push(r);

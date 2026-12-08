@@ -977,76 +977,76 @@ function compareDqeBeforeAfter_() {
     for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) v[k] = o[k];
     return v;
   };
-  Logger.log('=== DQE before/after (re-import backfill)  %s .. %s ===', from || '?', to || '?');
-  Logger.log('BEFORE = Neon dqe_history (the figures the dashboard showed); AFTER = the rebuilt '
+  logPlain_('=== DQE before/after (re-import backfill)  %s .. %s ===', from || '?', to || '?');
+  logPlain_('BEFORE = Neon dqe_history (the figures the dashboard showed); AFTER = the rebuilt '
     + 'DQE Historical Data sheet. Run this AFTER the bulk rebuild and BEFORE '
     + 'backfillDQEHistoryUpsert() (cdr-report) -- the upsert overwrites Neon with the sheet, '
     + 'and then the before is gone. Read-only: nothing is written.');
   if (!isIsoDate_(from) || !isIsoDate_(to) || from > to) {
-    Logger.log('Set the Script Properties DQE_BEFORE_AFTER_FROM and DQE_BEFORE_AFTER_TO to the '
+    logPlain_('Set the Script Properties DQE_BEFORE_AFTER_FROM and DQE_BEFORE_AFTER_TO to the '
       + 'rebuilt dates (YYYY-MM-DD, from <= to), then run again.');
     return verdict({ error: 'DQE_BEFORE_AFTER_FROM / _TO missing or invalid' });
   }
   var span = Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10))
     - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / 86400000) + 1;
   if (span > DQE_BA_MAX_DAYS_) {
-    Logger.log('The window is %s days; this report takes at most %s per run (one batch). '
+    logPlain_('The window is %s days; this report takes at most %s per run (one batch). '
       + 'Narrow DQE_BEFORE_AFTER_FROM / _TO and run once per batch.', span, DQE_BA_MAX_DAYS_);
     return verdict({ error: 'window over ' + DQE_BA_MAX_DAYS_ + ' days' });
   }
   var after = sheetFetchDqeRows_(from, to, {});
   var before = neonFetchDqeRows_(from, to, {});
   if (!before || !before._neonReachable) {
-    Logger.log('Neon is unreachable or not configured on this project (NEON_* Script Properties, '
+    logPlain_('Neon is unreachable or not configured on this project (NEON_* Script Properties, '
       + 'the script.external_request scope) -- there is no BEFORE to compare. Nothing was concluded.');
     return verdict({ error: 'Neon unreachable -- no before' });
   }
   var deptsByAgent = {};
   try { deptsByAgent = buildDeptsByAgent_(); } catch (eR) {
-    Logger.log('Roster unreadable (%s) -- every agent is listed under %s.', eR, DQE_BA_NO_DEPT_);
+    logPlain_('Roster unreadable (%s) -- every agent is listed under %s.', eR, DQE_BA_NO_DEPT_);
   }
   var dates = dqeBeforeAfterByDate_(before, after, deptsByAgent, DQE_BA_TOP_AGENTS_);
-  Logger.log('rows: before (Neon) %s | after (sheet) %s | dates with rows on either side: %s',
+  logPlain_('rows: before (Neon) %s | after (sheet) %s | dates with rows on either side: %s',
     before.length, after.length, dates.length);
   var count = { changed: 0, same: 0, 'new': 0, gone: 0 };
   dates.forEach(function (x) {
     count[x.status]++;
-    if (x.status === 'same') { Logger.log('%s  no change (%s rows)', x.date, x.afterRows); return; }
+    if (x.status === 'same') { logPlain_('%s  no change (%s rows)', x.date, x.afterRows); return; }
     if (x.status === 'new') {
-      Logger.log('%s  NEW in the rebuild: %s sheet rows, none in Neon -- nothing to compare it with '
+      logPlain_('%s  NEW in the rebuild: %s sheet rows, none in Neon -- nothing to compare it with '
         + '(the dashboard had no figures for this date).', x.date, x.afterRows);
     } else if (x.status === 'gone') {
-      Logger.log('%s  the rebuilt sheet has NO rows for this date; Neon still holds %s. Check the '
+      logPlain_('%s  the rebuilt sheet has NO rows for this date; Neon still holds %s. Check the '
         + 'rebuild before the upsert -- the upsert would not remove them, and the sheet readers '
         + 'would now show nothing.', x.date, x.beforeRows);
     } else {
-      Logger.log('%s  CHANGED: rows %s -> %s; %s agent(s) with different figures', x.date,
+      logPlain_('%s  CHANGED: rows %s -> %s; %s agent(s) with different figures', x.date,
         x.beforeRows, x.afterRows, x.agentsChanged);
     }
-    x.depts.forEach(function (dx) { Logger.log('   %s', dqeBaDeptLine_(dx)); });
-    if (x.added.length) Logger.log('   agents ADDED by the rebuild: %s', x.added.join(', '));
-    if (x.dropped.length) Logger.log('   agents DROPPED by the rebuild: %s', x.dropped.join(', '));
+    x.depts.forEach(function (dx) { logPlain_('   %s', dqeBaDeptLine_(dx)); });
+    if (x.added.length) logPlain_('   agents ADDED by the rebuild: %s', x.added.join(', '));
+    if (x.dropped.length) logPlain_('   agents DROPPED by the rebuild: %s', x.dropped.join(', '));
     if (x.sentinelsBefore !== x.sentinelsAfter) {
-      Logger.log('   queue-only rows (INV-23): %s -> %s', x.sentinelsBefore, x.sentinelsAfter);
+      logPlain_('   queue-only rows (INV-23): %s -> %s', x.sentinelsBefore, x.sentinelsAfter);
     }
     if (x.duplicates.length) {
-      Logger.log('   DUPLICATE rows for one agent (summed here, as the sheet readers sum them): %s '
+      logPlain_('   DUPLICATE rows for one agent (summed here, as the sheet readers sum them): %s '
         + '-- merge them first (previewDqeDuplicateMerge, cdr-report, Operator State #56).',
         x.duplicates.join(', '));
     }
     if (x.status === 'changed' && x.top.length) {
-      Logger.log('   largest per-agent changes:');
+      logPlain_('   largest per-agent changes:');
       x.top.forEach(function (c) {
-        Logger.log('     %s (%s): rung %s, answered %s, missed %s, talk %s', c.agent, c.depts.join(', '),
+        logPlain_('     %s (%s): rung %s, answered %s, missed %s, talk %s', c.agent, c.depts.join(', '),
           dqeBaSigned_(c.d.rung), dqeBaSigned_(c.d.answered), dqeBaSigned_(c.d.missed),
           dqeBaSigned_(c.d.talkSec, true));
       });
     }
   });
-  Logger.log('=== %s date(s) changed, %s unchanged, %s new, %s missing from the rebuild ===',
+  logPlain_('=== %s date(s) changed, %s unchanged, %s new, %s missing from the rebuild ===',
     count.changed, count.same, count['new'], count.gone);
   if (dates.length && !count.changed && !count['new'] && !count.gone) {
-    Logger.log('Neon already matches the sheet on every date. Either the rebuild changed nothing here, '
+    logPlain_('Neon already matches the sheet on every date. Either the rebuild changed nothing here, '
       + 'or backfillDQEHistoryUpsert() has ALREADY run over these dates -- then the before is gone '
       + 'and this report cannot show it.');
   }
