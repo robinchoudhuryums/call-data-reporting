@@ -1059,7 +1059,9 @@ D-1's correct rows (daily + bulk pass the importer's `dateObj`; the
 editor-run build self-derives); **P-5:** `writeDirectCallRowsToNeon_`
 runs its authoritative date-DELETE even for an EMPTY row set (matching
 `dcWriteSheet_`'s unconditional clear), skipping only when there is no
-date at all. The deferred bulk mirror is flushed by the editor-run
+date at all. The deferred bulk mirror is flushed by the bulk run's own BM-1
+end-pass (`bulkNeonFinish.js`, which also rebuilds `direct_calls` from the
+Call_Legs tab, FO-261-19); the repair tool is the editor-run
 **`backfillDirectCallToNeon()`** (cdr-import-local; resumable via
 `DIRECT_UPSERT_RESUME` -- a DATE pointer since DBR-1 -- optional
 `DIRECT_UPSERT_SINCE` floor), which since DBR-1 replaces each date the same

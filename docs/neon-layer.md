@@ -99,9 +99,10 @@ Health bullet; per-call table semantics are in
   payload is complete (the old "partial set" note was wrong, and the
   upsert-only mirror kept rows a shrinking bulk force-rebuild had removed).
   Partial-set callers -- the row-batched backfills (`backfillDQEHistory*`,
-  `backfillDirectCallToNeon`) -- must NOT pass authoritative; after a bulk
-  rebuild's `backfillDQEHistoryUpsert()`, run `previewNeonExtraRows()` /
-  `pruneNeonExtraRows()` (R37) for the dqe_history rows it cannot remove. Duplicate
+  `backfillDirectCallToNeon`) -- must NOT pass authoritative; after a hand
+  `backfillDQEHistoryUpsert()`, run `previewNeonExtraRows()` /
+  `pruneNeonExtraRows()` (R37) for the dqe_history rows it cannot remove (the
+  BM-1 bulk end-pass replaces each date authoritatively, so it needs no prune). Duplicate
   conflict-key rows are deduped last-write-wins first (IMP-6; since P10
   `backfillCDRHistory`'s batches too). The
   `call_history_phones` children are per-parent DELETE-then-insert (IMP-4 --
@@ -268,7 +269,7 @@ Health bullet; per-call table semantics are in
   hard error thrown while Neon was unreachable in the same run
   (`err.neonUnreachable`) never counts toward the retry cap. Only affects the daily/manual
   path (`!isHistoricalBackfill`); the bulk backfill already defers DQE via
-  `skipNeon` + `backfillDQEHistoryUpsert`. In deferred mode the cdr-report
+  `skipNeon` + its BM-1 end-pass. In deferred mode the cdr-report
   `runDailyDQEBuild_` safety-net trigger (if still installed) re-mirrors DQE
   inline -- harmless (idempotent), but uninstall it once the integrated path
   is trusted. Reversible with no redeploy: set `NEON_MIRROR_MODE=inline`
@@ -282,12 +283,26 @@ Health bullet; per-call table semantics are in
   for `skipNeon` (real-time mirror unchanged), but the cdr-import daily
   AND bulk callers BOTH pass `opts.expectedDate` (the importer's date) so
   the build refuses to write when its Raw-Data-derived date disagrees --
-  see INV-16 / F2. **After a bulk rebuild, run
-  `backfillDQEHistoryUpsert()` (cdr-report) once** to mirror those dates to
+  see INV-16 / F2. **Since BM-1 the bulk run mirrors its own dates when it
+  closes:** `bulkNeonQueueDates_` (cdr-import `bulkNeonFinish.js`) queues the
+  run's dates in `BULK_NEON_PENDING` and a one-shot `runBulkNeonFinish_`
+  trigger replaces each date in Neon -- inbound, outbound, then `dqe_history`
+  through the AUTHORITATIVE per-date writer (so agents the rebuild dropped are
+  deleted and the PIPE-1 `pruneNeonExtraRows` step is not needed), then
+  `direct_call_history` through the DBR-1 replace with `direct_calls` (the
+  per-call list, rebuilt from the date's `Call_Legs` tab by the build's own
+  compute, `dcComputeDayFromRaw_`) in the SAME transaction (FO-261-19) --
+  rescheduling itself at
+  its time budget and emailing a per-date before -> after summary.
+  `BULK_HOLD_NEON=true` holds the dates for a before/after check; CDR Tools ->
+  Bulk Export -> "Finish Neon copy for the last bulk run" releases them and
+  retries a FAILED date; "Drop failed Neon-copy dates" gives one up, writing
+  nothing (FO-261-21) (`bulk-neon-finish.test.js`). **The manual path stays:**
+  `backfillDQEHistoryUpsert()` (cdr-report) mirrors dates to
   `dqe_history` with `ON CONFLICT DO UPDATE` (so re-calculated values
   OVERWRITE stale rows -- `backfillDQEHistory`'s `DO NOTHING` would skip
-  them). Resumable via `DQE_UPSERT_RESUME` (fingerprinted since T-8: a sheet
+  them), for a hand repair or when the bulk close could not queue its dates. Resumable via `DQE_UPSERT_RESUME` (fingerprinted since T-8: a sheet
   change restarts from 0, logged); one connection per invocation; the T-7
   sanitizer-loss tally lands in `DQE_UPSERT_LAST` and a `dqeUpsert` Pipeline
   Health row (`failure` on loss = run the sheetRepairs). The bulk-complete
-  alert reminds the operator.
+  alert prints the hand-run reminders only when the BM-1 queue failed.

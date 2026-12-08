@@ -1120,12 +1120,17 @@ test('DID-1: the build stores via + dial_in on direct_calls (idempotent columns)
   assert.match(src, /ALTER TABLE direct_calls ADD COLUMN IF NOT EXISTS via text/);
   assert.match(src, /ALTER TABLE direct_calls ADD COLUMN IF NOT EXISTS dial_in text/);
   assert.match(src, /other_name, other_ext, other_hash, via, dial_in, busy_with\) VALUES /);
+  // FO-261-19: the build's compute (annotation included) lives in
+  // dcComputeDayFromRaw_, which the build calls before it writes.
+  const c = src.indexOf('function dcComputeDayFromRaw_');
+  const core = src.slice(c, src.indexOf('\nfunction ', c + 10));
   const b = src.indexOf('function buildDirectCallFromRaw_');
   const body = src.slice(b, src.indexOf('\nfunction ', b + 10));
   // CAP-6: the build hands the annotator its own per-leg resolver (4th argument).
-  assert.match(body, /try \{\s*const ann = dcDialInAnnotate_\(dayRows, result\.events \|\| \[\], maps, result\.resolveLeg\);[^\n]*\n[\s\S]{0,300}\} catch \(eVia\)/,
-    'the reading is wrapped, inside the build, on the same day rows');
-  assert.ok(body.indexOf('dcDialInAnnotate_') < body.indexOf('writeDirectCallRowsToNeon_('), 'annotated before the write');
+  assert.match(core, /try \{\s*const ann = dcDialInAnnotate_\(dayRows, result\.events \|\| \[\], maps, result\.resolveLeg\);[^\n]*\n[\s\S]{0,300}\} catch \(eVia\)/,
+    'the reading is wrapped, inside the build\'s compute, on the same day rows');
+  assert.ok(body.indexOf('dcComputeDayFromRaw_(') >= 0 && body.indexOf('dcComputeDayFromRaw_(') < body.indexOf('writeDirectCallRowsToNeon_('),
+    'annotated before the write');
 });
 
 // ── ADT-2 (owner 2026-11-06): a ring missed while on another call names who that call was with ──

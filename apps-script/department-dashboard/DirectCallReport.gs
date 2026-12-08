@@ -1036,74 +1036,74 @@ function compareDirectBeforeAfter_() {
     for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) v[k] = o[k];
     return v;
   };
-  Logger.log('=== Direct calls before/after (re-import backfill)  %s .. %s ===', from || '?', to || '?');
-  Logger.log('BEFORE = Neon direct_call_history (the figures the Direct Calls report showed); AFTER = '
+  logPlain_('=== Direct calls before/after (re-import backfill)  %s .. %s ===', from || '?', to || '?');
+  logPlain_('BEFORE = Neon direct_call_history (the figures the Direct Calls report showed); AFTER = '
     + 'the rebuilt Direct Call History sheet. Run this AFTER the bulk rebuild and BEFORE '
     + 'backfillDirectCallToNeon() (cdr-import) -- that backfill overwrites Neon with the sheet, and '
     + 'then the before is gone. Read-only: nothing is written.');
   if (!isIsoDate_(from) || !isIsoDate_(to) || from > to) {
-    Logger.log('Set the Script Properties DIRECT_BEFORE_AFTER_FROM and DIRECT_BEFORE_AFTER_TO to the '
+    logPlain_('Set the Script Properties DIRECT_BEFORE_AFTER_FROM and DIRECT_BEFORE_AFTER_TO to the '
       + 'rebuilt dates (YYYY-MM-DD, from <= to), then run again.');
     return verdict({ error: 'DIRECT_BEFORE_AFTER_FROM / _TO missing or invalid' });
   }
   var span = Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10))
     - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / 86400000) + 1;
   if (span > DC_BA_MAX_DAYS_) {
-    Logger.log('The window is %s days; this report takes at most %s per run (one batch). '
+    logPlain_('The window is %s days; this report takes at most %s per run (one batch). '
       + 'Narrow DIRECT_BEFORE_AFTER_FROM / _TO and run once per batch.', span, DC_BA_MAX_DAYS_);
     return verdict({ error: 'window over ' + DC_BA_MAX_DAYS_ + ' days' });
   }
   var sheet = directCallSheetRows_(from, to);
   if (!sheet) {
-    Logger.log('The Direct Call History sheet is missing or empty -- there is no AFTER to compare.');
+    logPlain_('The Direct Call History sheet is missing or empty -- there is no AFTER to compare.');
     return verdict({ error: 'Direct Call History sheet missing or empty' });
   }
   var before = dcNeonHistoryRows_(from, to);
   if (!before) {
-    Logger.log('Neon is unreachable, not configured on this project, or the read failed -- there is '
+    logPlain_('Neon is unreachable, not configured on this project, or the read failed -- there is '
       + 'no BEFORE to compare. Nothing was concluded.');
     return verdict({ error: 'Neon unreachable -- no before' });
   }
   var dates = dcBeforeAfterByDate_(before, sheet.rows, DC_BA_TOP_AGENTS_);
-  Logger.log('rows: before (Neon) %s | after (sheet) %s | dates with rows on either side: %s',
+  logPlain_('rows: before (Neon) %s | after (sheet) %s | dates with rows on either side: %s',
     before.length, sheet.rows.length, dates.length);
   var count = { changed: 0, same: 0, 'new': 0, gone: 0 };
   dates.forEach(function (x) {
     count[x.status]++;
-    if (x.status === 'same') { Logger.log('%s  no change (%s rows)', x.date, x.afterRows); return; }
+    if (x.status === 'same') { logPlain_('%s  no change (%s rows)', x.date, x.afterRows); return; }
     if (x.status === 'new') {
-      Logger.log('%s  NEW in the rebuild: %s sheet rows, none in Neon -- nothing to compare it with.',
+      logPlain_('%s  NEW in the rebuild: %s sheet rows, none in Neon -- nothing to compare it with.',
         x.date, x.afterRows);
     } else if (x.status === 'gone') {
-      Logger.log('%s  the rebuilt sheet has NO rows for this date; Neon still holds %s. Check the rebuild '
+      logPlain_('%s  the rebuilt sheet has NO rows for this date; Neon still holds %s. Check the rebuild '
         + 'before the backfill -- it would not remove them.', x.date, x.beforeRows);
     } else {
-      Logger.log('%s  CHANGED: rows %s -> %s; %s agent row(s) with different figures', x.date,
+      logPlain_('%s  CHANGED: rows %s -> %s; %s agent row(s) with different figures', x.date,
         x.beforeRows, x.afterRows, x.agentsChanged);
     }
-    x.depts.forEach(function (dx) { Logger.log('   %s', dcBaDeptLine_(dx)); });
-    if (x.added.length) Logger.log('   agent rows ADDED by the rebuild: %s', x.added.join(', '));
-    if (x.dropped.length) Logger.log('   agent rows DROPPED by the rebuild: %s', x.dropped.join(', '));
+    x.depts.forEach(function (dx) { logPlain_('   %s', dcBaDeptLine_(dx)); });
+    if (x.added.length) logPlain_('   agent rows ADDED by the rebuild: %s', x.added.join(', '));
+    if (x.dropped.length) logPlain_('   agent rows DROPPED by the rebuild: %s', x.dropped.join(', '));
     if (x.duplicates.length) {
-      Logger.log('   DUPLICATE rows for one agent and department (summed here): %s', x.duplicates.join(', '));
+      logPlain_('   DUPLICATE rows for one agent and department (summed here): %s', x.duplicates.join(', '));
     }
     if (x.status === 'changed' && x.top.length) {
-      Logger.log('   largest per-agent changes:');
+      logPlain_('   largest per-agent changes:');
       x.top.forEach(function (c) {
         var s = function (n, t) {
           if (!n) return t ? '0:00:00' : '0';
           return (n > 0 ? '+' : '-') + (t ? formatSecondsHms_(Math.abs(n)) : String(Math.abs(n)));
         };
-        Logger.log('     %s: answered %s, missed %s, missed while busy %s, talk %s, to colleagues %s, to outside %s',
+        logPlain_('     %s: answered %s, missed %s, missed while busy %s, talk %s, to colleagues %s, to outside %s',
           c.key, s(c.d.answered), s(c.d.missedFree), s(c.d.missedBusy), s(c.d.talkSec, true),
           s(c.d.obColleague), s(c.d.obOutside));
       });
     }
   });
-  Logger.log('=== %s date(s) changed, %s unchanged, %s new, %s missing from the rebuild ===',
+  logPlain_('=== %s date(s) changed, %s unchanged, %s new, %s missing from the rebuild ===',
     count.changed, count.same, count['new'], count.gone);
   if (dates.length && !count.changed && !count['new'] && !count.gone) {
-    Logger.log('Neon already matches the sheet on every date. Either the rebuild changed nothing here, '
+    logPlain_('Neon already matches the sheet on every date. Either the rebuild changed nothing here, '
       + 'or backfillDirectCallToNeon() has ALREADY run over these dates -- then the before is gone '
       + 'and this report cannot show it.');
   }

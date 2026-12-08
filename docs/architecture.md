@@ -424,8 +424,9 @@ Neon Postgres is the long-term archive and the future query backend.
   Data` with `DO UPDATE` to fix the JSONB name columns corrupted before
   the F2 splitter fix and fill partially-written phone children
   (requires `HMAC_SECRET`; resumable via `CDR_BACKFILL_RESUME`); and
-  `backfillDQEHistoryUpsert()` — the `DO UPDATE` DQE mirror to run after a
-  bulk rebuild (which defers the per-date DQE→Neon mirror via `skipNeon`),
+  `backfillDQEHistoryUpsert()` — the `DO UPDATE` DQE mirror for repairs
+  (a bulk rebuild defers the per-date DQE→Neon mirror via `skipNeon`, and
+  since BM-1 copies its own dates afterwards, cdr-import `bulkNeonFinish.js`),
   so re-calculated rows overwrite stale `dqe_history` rows (resumable via
   `DQE_UPSERT_RESUME`; one connection per invocation).
 

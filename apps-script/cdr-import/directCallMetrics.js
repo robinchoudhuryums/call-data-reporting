@@ -1440,24 +1440,7 @@ function backfillDirectCallToNeon() {
   const afterDate = dcResumeRead_(props, data);   // IG-2 / DBR-1
 
   // Group the sheet's rows by date: each date is replaced as a whole.
-  const byDate = {};
-  for (let i = 0; i < data.length; i++) {
-    const r = data[i];
-    const dept = String(r[2] || '').trim();
-    const agent = String(r[3] || '').trim();
-    const cd = (typeof parseDateForNeon === 'function') ? parseDateForNeon(r[1]) : null;
-    if (!cd || !dept || !agent) continue;             // skip blank/malformed rows
-    if (sinceFloor && cd < sinceFloor) continue;      // date floor
-    (byDate[cd] = byDate[cd] || []).push({
-      monthYear: r[0] || null, isoDate: cd, dept: dept, agent: agent,
-      ib_int_answered: parseInt(r[4], 10) || 0, ib_int_missed_free: parseInt(r[5], 10) || 0,
-      ib_int_missed_busy: parseInt(r[6], 10) || 0, ib_int_talk_sec: parseInt(r[7], 10) || 0,
-      ib_ext_answered: parseInt(r[8], 10) || 0, ib_ext_missed_free: parseInt(r[9], 10) || 0,
-      ib_ext_missed_busy: parseInt(r[10], 10) || 0, ib_ext_talk_sec: parseInt(r[11], 10) || 0,
-      ob_int_total: parseInt(r[12], 10) || 0, ob_int_connected: parseInt(r[13], 10) || 0, ob_int_talk_sec: parseInt(r[14], 10) || 0,
-      ob_ext_total: parseInt(r[15], 10) || 0, ob_ext_connected: parseInt(r[16], 10) || 0, ob_ext_talk_sec: parseInt(r[17], 10) || 0,
-    });
-  }
+  const byDate = dcRowsByDateFromGrid_(data, function (cd) { return !sinceFloor || cd >= sinceFloor; });
   const dates = Object.keys(byDate).sort().filter(function (d) { return !afterDate || d > afterDate; });
   dcLog_('Direct upsert: %s date(s) to replace%s%s', dates.length,
     sinceFloor ? ' (date floor >= ' + sinceFloor + ')' : '',
@@ -1492,17 +1475,10 @@ function backfillDirectCallToNeon() {
         return { upserted: totalUpserted, removed: totalRemoved, dates: done, resumeAfter: di > 0 ? dates[di - 1] : null };
       }
       try {
-        const del = conn.prepareStatement('DELETE FROM direct_call_history WHERE call_date = ?::date');
-        del.setString(1, iso);
-        const deleted = del.executeUpdate();
-        del.close();
-        const n = dcUpsertRows_(conn, byDate[iso]);
-        conn.commit();
+        const rep = dcReplaceDateInNeon_(conn, iso, byDate[iso]);
+        const n = rep.upserted;
         totalUpserted += n;
-        // Rows Neon held for this date that the sheet no longer has (an agent
-        // the rebuild stopped crediting). The last-write-wins dedupe can make n
-        // smaller than the sheet's row count, so this is never negative.
-        const removed = Math.max(0, (Number(deleted) || 0) - n);
+        const removed = rep.removed;
         totalRemoved += removed;
         done++;
         if (removed > 0) dcLog_('Direct upsert: %s replaced -- %s row(s), %s stale row(s) removed.', iso, n, removed);
@@ -1523,6 +1499,58 @@ function backfillDirectCallToNeon() {
   }
 }
 
+/**
+ * DBR-1 / BM-1: group a `Direct Call History` display grid (data rows only)
+ * into the writer's row objects by ISO date. `keepDate(iso)` filters dates
+ * (omitted = every date); blank / malformed rows are skipped. Shared by
+ * backfillDirectCallToNeon and the bulk run's Neon end-pass (bulkNeonFinish.js).
+ */
+function dcRowsByDateFromGrid_(data, keepDate) {
+  const byDate = {};
+  for (let i = 0; i < data.length; i++) {
+    const r = data[i];
+    const dept = String(r[2] || '').trim();
+    const agent = String(r[3] || '').trim();
+    const cd = (typeof parseDateForNeon === 'function') ? parseDateForNeon(r[1]) : null;
+    if (!cd || !dept || !agent) continue;             // skip blank/malformed rows
+    if (keepDate && !keepDate(cd)) continue;          // date floor / date set
+    (byDate[cd] = byDate[cd] || []).push({
+      monthYear: r[0] || null, isoDate: cd, dept: dept, agent: agent,
+      ib_int_answered: parseInt(r[4], 10) || 0, ib_int_missed_free: parseInt(r[5], 10) || 0,
+      ib_int_missed_busy: parseInt(r[6], 10) || 0, ib_int_talk_sec: parseInt(r[7], 10) || 0,
+      ib_ext_answered: parseInt(r[8], 10) || 0, ib_ext_missed_free: parseInt(r[9], 10) || 0,
+      ib_ext_missed_busy: parseInt(r[10], 10) || 0, ib_ext_talk_sec: parseInt(r[11], 10) || 0,
+      ob_int_total: parseInt(r[12], 10) || 0, ob_int_connected: parseInt(r[13], 10) || 0, ob_int_talk_sec: parseInt(r[14], 10) || 0,
+      ob_ext_total: parseInt(r[15], 10) || 0, ob_ext_connected: parseInt(r[16], 10) || 0, ob_ext_talk_sec: parseInt(r[17], 10) || 0,
+    });
+  }
+  return byDate;
+}
+
+/**
+ * DBR-1 / BM-1: replace ONE date of direct_call_history -- DELETE the date,
+ * upsert the sheet's rows, commit. The caller owns the connection (DDL done,
+ * autocommit off) and the rollback on a throw. `removed` is the rows Neon held
+ * for the date beyond what was written (an agent the rebuild stopped
+ * crediting); the last-write-wins dedupe can make `upserted` smaller than the
+ * sheet's row count, so it is never negative.
+ * @returns {{deleted: number, upserted: number, removed: number}}
+ */
+function dcReplaceDateInNeon_(conn, iso, rows, events) {
+  const del = conn.prepareStatement('DELETE FROM direct_call_history WHERE call_date = ?::date');
+  del.setString(1, iso);
+  const deleted = Number(del.executeUpdate()) || 0;
+  del.close();
+  const n = dcUpsertRows_(conn, rows);
+  // FO-261-19: the per-call list too, in the same transaction, when the caller
+  // has it (undefined = counts only, as backfillDirectCallToNeon has no tab).
+  const ne = (events !== undefined) ? dcWriteEvents_(conn, iso, events) : null;
+  conn.commit();
+  const out = { deleted: deleted, upserted: n, removed: Math.max(0, deleted - n) };
+  if (ne !== null) out.events = ne;
+  return out;
+}
+
 // -- Shared build core (Phase 1b) ---------------------------------------------
 /**
  * Compute direct-call metrics from a Raw Data display grid + the DO NOT EDIT!
@@ -1535,7 +1563,16 @@ function backfillDirectCallToNeon() {
  * dated on any other day are dropped before the engine runs (ING-1 / S2C-3).
  * @returns {{wrote, dateStr, isoDate, monthYear, meta, neon}}
  */
-function buildDirectCallFromRaw_(ss, rawDisp, configSheet, opts) {
+/**
+ * FO-261-19 (extracted from buildDirectCallFromRaw_, unchanged): everything the
+ * build does BEFORE it writes -- the date (opts.expectedDate, P-4 refusal), the
+ * roster maps (C-5 refusal), the off-day leg drop (S2C-3), the engine with the
+ * per-call events (AC-6) and their dial-in reading (DID-1). Writes nothing, so
+ * the BM-1 end-pass can rebuild a date's per-call list without rewriting the
+ * Direct Call History sheet. Throws as the build does.
+ * @returns {{dateStr, isoDate, monthYear, strayLegs, result}}
+ */
+function dcComputeDayFromRaw_(rawDisp, configSheet, opts) {
   opts = opts || {};
   const toIso = function (ds) { return (typeof parseDateForNeon === 'function') ? parseDateForNeon(ds) : null; };
   const expIso = (opts.expectedDate instanceof Date && !isNaN(opts.expectedDate.getTime()))
@@ -1638,6 +1675,14 @@ function buildDirectCallFromRaw_(ss, rawDisp, configSheet, opts) {
       String(at.mismatch), String(at.otherCell), String((at.named || 0) + (at.namedUnlisted || 0) + (at.blankNamed || 0)),
       String(at.named || 0), String(at.namedUnlisted || 0), String(at.blankNamed || 0));
   }
+  return { dateStr: dateStr, isoDate: isoDate, monthYear: monthYear, strayLegs: strayLegs, result: result };
+}
+
+function buildDirectCallFromRaw_(ss, rawDisp, configSheet, opts) {
+  opts = opts || {};
+  const day = dcComputeDayFromRaw_(rawDisp, configSheet, opts);
+  const dateStr = day.dateStr, isoDate = day.isoDate, monthYear = day.monthYear;
+  const strayLegs = day.strayLegs, result = day.result;
 
   const sheetRes = dcWriteSheet_(ss, result.rows, monthYear, dateStr);
   if (sheetRes.written === 0 && sheetRes.deleted > 0) {
