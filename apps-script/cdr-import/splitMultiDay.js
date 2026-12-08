@@ -371,6 +371,18 @@ function removeRebuiltSplitTabs() {
   var last = ledger.getLastRow();
   var rows = last > 1 ? ledger.getRange(2, 1, last - 1, 3).getDisplayValues() : [];
   var res = splitTabsRebuilt_(map, rows);
+  // BM-1: a tab whose date is still waiting for the bulk run's Neon copy stays
+  // -- the inbound / outbound copy reads it, and neither table can be rebuilt
+  // without it.
+  var neonPending = (typeof bulkNeonPendingDates_ === 'function') ? bulkNeonPendingDates_() : {};
+  res.remove = res.remove.filter(function (n) {
+    var m = String(n).match(/(\d{4}-\d{2}-\d{2})$/);
+    if (m && neonPending[m[1]]) {
+      res.keep.push({ name: n, why: 'waiting for the bulk run\'s Neon copy (it reads this tab)' });
+      return false;
+    }
+    return true;
+  });
   if (!res.remove.length) {
     ui.alert('Nothing rebuilt yet', res.keep.map(function (k) { return k.name + ': ' + k.why; }).join('\n'), ui.ButtonSet.OK);
     return;

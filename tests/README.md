@@ -665,6 +665,7 @@ tests/
                               digest-insights, dqe-silence-watch (episode
                               streaks + the OPS-1 confirmed-send rule),
                               direct-call-metrics / direct-call-backfill (ADT-3: both direct writers' DDL before the transaction, P-9; DBR-1: the backfill replaces each date -- DELETE + upsert, one commit per date, stale rows counted, a failed date rolls back alone, the date pointer + its legacy-index restart) /
+                              bulk-neon-finish (BM-1: the bulk close queues its dates + schedules the pass, BULK_HOLD_NEON holds them, inbound -> outbound -> DQE authoritative -> Direct replace per date with before -> after + stale counts, the budget reschedule, the unreachable retry + give-up email, a failed date set aside and retried from the menu, the INV-67 span read, the callers + the split-tab guard) /
                               direct-call-report (DID-0: the dial-in diagnostic -- straight / menu / colleague, the number verdicts; DID-1: the capture stores via + dial_in, no reading without the Departments column; ADT-2: a missed_busy ring names who the blocking call was with, never a number; DID-2: the report's their-line / main-line split, folded per (agent, dept), a failed read never costs the report; the direct-extension
                               family: busy carve-out engine, the R39
                               block delete, resumable upsert -- R39 inline

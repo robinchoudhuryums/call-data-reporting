@@ -532,31 +532,42 @@ function processBulkQueue() {
     return;
   }
 
-  // Reminder: the bulk path rebuilds DQE with the per-date Neon mirror
-  // SKIPPED (skipNeon). The sheets are current, but dqe_history is NOT --
-  // run the DO-UPDATE backfill in the CDR Report project to mirror these
-  // dates to Neon (needed for the F1 read-back parity check).
+  // BM-1: the bulk path rebuilds DQE and Direct with the per-date Neon mirror
+  // SKIPPED (skipNeon) and never runs the per-call capture. The run's dates go
+  // to the end-pass in bulkNeonFinish.js, which replaces each date in Neon
+  // (DQE, Direct, inbound, outbound) from a background trigger -- or holds them
+  // for a before/after check when BULK_HOLD_NEON is on. Only if the dates
+  // cannot be queued does the report fall back to the hand-run reminders.
   report.push("---");
-  report.push("ℹ️ DQE Neon mirror was deferred (skipNeon). Run "
-    + "backfillDQEHistoryUpsert() in the CDR Report project to mirror these "
-    + "dates to dqe_history (DO UPDATE).");
-  // PIPE-1: the upsert only adds and overwrites -- a rebuilt date whose agent
-  // set SHRANK (an alias, a rename, a removed row) keeps the old dqe_history
-  // row until the prune runs, and a Neon-reading dashboard counts it twice.
-  report.push("ℹ️ THEN run previewNeonExtraRows() and, if it lists rows, "
-    + "pruneNeonExtraRows() (CDR Report project) to delete Neon rows these "
-    + "rebuilt dates no longer have.");
-  report.push("ℹ️ Direct-call Neon mirror was deferred (skipNeon). Run "
-    + "backfillDirectCallToNeon() in THIS (CDR Import) project to mirror these "
-    + "dates to direct_call_history (DO UPDATE).");
-  // F-18: the bulk path never runs the per-call capture (it rides
-  // processIntegratedHistory's daily path only), so a force-rebuilt date's
-  // inbound_calls AND outbound_calls rows are NOT refreshed -- and neither
-  // table has a sheet primary to rebuild from later. Surface that instead of
-  // staying silent. (DOC-7: the outbound table was missing from this note.)
-  report.push("ℹ️ inbound_calls and outbound_calls were NOT captured/refreshed for these dates. "
-    + "Run backfillInboundCalls() and backfillOutboundCalls() (THIS project) to fill from surviving "
-    + "Call_Legs_* sheets -- reach is limited by their ~14-day retention.");
+  const neonLines = (typeof bulkNeonQueueDates_ === 'function') ? bulkNeonQueueDates_(queue) : null;
+  if (neonLines) {
+    neonLines.forEach(function (l) { report.push(l); });
+  } else {
+    // Reminder: the bulk path rebuilds DQE with the per-date Neon mirror
+    // SKIPPED (skipNeon). The sheets are current, but dqe_history is NOT --
+    // run the DO-UPDATE backfill in the CDR Report project to mirror these
+    // dates to Neon (needed for the F1 read-back parity check).
+    report.push("ℹ️ DQE Neon mirror was deferred (skipNeon). Run "
+      + "backfillDQEHistoryUpsert() in the CDR Report project to mirror these "
+      + "dates to dqe_history (DO UPDATE).");
+    // PIPE-1: the upsert only adds and overwrites -- a rebuilt date whose agent
+    // set SHRANK (an alias, a rename, a removed row) keeps the old dqe_history
+    // row until the prune runs, and a Neon-reading dashboard counts it twice.
+    report.push("ℹ️ THEN run previewNeonExtraRows() and, if it lists rows, "
+      + "pruneNeonExtraRows() (CDR Report project) to delete Neon rows these "
+      + "rebuilt dates no longer have.");
+    report.push("ℹ️ Direct-call Neon mirror was deferred (skipNeon). Run "
+      + "backfillDirectCallToNeon() in THIS (CDR Import) project to mirror these "
+      + "dates to direct_call_history (DO UPDATE).");
+    // F-18: the bulk path never runs the per-call capture (it rides
+    // processIntegratedHistory's daily path only), so a force-rebuilt date's
+    // inbound_calls AND outbound_calls rows are NOT refreshed -- and neither
+    // table has a sheet primary to rebuild from later. Surface that instead of
+    // staying silent. (DOC-7: the outbound table was missing from this note.)
+    report.push("ℹ️ inbound_calls and outbound_calls were NOT captured/refreshed for these dates. "
+      + "Run backfillInboundCalls() and backfillOutboundCalls() (THIS project) to fill from surviving "
+      + "Call_Legs_* sheets -- reach is limited by their ~14-day retention.");
+  }
 
   // BA-2: close the run BEFORE the sort and the alert, so neither a sort that
   // outlasts the execution nor a long-open alert leaves the queue open.
@@ -1932,6 +1943,12 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
           bprops.deleteProperty("bulkQueue");
           bprops.deleteProperty("bulkIndex");
           bprops.deleteProperty("bulkReport");
+          // BM-1: this archive closed a bulk run, so its dates go to the Neon
+          // end-pass here (processBulkQueue's close never ran for it).
+          if (typeof bulkNeonQueueDates_ === 'function') {
+            const neonLines = bulkNeonQueueDates_(bQueue);
+            if (neonLines && neonLines.length) console.log(neonLines.join(' '));
+          }
         }
       }
     } catch (eDone) { /* best-effort: the archive itself is complete */ }

@@ -1,0 +1,417 @@
+// bulkNeonFinish.js -- BM-1 (owner 2026-12-08): the bulk run copies its own
+// dates to Neon.
+// =============================================================================
+// The bulk rebuild (processBulkQueue) writes DQE Historical Data and Direct
+// Call History with the Neon mirror DEFERRED (skipNeon), and never runs the
+// per-call capture -- so every batch used to end with hand-run passes in two
+// projects (backfillDQEHistoryUpsert in cdr-report, backfillDirectCallToNeon
+// here, plus backfillInboundCalls / backfillOutboundCalls), each needing its
+// own date window in Script Properties. CDR and QCD were already mirrored by
+// the archive step.
+//
+// Now the bulk run's close hands its dates to this end-pass, which replaces
+// each date in Neon, oldest first:
+//
+//   1. inbound_calls   -- from the Call_Legs_<date> tab (least recoverable
+//   2. outbound_calls     first: neither table has a sheet primary, F12)
+//   3. dqe_history      -- AUTHORITATIVE per-date replace from DQE Historical
+//                          Data (the IMP-5 writer; agents the rebuild dropped
+//                          are deleted, so the PIPE-1 prune is not needed)
+//   4. direct_call_history -- the DBR-1 per-date replace from Direct Call History
+//
+// It runs from a one-shot trigger about a minute after the bulk run closes,
+// stops at its time budget and schedules itself again, and emails a per-date
+// summary when the last date is done: Neon's rows BEFORE -> AFTER for DQE and
+// Direct, the stale rows removed (agents Neon had that the sheet no longer
+// has), and the inbound / outbound call counts.
+//
+//   - Hold switch: Script Property BULK_HOLD_NEON = true queues the dates but
+//     does NOT schedule the pass, so the dashboard's runBackfillBeforeAfter can
+//     still read Neon's old figures. CDR Tools -> Bulk Export -> "Finish Neon
+//     copy for the last bulk run" (finishBulkNeonMirror) then runs it.
+//   - Neon unreachable: the dates stay queued and the pass retries every 15
+//     minutes, up to BULK_NEON_MAX_UNREACHABLE_ runs, then emails and stops.
+//   - A date that FAILS (a write error, not reachability) is set aside, the
+//     pass moves on, and the summary names it; the menu item retries it.
+//   - A date with NO rows in a sheet leaves that table's Neon rows as they are
+//     (the mirrorDqeForDate_ rule): an empty rebuild is not proof the date is
+//     empty, and the force-path guards already flag a lost rebuild.
+//   - The split tabs: removeRebuiltSplitTabs keeps a tab whose date is still
+//     queued here, since the inbound / outbound copy reads it.
+//
+// State lives in one Script Property, BULK_NEON_PENDING (engine state, never
+// set by hand): {dates, failed, results, unreachableRuns, queuedAt}.
+// =============================================================================
+
+var BULK_NEON_STATE_PROP_ = 'BULK_NEON_PENDING';
+var BULK_NEON_HOLD_PROP_ = 'BULK_HOLD_NEON';
+var BULK_NEON_HANDLER_ = 'runBulkNeonFinish_';
+// One run's budget. Each date costs roughly half a minute to a minute
+// (the two per-call captures dominate); the pass reschedules itself for the rest.
+var BULK_NEON_BUDGET_MS_ = 270000;
+var BULK_NEON_MAX_UNREACHABLE_ = 8;
+var BULK_NEON_RESULTS_CAP_ = 120;   // keeps the state property well under its ~9 KB value cap
+
+function bnLog_() { Logger.log.apply(Logger, arguments); }
+
+function bnStateRead_() {
+  var st = null;
+  try { st = JSON.parse(PropertiesService.getScriptProperties().getProperty(BULK_NEON_STATE_PROP_) || 'null'); }
+  catch (e) { st = null; }
+  if (!st || typeof st !== 'object') st = {};
+  return {
+    dates: Array.isArray(st.dates) ? st.dates.filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); }) : [],
+    failed: (st.failed && typeof st.failed === 'object') ? st.failed : {},
+    results: Array.isArray(st.results) ? st.results : [],
+    unreachableRuns: Number(st.unreachableRuns) || 0,
+    queuedAt: st.queuedAt || null,
+  };
+}
+
+function bnStateWrite_(st) {
+  var props = PropertiesService.getScriptProperties();
+  if (!st.dates.length && !Object.keys(st.failed).length && !st.results.length) {
+    props.deleteProperty(BULK_NEON_STATE_PROP_);
+    return;
+  }
+  if (st.results.length > BULK_NEON_RESULTS_CAP_) st.results = st.results.slice(-BULK_NEON_RESULTS_CAP_);
+  props.setProperty(BULK_NEON_STATE_PROP_, JSON.stringify(st));
+}
+
+/** The dates still waiting for the end-pass (queued or failed), for the split-tab guard. */
+function bulkNeonPendingDates_() {
+  try {
+    var st = bnStateRead_();
+    var out = {};
+    st.dates.forEach(function (d) { out[d] = true; });
+    Object.keys(st.failed).forEach(function (d) { out[d] = true; });
+    return out;
+  } catch (e) { return {}; }
+}
+
+function bnHoldOn_() {
+  return String(PropertiesService.getScriptProperties().getProperty(BULK_NEON_HOLD_PROP_) || '').trim().toLowerCase() === 'true';
+}
+
+function bnSchedule_(minutes) {
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (t) {
+      if (t.getHandlerFunction() === BULK_NEON_HANDLER_) ScriptApp.deleteTrigger(t);
+    });
+    ScriptApp.newTrigger(BULK_NEON_HANDLER_).timeBased().after(Math.max(1, minutes) * 60 * 1000).create();
+    return true;
+  } catch (e) {
+    bnLog_('[bulk-neon] could not schedule the Neon copy (%s) -- run CDR Tools -> Bulk Export -> '
+      + '"Finish Neon copy for the last bulk run".', e && e.message ? e.message : e);
+    return false;
+  }
+}
+
+/**
+ * Called by the bulk run's close (processBulkQueue, and processBatchArchive
+ * when it closes a bulk run). Queues the dates and, unless BULK_HOLD_NEON is
+ * on, schedules the pass. Never throws: returns the lines for the bulk report,
+ * or null when the dates could not be queued (the caller then prints the old
+ * hand-run reminders).
+ */
+function bulkNeonQueueDates_(dates) {
+  try {
+    var add = (dates || []).map(String).filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); });
+    if (!add.length) return [];
+    var st = bnStateRead_();
+    var seen = {};
+    st.dates.concat(add).forEach(function (d) { seen[d] = true; });
+    st.dates = Object.keys(seen).sort();
+    st.unreachableRuns = 0;
+    st.queuedAt = new Date().toISOString();
+    bnStateWrite_(st);
+    var n = add.length;
+    if (bnHoldOn_()) {
+      return ['ℹ️ Neon: BULK_HOLD_NEON is on, so these ' + n + ' date(s) are queued but NOT copied to Neon yet. '
+        + 'Run any before/after check now, then CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run".'];
+    }
+    var scheduled = bnSchedule_(1);
+    return [scheduled
+      ? 'ℹ️ Neon: these ' + n + ' date(s) are copied to Neon in the background (DQE, Direct, inbound and outbound calls), '
+        + 'starting in about a minute. A summary email follows when it is done; nothing to run by hand.'
+      : 'ℹ️ Neon: these ' + n + ' date(s) are queued, but the background copy could not be scheduled. '
+        + 'Run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run".'];
+  } catch (e) {
+    bnLog_('[bulk-neon] could not queue the bulk dates: %s', e && e.message ? e.message : e);
+    return null;
+  }
+}
+
+/** Trigger body: deletes itself, then runs the pass under the script lock. */
+function runBulkNeonFinish_() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === BULK_NEON_HANDLER_) ScriptApp.deleteTrigger(t);
+  });
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) { bnSchedule_(5); return { busy: true }; }
+  try {
+    return bnRun_(bnStateRead_(), {});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Menu / editor entry: run the pass now (the hold switch's release). Retries
+ * failed dates too, and resets the unreachable count.
+ */
+function finishBulkNeonMirror() {
+  var st = bnStateRead_();
+  var retry = Object.keys(st.failed);
+  if (retry.length) {
+    var seen = {};
+    st.dates.concat(retry).forEach(function (d) { seen[d] = true; });
+    st.dates = Object.keys(seen).sort();
+    st.failed = {};
+  }
+  st.unreachableRuns = 0;
+  var res;
+  if (!st.dates.length && !st.results.length) {
+    res = { nothing: true };
+    bnLog_('[bulk-neon] nothing is waiting for a Neon copy.');
+  } else {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(30000)) {
+      res = { busy: true };
+      bnLog_('[bulk-neon] another import is running -- try again when it finishes.');
+    } else {
+      try { res = bnRun_(st, { manual: true }); } finally { lock.releaseLock(); }
+    }
+  }
+  try {
+    SpreadsheetApp.getUi().alert('Neon copy for the last bulk run', bnResultText_(res), SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) { /* editor run: the log has it */ }
+  return res;
+}
+
+function bnResultText_(res) {
+  if (!res) return 'Nothing ran.';
+  if (res.nothing) return 'Nothing is waiting for a Neon copy.';
+  if (res.busy) return 'Another import is running. Try again when it finishes.';
+  if (res.unreachable) return 'Neon could not be reached. The dates stay queued'
+    + (res.retrying ? ' and the copy retries in 15 minutes.' : '; run this again once Neon is back.');
+  if (res.remaining) return res.copied + ' date(s) copied; ' + res.remaining
+    + ' left, continuing in the background in about a minute.';
+  return 'Done: ' + res.copied + ' date(s) copied. The summary email has the per-date figures.'
+    + (res.failed ? ' ' + res.failed + ' date(s) failed; run this again to retry them.' : '');
+}
+
+/**
+ * Read one dated sheet's rows for a SET of dates: the date column alone, then
+ * the min/max span of matching rows at full width, with the per-row date
+ * filter kept (INV-67 -- these sheets are not reliably date-ordered).
+ * @returns {Object<string, Array>} iso -> display rows
+ */
+function bnRowsForDates_(sheet, dateCol1, numCols, dateSet) {
+  var out = {};
+  if (!sheet) return out;
+  var last = sheet.getLastRow();
+  if (last < 2) return out;
+  var col = sheet.getRange(2, dateCol1, last - 1, 1).getDisplayValues();
+  var first = -1, end = -1;
+  for (var i = 0; i < col.length; i++) {
+    var iso = parseDateForNeon(col[i][0]);
+    if (iso && dateSet[iso]) { if (first < 0) first = i; end = i; }
+  }
+  if (first < 0) return out;
+  var width = Math.min(numCols, sheet.getMaxColumns());
+  var rows = sheet.getRange(first + 2, 1, end - first + 1, width).getDisplayValues();
+  for (var j = 0; j < rows.length; j++) {
+    var d = parseDateForNeon(rows[j][dateCol1 - 1]);
+    if (d && dateSet[d]) (out[d] = out[d] || []).push(rows[j]);
+  }
+  return out;
+}
+
+function bnNeonKeys_(conn, sql, iso) {
+  var st = conn.prepareStatement(sql);
+  st.setString(1, iso);
+  var rs = st.executeQuery();
+  var keys = [];
+  while (rs.next()) keys.push(rs.getString(1));
+  try { rs.close(); } catch (e) {}
+  st.close();
+  return keys;
+}
+
+function bnStale_(beforeKeys, afterKeys) {
+  var have = {};
+  afterKeys.forEach(function (k) { have[k] = true; });
+  var n = 0;
+  beforeKeys.forEach(function (k) { if (!have[k]) n++; });
+  return n;
+}
+
+/**
+ * One date, four tables. Returns {unreachable:true} when Neon went away
+ * mid-date (the date stays queued; every step is idempotent), else the
+ * date's result row with any step errors.
+ */
+function bnMirrorDate_(conn, iso, dqeRows, directRows) {
+  var out = { date: iso, errors: [] };
+  var msgOf = function (e) { return (e && e.message) ? e.message : String(e); };
+
+  var perCall = function (label, fn) {
+    try {
+      var r = fn(iso);
+      if (r && r.unreachable) return true;
+      out[label] = r && r.pruned ? 'no Call_Legs tab' : ((r && r.rows) || 0);
+      if (r && r.hashless) out.errors.push(label + ': written without phone hashes (HMAC_SECRET not set)');
+    } catch (e) { out.errors.push(label + ': ' + msgOf(e)); }
+    return false;
+  };
+  if (perCall('inbound', mirrorInboundForDate_)) return { unreachable: true };
+  if (perCall('outbound', mirrorOutboundForDate_)) return { unreachable: true };
+
+  // DQE: authoritative per-date replace (the IMP-5 writer deletes the date first).
+  if (dqeRows.length) {
+    try {
+      var batch = dqeRows.filter(function (r) { return r[1] && r[2]; }).map(nmDqePayloadRow_);
+      var before = bnNeonKeys_(conn, 'SELECT agent_name FROM dqe_history WHERE call_date = ?::date', iso);
+      conn.commit();
+      var w = writeDQERowsToNeon(batch, { authoritative: true });
+      if (w && w.skipped) return { unreachable: true };
+      var afterNames = batch.map(function (b) { return String(b.agentName); });
+      out.dqe = { before: before.length, after: (w && w.inserted) || 0, removed: bnStale_(before, afterNames) };
+    } catch (e) {
+      try { conn.rollback(); } catch (re) {}
+      out.errors.push('DQE: ' + msgOf(e));
+    }
+  } else {
+    out.dqe = { none: true };
+  }
+
+  // Direct: the DBR-1 per-date replace, on the pass's own connection.
+  if (directRows.length) {
+    try {
+      var byDate = dcRowsByDateFromGrid_(directRows, function (d) { return d === iso; });
+      var rows = byDate[iso] || [];
+      var beforeD = bnNeonKeys_(conn,
+        "SELECT department || '\u0001' || agent_name FROM direct_call_history WHERE call_date = ?::date", iso);
+      var rep = dcReplaceDateInNeon_(conn, iso, rows);
+      var afterKeys = rows.map(function (r) { return r.dept + '\u0001' + r.agent; });
+      out.direct = { before: beforeD.length, after: rep.upserted, removed: bnStale_(beforeD, afterKeys) };
+    } catch (e) {
+      try { conn.rollback(); } catch (re) {}
+      out.errors.push('Direct: ' + msgOf(e));
+    }
+  } else {
+    out.direct = { none: true };
+  }
+  return out;
+}
+
+function bnLine_(r) {
+  var t = function (x) {
+    if (!x) return 'not copied';
+    if (x.none) return 'no sheet rows (Neon left as is)';
+    return 'Neon ' + x.before + ' -> ' + x.after + ' rows (' + x.removed + ' stale removed)';
+  };
+  return r.date + '  DQE ' + t(r.dqe) + ' | Direct ' + t(r.direct)
+    + ' | inbound ' + (r.inbound != null ? r.inbound : '-') + ' | outbound ' + (r.outbound != null ? r.outbound : '-')
+    + (r.errors && r.errors.length ? '  FAILED: ' + r.errors.join('; ') : '');
+}
+
+function bnNotify_(subject, body) {
+  var to = (typeof NEON_WRITE_CONFIG !== 'undefined' && NEON_WRITE_CONFIG.alertEmail) ? NEON_WRITE_CONFIG.alertEmail : null;
+  if (!to) return;
+  try { MailApp.sendEmail({ to: to, subject: subject, body: body }); }
+  catch (e) { bnLog_('[bulk-neon] summary email failed: %s', e && e.message ? e.message : e); }
+}
+
+/**
+ * The pass. Copies queued dates until the budget, then reschedules; on the
+ * last date, emails the summary and clears the state (keeping failed dates
+ * for the menu retry).
+ */
+function bnRun_(st, opts) {
+  opts = opts || {};
+  var t0 = Date.now();
+  if (!st.dates.length) return bnFinish_(st, 0);
+
+  var conn = getReachableNeonConn_();
+  if (!conn) return bnUnreachable_(st, opts, 0);
+
+  var copied = 0;
+  try {
+    // P-9 (ADT-3): the Direct table's DDL in autocommit, before the transaction.
+    dcEnsureNeonTable_(conn);
+    conn.setAutoCommit(false);
+
+    var ss = SpreadsheetApp.openById(getTargetSsId_());
+    var set = {};
+    st.dates.forEach(function (d) { set[d] = true; });
+    var dqe = bnRowsForDates_(ss.getSheetByName('DQE Historical Data'), 2, 37, set);
+    var dir = bnRowsForDates_(ss.getSheetByName(DIRECT_CALL_HISTORY_SHEET), 2, DIRECT_CALL_HISTORY_HEADERS.length, set);
+
+    while (st.dates.length) {
+      if (copied > 0 && Date.now() - t0 > BULK_NEON_BUDGET_MS_) break;
+      var iso = st.dates[0];
+      var r = bnMirrorDate_(conn, iso, dqe[iso] || [], dir[iso] || []);
+      if (r.unreachable) return bnUnreachable_(st, opts, copied);
+      st.dates.shift();
+      st.results.push(r);
+      if (r.errors.length) st.failed[iso] = r.errors.join('; ');
+      st.unreachableRuns = 0;
+      bnStateWrite_(st);
+      bnLog_('[bulk-neon] %s', bnLine_(r));
+      copied++;
+    }
+  } finally {
+    try { conn.close(); } catch (ce) {}
+  }
+
+  if (st.dates.length) {
+    bnSchedule_(1);
+    bnLog_('[bulk-neon] %s date(s) copied this run; %s left, continuing in about a minute.', copied, st.dates.length);
+    return { copied: copied, remaining: st.dates.length };
+  }
+  return bnFinish_(st, copied);
+}
+
+function bnUnreachable_(st, opts, copied) {
+  st.unreachableRuns = (Number(st.unreachableRuns) || 0) + 1;
+  bnStateWrite_(st);
+  var retrying = !opts.manual && st.unreachableRuns < BULK_NEON_MAX_UNREACHABLE_;
+  if (retrying) bnSchedule_(15);
+  bnLog_('[bulk-neon] Neon unreachable; %s date(s) still queued (%s).', st.dates.length,
+    retrying ? 'retrying in 15 minutes' : 'not retrying automatically');
+  if (!opts.manual && !retrying) {
+    bnNotify_('[CDR Import] Bulk Neon copy stopped: Neon unreachable',
+      'The background Neon copy for the last bulk run could not reach Neon ' + st.unreachableRuns
+      + ' times in a row and has stopped retrying.\n\nStill queued: ' + st.dates.join(', ')
+      + '\n\nOnce Neon is back, run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run".');
+  }
+  return { unreachable: true, retrying: retrying, copied: copied, remaining: st.dates.length };
+}
+
+function bnFinish_(st, copied) {
+  var results = st.results;
+  var failedDates = Object.keys(st.failed).sort();
+  if (results.length) {
+    var sum = function (k, f) { return results.reduce(function (a, r) { return a + ((r[k] && r[k][f]) || 0); }, 0); };
+    var lines = results.map(bnLine_);
+    var body = 'The bulk run\'s Neon copy is done: ' + results.length + ' date(s).\n\n'
+      + 'Per date, Neon\'s rows before -> after. "Stale removed" counts agents Neon had for the date '
+      + 'that the rebuilt sheet no longer has.\n\n'
+      + lines.join('\n') + '\n\n'
+      + 'Totals: DQE ' + sum('dqe', 'before') + ' -> ' + sum('dqe', 'after') + ' (' + sum('dqe', 'removed') + ' stale removed); '
+      + 'Direct ' + sum('direct', 'before') + ' -> ' + sum('direct', 'after') + ' (' + sum('direct', 'removed') + ' stale removed).\n'
+      + (failedDates.length
+        ? '\nFAILED, Neon not fully updated for: ' + failedDates.join(', ')
+          + '. Run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run" to retry them.\n'
+        : '');
+    bnNotify_('[CDR Import] Bulk Neon copy ' + (failedDates.length ? 'finished with failures' : 'done') + ': '
+      + results.length + ' date(s)', body);
+    bnLog_('[bulk-neon] complete: %s date(s); %s failed.', results.length, failedDates.length);
+  }
+  st.results = [];
+  st.dates = [];
+  bnStateWrite_(st);
+  return { copied: copied, done: results.length, failed: failedDates.length };
+}

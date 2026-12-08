@@ -6,7 +6,7 @@ Phase: implement
 Scope: broad (/broad-scan, whole codebase)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-12-07
+Updated: 2026-12-08
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -21,8 +21,11 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-261-11 | SystemHealth.gs healthRuleRegisterRow_ (ST3): a date after the ledger's start with no row (a failed ledger write) reads like pre-ledger history; compare DQE's dates since the ledger began and name the unrecorded ones | -> next audit
 - FO-261-17 | cdr-report neonbackfill.js: `backfillDQEHistory` (DO NOTHING) and `backfillQCDHistory` still bind every value per row; the INV-68 inline switch would speed them up | -> next audit
 - FO-261-18 | cdr-report backfillDQEHistoryUpsert: the resume pointer is not keyed on the DQE_UPSERT_SINCE/UNTIL window, so a window change mid-run resumes at the old index (documented only) | -> next audit
+- FO-261-19 | cdr-import bulk path: the per-call Direct list (direct_calls, #90) is not rebuilt for bulk dates (skipNeon skips dcWriteEvents_; the BM-1 end-pass copies counts only; Remove Split Tabs skips the prune's PCC-1 rebuild) | -> decision
+- FO-261-20 | dashboard before/after reports (NeonRead.gs / DirectCallReport.gs) print counts as "609.0" | -> this cycle
 
 ## OPEN NOW (read this first)
+- **2026-12-08 -- BM-1 DONE (owner request; block `261-bm-1-broad-implement.md`).** The bulk run copies its own dates to Neon when it closes: `bulkNeonFinish.js` queues them (`BULK_NEON_PENDING`) and a one-shot `runBulkNeonFinish_` trigger replaces each date's inbound, outbound, `dqe_history` (authoritative) and `direct_call_history` (DBR-1), reschedules past its budget, retries while Neon is unreachable, and emails a per-date before -> after summary. `BULK_HOLD_NEON=true` holds it for a before/after check; CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run" releases it and retries failed dates. Remove Split Tabs keeps a tab still waiting. 3,353 tests + lint + INV-16 + module-deps green; six pins bite-checked. Where I left off: committed and pushed on `claude/wonderful-bardeen-vcbwse`, no PR; OPERATOR: push cdr-import.
 - **2026-12-07 (3) -- DBR-1 FIXED (owner report; direct bug fix, no block).** `backfillDirectCallToNeon` was upsert-only, so agent rows a re-import dropped lingered in Neon `direct_call_history` (9/13-9/20 batch: 1011 Neon vs 909 sheet rows). It now replaces each date (DELETE + upsert, one commit per date), counts stale rows removed, and resumes from a DATE pointer (older index pointers restart). OPERATOR: push cdr-import, then re-run it with `DIRECT_UPSERT_SINCE=2026-09-13` to clean the batches already mirrored. Tests + lint + INV-16 guard + module-deps green; bite-checked.
 - **2026-12-07 (2) -- WK-1 FIXED (owner report; direct bug fix, no block).** Weekend re-imports emailed `bulkBackfill:QCD` "may be lost" failures: the date's existing QCD rows were 48 zeros, so nothing was lost. cdr-import's force path now counts the existing rows that carry a call before the delete (`qcdDateRowsWithCalls_`) and arms the QCD guard only when that count is above 0 (-1, unreadable, keeps it armed). 3,341 tests + lint + INV-16 guard + module-deps green; bite-checked.
   **Where I left off:** committed + pushed on claude/wonderful-bardeen-vcbwse (restarted from main after #430). Owner-side: push cdr-import; the three Sep 13/19/20 rows were false alarms (re-check those dates' QCD reads zero, as expected for a closed weekend).

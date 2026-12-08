@@ -282,12 +282,22 @@ Health bullet; per-call table semantics are in
   for `skipNeon` (real-time mirror unchanged), but the cdr-import daily
   AND bulk callers BOTH pass `opts.expectedDate` (the importer's date) so
   the build refuses to write when its Raw-Data-derived date disagrees --
-  see INV-16 / F2. **After a bulk rebuild, run
-  `backfillDQEHistoryUpsert()` (cdr-report) once** to mirror those dates to
+  see INV-16 / F2. **Since BM-1 the bulk run mirrors its own dates when it
+  closes:** `bulkNeonQueueDates_` (cdr-import `bulkNeonFinish.js`) queues the
+  run's dates in `BULK_NEON_PENDING` and a one-shot `runBulkNeonFinish_`
+  trigger replaces each date in Neon -- inbound, outbound, then `dqe_history`
+  through the AUTHORITATIVE per-date writer (so agents the rebuild dropped are
+  deleted and the PIPE-1 `pruneNeonExtraRows` step is not needed), then
+  `direct_call_history` through the DBR-1 replace -- rescheduling itself at
+  its time budget and emailing a per-date before -> after summary.
+  `BULK_HOLD_NEON=true` holds the dates for a before/after check; CDR Tools ->
+  Bulk Export -> "Finish Neon copy for the last bulk run" releases them
+  (`bulk-neon-finish.test.js`). **The manual path stays:**
+  `backfillDQEHistoryUpsert()` (cdr-report) mirrors dates to
   `dqe_history` with `ON CONFLICT DO UPDATE` (so re-calculated values
   OVERWRITE stale rows -- `backfillDQEHistory`'s `DO NOTHING` would skip
-  them). Resumable via `DQE_UPSERT_RESUME` (fingerprinted since T-8: a sheet
+  them), for a hand repair or when the bulk close could not queue its dates. Resumable via `DQE_UPSERT_RESUME` (fingerprinted since T-8: a sheet
   change restarts from 0, logged); one connection per invocation; the T-7
   sanitizer-loss tally lands in `DQE_UPSERT_LAST` and a `dqeUpsert` Pipeline
   Health row (`failure` on loss = run the sheetRepairs). The bulk-complete
-  alert reminds the operator.
+  alert prints the hand-run reminders only when the BM-1 queue failed.

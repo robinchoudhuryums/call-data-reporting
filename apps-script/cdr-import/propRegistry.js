@@ -37,9 +37,11 @@ var CDR_IMPORT_PROP_REGISTRY_ = Object.freeze({
     NEON_MIRROR_BUDGET_MS: 'operator',      // #22: per-run drain budget
     CDR_PHONES_MIRROR: 'operator',          // #57: phones-children write gate
     BULK_TIME_LIMIT_MS: 'operator',         // #70: bulk per-click budget (P-3)
+    BULK_HOLD_NEON: 'operator',             // #56 (BM-1): true = hold the bulk run's Neon copy for a before/after check
     IC_BACKFILL_TIME_LIMIT_MS: 'operator',  // #70: inbound/outbound backfill budget (P-3)
     // engine -- written by the code
     bulkQueue: 'engine', bulkIndex: 'engine', bulkReport: 'engine',   // processBulkQueue state
+    BULK_NEON_PENDING: 'engine',                                       // BM-1: the bulk run's Neon end-pass queue
     lastSheets: 'engine',                                              // autoImport's recent-sheet memo
     RETENTION_HOLD: 'engine',                                          // ING-5: recovered Call_Legs tabs held from the prune
     SPLIT_TABS_CREATED: 'engine',                                      // SPL-1: tabs the multi-day split wrote, for its cleanup

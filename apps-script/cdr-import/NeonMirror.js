@@ -617,52 +617,61 @@ function mirrorDqeForDate_(ss, iso) {
   var batch = [];
   data.forEach(function (r) {
     if (!r[1] || !r[2]) return;                 // date (col 2), agent (col 3)
-    batch.push({
-      monthYear:        r[0]  || null,
-      callDate:         r[1],                    // writer normalizes callDate
-      agentName:        r[2],
-      queueExtensions:  r[3]  || null,
-      totalUnique:      parseInt(r[4]) || 0,
-      totalRung:        parseInt(r[5]) || 0,
-      totalMissed:      parseInt(r[6]) || 0,
-      totalAnswered:    parseInt(r[7]) || 0,
-      ttt:              r[8]  || null,
-      att:              r[9]  || null,
-      slots:            r.slice(10, 29).map(sanitizeSlotCellForNeon_),   // F-51
-      // F3: route the comma-joined abandoned-ID cells (AD/AE, cols 30-31)
-      // through the ID coercion guard the whole-sheet backfill uses
-      // (cdr-report/neonbackfill.js). getDisplayValues on a pre-protection
-      // coerced cell returns a thousands-separated / scientific number that,
-      // written as-is, mis-splits on the separator commas downstream; the
-      // sanitizer recovers lossless single values and marks genuinely-lost
-      // multi-value ID cells with the #REBUILD sentinel. Without this the
-      // deferred mirror wrote garbage where the backfill wrote a clean value.
-      abParentIds:      sanitizeAbandonedCellForNeon_(r[29]),
-      abMissedIds:      sanitizeAbandonedCellForNeon_(r[30]),
-      // M3: AF (col 32) is a comma-joined H:MM:SS TIMES column that coerces
-      // like the K-AC slots (date-render / bare serial), NOT like the numeric
-      // AD/AE IDs -- route it through the slot sanitizer (F-51) so a coerced
-      // date-render is RECOVERED, not mirrored verbatim. `|| null` keeps the
-      // empty-cell -> NULL contract (sanitizeSlotCellForNeon_ returns '').
-      abMissedTimes:    sanitizeSlotCellForNeon_(r[31]) || null,
-      avgAbdWait:       r[32] || null,
-      csrAvgAbdWait:    r[33] || null,
-      // Sub-queue Phase 1. A blank AI mirrors as NULL. F10: this is an
-      // AUTHORITATIVE per-date replace, so Neon ends up matching the sheet --
-      // the writer's COALESCE has no stored row to keep (the date is deleted
-      // first). The sheet is the source of truth.
-      queueSplit:       r[34] || null,
-      // Batch 3: AJ/AK after-hours; undefined/'' on a narrower sheet -> NULL
-      // (the same authoritative rule).
-      afterHoursAnswered: (r[35] == null || r[35] === '') ? null : r[35],
-      afterHoursTtt:      (r[36] == null || r[36] === '') ? null : r[36],
-    });
+    batch.push(nmDqePayloadRow_(r));
   });
   if (!batch.length) return { rows: 0 };
   // IMP-5: complete per-date sheet block -- authoritative replace.
   var res = writeDQERowsToNeon(batch, { authoritative: true });
   if (res && res.skipped) return { unreachable: true, rows: 0 };
   return { rows: batch.length };
+}
+
+/**
+ * One DQE Historical Data display row -> the writeDQERowsToNeon row object.
+ * Shared by mirrorDqeForDate_ and the bulk run's Neon end-pass (BM-1,
+ * bulkNeonFinish.js), so the two can never map a column differently.
+ */
+function nmDqePayloadRow_(r) {
+  return {
+    monthYear:        r[0]  || null,
+    callDate:         r[1],                    // writer normalizes callDate
+    agentName:        r[2],
+    queueExtensions:  r[3]  || null,
+    totalUnique:      parseInt(r[4]) || 0,
+    totalRung:        parseInt(r[5]) || 0,
+    totalMissed:      parseInt(r[6]) || 0,
+    totalAnswered:    parseInt(r[7]) || 0,
+    ttt:              r[8]  || null,
+    att:              r[9]  || null,
+    slots:            r.slice(10, 29).map(sanitizeSlotCellForNeon_),   // F-51
+    // F3: route the comma-joined abandoned-ID cells (AD/AE, cols 30-31)
+    // through the ID coercion guard the whole-sheet backfill uses
+    // (cdr-report/neonbackfill.js). getDisplayValues on a pre-protection
+    // coerced cell returns a thousands-separated / scientific number that,
+    // written as-is, mis-splits on the separator commas downstream; the
+    // sanitizer recovers lossless single values and marks genuinely-lost
+    // multi-value ID cells with the #REBUILD sentinel. Without this the
+    // deferred mirror wrote garbage where the backfill wrote a clean value.
+    abParentIds:      sanitizeAbandonedCellForNeon_(r[29]),
+    abMissedIds:      sanitizeAbandonedCellForNeon_(r[30]),
+    // M3: AF (col 32) is a comma-joined H:MM:SS TIMES column that coerces
+    // like the K-AC slots (date-render / bare serial), NOT like the numeric
+    // AD/AE IDs -- route it through the slot sanitizer (F-51) so a coerced
+    // date-render is RECOVERED, not mirrored verbatim. `|| null` keeps the
+    // empty-cell -> NULL contract (sanitizeSlotCellForNeon_ returns '').
+    abMissedTimes:    sanitizeSlotCellForNeon_(r[31]) || null,
+    avgAbdWait:       r[32] || null,
+    csrAvgAbdWait:    r[33] || null,
+    // Sub-queue Phase 1. A blank AI mirrors as NULL. F10: this is an
+    // AUTHORITATIVE per-date replace, so Neon ends up matching the sheet --
+    // the writer's COALESCE has no stored row to keep (the date is deleted
+    // first). The sheet is the source of truth.
+    queueSplit:       r[34] || null,
+    // Batch 3: AJ/AK after-hours; undefined/'' on a narrower sheet -> NULL
+    // (the same authoritative rule).
+    afterHoursAnswered: (r[35] == null || r[35] === '') ? null : r[35],
+    afterHoursTtt:      (r[36] == null || r[36] === '') ? null : r[36],
+  };
 }
 
 /**

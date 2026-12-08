@@ -743,7 +743,8 @@ When something looks wrong, before assuming a code bug, check:
     dropped no longer lingers in `direct_call_history`; the log names each
     date's stale rows removed. Idempotent (re-run safe); reuses the same `NEON_*`
     props the inline mirror uses (#16). The daily import already mirrors Direct
-    inline, so this is ONLY for the bulk path. **It restores the COUNTS only
+    inline, so this is ONLY for the bulk path -- and since BM-1 the bulk run
+    does it itself when it closes (#56), so this is now for one-off repairs. **It restores the COUNTS only
     (`direct_call_history`), never the per-call list (`direct_calls`, #90)**,
     which comes back only from the date's Call_Legs tab: CDR Tools -> Make a
     date whole (#56), `rebuildDirectCallHeldDates()`, or the retention prune,
@@ -2243,9 +2244,20 @@ When something looks wrong, before assuming a code bug, check:
     date at a time: it force-rebuilds from `Call_Legs_<date>` and mirrors to
     Neon INLINE from the same build (or via the deferred queue), returning a
     toast with counts + the Neon status per date. The bulk path (`bulkHistoricalUpdate`)
-    passes `skipNeon`, force-deletes every date in range up front and needs
-    `backfillDQEHistoryUpsert()` afterwards -- fine for dozens of dates, not for
-    a handful. A bulk date whose DQE or Direct rebuild FAILED is marked ❌ in
+    passes `skipNeon` and force-deletes every date in range up front -- fine for
+    dozens of dates, not for a handful. **Since BM-1 (2026-12-08) it copies its
+    own dates to Neon when it closes**: a background pass (a one-shot
+    `runBulkNeonFinish_` trigger, cdr-import) replaces each date's inbound and
+    outbound calls, `dqe_history` and `direct_call_history`, continues itself
+    past its time budget, retries every 15 minutes while Neon is unreachable,
+    and emails a per-date summary (Neon rows before -> after, stale rows
+    removed, call counts) when the last date is done. Nothing to set or run by
+    hand: no `*_UPSERT_SINCE` window, no cdr-report step. To check a batch with
+    the dashboard's `runBackfillBeforeAfter` first, set `BULK_HOLD_NEON=true`
+    (cdr-import) BEFORE the run, check, then CDR Tools -> Bulk Export ->
+    "Finish Neon copy for the last bulk run" (also the retry for a date the
+    summary lists as FAILED). Remove Split Tabs keeps a tab whose date is still
+    waiting for that copy. The manual backfills below stay for one-off repairs. A bulk date whose DQE or Direct rebuild FAILED is marked ❌ in
     the closing report and logs the failure-only `bulkBackfill:DQE-guard` /
     `:Direct-guard` Pipeline Health step -- re-run that date by Manual Export
     (RB-1); if the final archive fails the run stays OPEN, and Resume Bulk
