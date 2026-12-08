@@ -2257,7 +2257,11 @@ When something looks wrong, before assuming a code bug, check:
     the dashboard's `runBackfillBeforeAfter` first, set `BULK_HOLD_NEON=true`
     (cdr-import) BEFORE the run, check, then CDR Tools -> Bulk Export ->
     "Finish Neon copy for the last bulk run" (also the retry for a date the
-    summary lists as FAILED). Remove Split Tabs keeps a tab whose date is still
+    summary lists as FAILED). A date that fails the same way on every retry
+    is given up with CDR Tools -> Bulk Export -> "Drop failed Neon-copy dates"
+    (FO-261-21): it asks first, writes nothing to Neon (the date keeps what
+    Neon holds), and releases the date's split tab; re-import the date to fix
+    it. Remove Split Tabs keeps a tab whose date is still
     waiting for that copy. The manual backfills below stay for one-off repairs. A bulk date whose DQE or Direct rebuild FAILED is marked ❌ in
     the closing report and logs the failure-only `bulkBackfill:DQE-guard` /
     `:Direct-guard` Pipeline Health step -- re-run that date by Manual Export

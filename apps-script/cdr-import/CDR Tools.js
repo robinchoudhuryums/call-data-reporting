@@ -47,6 +47,7 @@ function onOpen() {
     .addItem('Bulk Export',                     'bulkHistoricalUpdate')
     .addItem('Resume Bulk Processing',          'processBulkQueue')
     .addItem('Finish Neon copy for the last bulk run', 'finishBulkNeonMirror')   // BM-1
+    .addItem('Drop failed Neon-copy dates', 'dropFailedBulkNeonDates')   // FO-261-21
     .addSeparator()
     .addItem('Split a multi-day sheet into daily tabs…', 'splitMultiDaySheet')   // SPL-1
     .addItem('Remove split tabs already rebuilt',       'removeRebuiltSplitTabs')

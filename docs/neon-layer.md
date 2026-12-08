@@ -294,8 +294,9 @@ Health bullet; per-call table semantics are in
   rescheduling itself at
   its time budget and emailing a per-date before -> after summary.
   `BULK_HOLD_NEON=true` holds the dates for a before/after check; CDR Tools ->
-  Bulk Export -> "Finish Neon copy for the last bulk run" releases them
-  (`bulk-neon-finish.test.js`). **The manual path stays:**
+  Bulk Export -> "Finish Neon copy for the last bulk run" releases them and
+  retries a FAILED date; "Drop failed Neon-copy dates" gives one up, writing
+  nothing (FO-261-21) (`bulk-neon-finish.test.js`). **The manual path stays:**
   `backfillDQEHistoryUpsert()` (cdr-report) mirrors dates to
   `dqe_history` with `ON CONFLICT DO UPDATE` (so re-calculated values
   OVERWRITE stale rows -- `backfillDQEHistory`'s `DO NOTHING` would skip

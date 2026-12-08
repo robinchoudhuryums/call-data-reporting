@@ -36,7 +36,9 @@
 //   - Neon unreachable: the dates stay queued and the pass retries every 15
 //     minutes, up to BULK_NEON_MAX_UNREACHABLE_ runs, then emails and stops.
 //   - A date that FAILS (a write error, not reachability) is set aside, the
-//     pass moves on, and the summary names it; the menu item retries it.
+//     pass moves on, and the summary names it; the menu item retries it, and
+//     "Drop failed Neon-copy dates" (dropFailedBulkNeonDates, FO-261-21) gives
+//     up on it -- which also releases its split tab.
 //   - A date with NO rows in a sheet leaves that table's Neon rows as they are
 //     (the mirrorDqeForDate_ rule): an empty rebuild is not proof the date is
 //     empty, and the force-path guards already flag a lost rebuild.
@@ -58,7 +60,13 @@ var BULK_NEON_BUDGET_MS_ = 270000;
 var BULK_NEON_MAX_UNREACHABLE_ = 8;
 var BULK_NEON_RESULTS_CAP_ = 120;   // keeps the state property well under its ~9 KB value cap
 
-function bnLog_() { Logger.log.apply(Logger, arguments); }
+// FO-261-22: Logger.log formats a NUMBER in a %s slot as a Java Double
+// ("1.0 date(s)"), so substitute here and hand it one finished string (dcLog_'s rule).
+function bnLog_(fmt) {
+  var a = arguments;
+  var i = 1;
+  Logger.log(String(fmt).replace(/%s/g, function () { return i < a.length ? String(a[i++]) : '%s'; }));
+}
 
 function bnStateRead_() {
   var st = null;
@@ -195,6 +203,54 @@ function finishBulkNeonMirror() {
   return res;
 }
 
+/**
+ * FO-261-21 (owner 2026-12-08): menu / editor entry. Gives up on the dates the
+ * end-pass set aside as FAILED -- a date that fails the same way on every
+ * retry (a refused per-call compute, a write error that is not going away)
+ * otherwise stays in BULK_NEON_PENDING for good and holds its split tab.
+ * Writes nothing to Neon: each dropped date keeps whatever Neon holds for it
+ * now (the summary email named what was not copied). Queued dates that have
+ * not failed are untouched. Asks first when there is a UI; an editor run
+ * proceeds (choosing it is the confirmation).
+ */
+function dropFailedBulkNeonDates() {
+  var ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (e) { ui = null; }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    bnLog_('[bulk-neon] another import is running -- try again when it finishes.');
+    if (ui) ui.alert('Drop failed Neon-copy dates', 'Another import is running. Try again when it finishes.', ui.ButtonSet.OK);
+    return { busy: true };
+  }
+  try {
+    var st = bnStateRead_();
+    var failed = Object.keys(st.failed).sort();
+    if (!failed.length) {
+      bnLog_('[bulk-neon] no failed dates to drop.');
+      if (ui) ui.alert('Drop failed Neon-copy dates', 'No date is marked as failed.', ui.ButtonSet.OK);
+      return { dropped: [] };
+    }
+    var listing = failed.map(function (d) { return d + ': ' + st.failed[d]; }).join('\n');
+    if (ui) {
+      var ans = ui.alert('Drop failed Neon-copy dates',
+        'Stop retrying these ' + failed.length + ' date(s)? Neon keeps whatever it holds for them now, and '
+        + 'Remove Split Tabs may then delete their tabs.\n\n' + listing
+        + '\n\nTo fix a date later, re-import it (Operator State #56).', ui.ButtonSet.YES_NO);
+      if (ans !== ui.Button.YES) {
+        bnLog_('[bulk-neon] drop cancelled; %s failed date(s) kept.', failed.length);
+        return { cancelled: true, kept: failed };
+      }
+    }
+    st.failed = {};
+    bnStateWrite_(st);
+    bnLog_('[bulk-neon] dropped %s failed date(s) -- Neon keeps what it holds for them:\n%s', failed.length, listing);
+    if (ui) ui.alert('Drop failed Neon-copy dates', 'Dropped ' + failed.length + ' date(s): ' + failed.join(', ') + '.', ui.ButtonSet.OK);
+    return { dropped: failed };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function bnResultText_(res) {
   if (!res) return 'Nothing ran.';
   if (res.nothing) return 'Nothing is waiting for a Neon copy.';
@@ -204,7 +260,8 @@ function bnResultText_(res) {
   if (res.remaining) return res.copied + ' date(s) copied; ' + res.remaining
     + ' left, continuing in the background in about a minute.';
   return 'Done: ' + res.copied + ' date(s) copied. The summary email has the per-date figures.'
-    + (res.failed ? ' ' + res.failed + ' date(s) failed; run this again to retry them.' : '');
+    + (res.failed ? ' ' + res.failed + ' date(s) failed; run this again to retry them, or '
+      + '"Drop failed Neon-copy dates" to give up on them.' : '');
 }
 
 /**
@@ -450,7 +507,8 @@ function bnFinish_(st, copied) {
       + 'Direct ' + sum('direct', 'before') + ' -> ' + sum('direct', 'after') + ' (' + sum('direct', 'removed') + ' stale removed).\n'
       + (failedDates.length
         ? '\nFAILED, Neon not fully updated for: ' + failedDates.join(', ')
-          + '. Run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run" to retry them.\n'
+          + '. Run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run" to retry them, '
+          + 'or "Drop failed Neon-copy dates" to stop retrying a date that keeps failing (Neon keeps what it holds).\n'
         : '');
     bnNotify_('[CDR Import] Bulk Neon copy ' + (failedDates.length ? 'finished with failures' : 'done') + ': '
       + results.length + ' date(s)', body);

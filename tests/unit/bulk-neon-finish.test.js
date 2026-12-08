@@ -317,6 +317,69 @@ test('FO-261-19: a per-call compute refusal fails the date but still replaces it
   assert.match(stateOf().failed['2026-09-08'], /^Direct calls list: Raw Data derives date 2026-09-07/);
 });
 
+function seedFailed() {
+  h.state.props.BULK_NEON_PENDING = JSON.stringify({ dates: ['2026-09-10'], failed: { '2026-09-08': 'Direct calls list: Raw Data derives date 2026-09-07', '2026-09-09': 'DQE: boom' }, results: [], unreachableRuns: 0 });
+}
+function withUi(answer, fn) {
+  const alerts = [];
+  const real = h.ctx.SpreadsheetApp.getUi;
+  h.ctx.SpreadsheetApp.getUi = function () {
+    return { alert: function (title, msg, buttons) { alerts.push({ title: title, msg: msg, buttons: buttons }); return buttons === 'YN' ? answer : 'OK'; },
+             ButtonSet: { OK: 'OK', YES_NO: 'YN' }, Button: { YES: 'Y', NO: 'N' } };
+  };
+  try { return { res: fn(), alerts: alerts }; } finally { h.ctx.SpreadsheetApp.getUi = real; }
+}
+
+test('FO-261-21: "Drop failed Neon-copy dates" gives up on the failed dates only and releases their split tabs', function () {
+  install();
+  seedFailed();
+  const res = plain(h.call('dropFailedBulkNeonDates'));
+  assert.deepEqual(res, { dropped: ['2026-09-08', '2026-09-09'] }, 'an editor run (no UI) proceeds');
+  assert.deepEqual(stateOf().dates, ['2026-09-10'], 'a queued date that has not failed is untouched');
+  assert.deepEqual(stateOf().failed, {});
+  assert.deepEqual(plain(h.call('bulkNeonPendingDates_')), { '2026-09-10': true }, 'the dropped dates no longer hold their tabs');
+  assert.equal(h.state.lockHeld, false, 'lock released');
+  assert.deepEqual(handlers(), [], 'nothing scheduled, nothing written to Neon');
+
+  install();
+  assert.deepEqual(plain(h.call('dropFailedBulkNeonDates')), { dropped: [] }, 'nothing failed: nothing to drop');
+});
+
+test('FO-261-21: from the menu it asks first, names each date and why, and No keeps them', function () {
+  install();
+  seedFailed();
+  const no = withUi('N', function () { return plain(h.call('dropFailedBulkNeonDates')); });
+  assert.equal(no.res.cancelled, true);
+  assert.match(no.alerts[0].msg, /2026-09-08: Direct calls list: Raw Data derives date 2026-09-07/);
+  assert.match(no.alerts[0].msg, /Neon keeps whatever it holds/);
+  assert.deepEqual(Object.keys(stateOf().failed).sort(), ['2026-09-08', '2026-09-09'], 'No keeps them');
+  const yes = withUi('Y', function () { return plain(h.call('dropFailedBulkNeonDates')); });
+  assert.deepEqual(yes.res.dropped, ['2026-09-08', '2026-09-09']);
+  assert.match(yes.alerts[1].msg, /Dropped 2 date\(s\)/);
+
+  install();
+  seedFailed();
+  h.state.lockBusy = true;
+  assert.equal(plain(h.call('dropFailedBulkNeonDates')).busy, true, 'another import holds the lock: nothing changes');
+  assert.equal(Object.keys(stateOf().failed).length, 2);
+});
+
+test('FO-261-22: the end-pass hands Logger one finished string, so no count prints as "1.0"', function () {
+  install();
+  h.call('bulkNeonQueueDates_', ['2026-09-08', '2026-09-09']);
+  h.ctx.BULK_NEON_BUDGET_MS_ = -1;
+  const cap = newCap();
+  wire(cap);
+  const calls = [];
+  const real = h.ctx.Logger;
+  h.ctx.Logger = { log: function () { calls.push(Array.prototype.slice.call(arguments)); } };
+  try { h.call('runBulkNeonFinish_'); } finally { h.ctx.Logger = real; }
+  const mine = calls.filter(function (c) { return /^\[bulk-neon\]/.test(String(c[0])); });
+  assert.ok(mine.length >= 2);
+  assert.ok(mine.every(function (c) { return c.length === 1; }), 'one finished string per call');
+  assert.ok(mine.some(function (c) { return /1 date\(s\) copied this run; 1 left/.test(c[0]); }), mine.map(String).join('\n'));
+});
+
 test('BM-1: the span read keeps the per-row date filter on an out-of-order sheet (INV-67)', function () {
   install();
   const ss = h.state.spreadsheet;
@@ -340,4 +403,5 @@ test('BM-1: the callers -- the bulk close, the archive that closes a bulk run, t
     'the guard runs before any tab is deleted');
   const menu = fs.readFileSync(path.join(DIR, 'CDR Tools.js'), 'utf8');
   assert.match(menu, /'Finish Neon copy for the last bulk run', 'finishBulkNeonMirror'/);
+  assert.match(menu, /'Drop failed Neon-copy dates', 'dropFailedBulkNeonDates'/, 'FO-261-21');
 });
