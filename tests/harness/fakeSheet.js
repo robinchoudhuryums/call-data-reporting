@@ -112,6 +112,13 @@ function makeFakeRange(sheet, startRow, startCol, numRows, numCols) {
       for (let r = 0; r < numRows; r++) { const row = []; for (let c = 0; c < numCols; c++) row.push(v); grid.push(row); }
       return this.setValues(grid);
     },
+    // Real Range.getFormulas (DDR-1): '' for a plain value; a fixture models
+    // a formula cell by storing its text, starting with '='.
+    getFormulas: function () {
+      return this.getValues().map(function (row) {
+        return row.map(function (v) { return (typeof v === 'string' && v.charAt(0) === '=') ? v : ''; });
+      });
+    },
     getA1Notation: function () {
       // Single-cell form is all the tests need (appendRosterEntry_).
       let n = startCol, letters = '';

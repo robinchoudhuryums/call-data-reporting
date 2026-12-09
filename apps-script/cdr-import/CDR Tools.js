@@ -3,7 +3,7 @@
  * Menu builder for CDR Tools.
  *
  * Top level: Manual Export plus one submenu per job (bulk export, abandoned
- * filters, Neon mirror, retention prune, per-call agent names, diagnostics).
+ * filters, Neon mirror, retention prune, per-call agent names, diagnostics, reports).
  * tests/unit/cdr-tools-menus.test.js pins that every item names a function
  * this project defines.
  */
@@ -89,6 +89,10 @@ function onOpen() {
     .addItem('Transfer shapes for a dept…',                      'showTransferShapesDialog')
     .addItem('Queue split: talk if it followed the answer (F41)', 'diagnoseQueueSplitTalk');
 
+  // DDR-1: reports built from a dashboard CSV dumped into a scratch sheet.
+  const reportsSubMenu = ui.createMenu('📊 Reports')
+    .addItem('Direct-line calls: add a month…', 'buildDirectDialMonth');
+
   ui.createMenu("CDR Tools")
     .addItem("Manual Export", "runManualExport")
     .addItem("Make a date whole…", "makeDateWhole")   // G1: only what the date is missing, never deletes
@@ -100,6 +104,7 @@ function onOpen() {
     .addSubMenu(namesSubMenu)
     .addSeparator()
     .addSubMenu(diagSubMenu)
+    .addSubMenu(reportsSubMenu)
 
     // .addSeparator()
     // .addItem("Import Bulk CSVs from Drive", "importBulkCSVsFromDrive") // pending Drive permissions
