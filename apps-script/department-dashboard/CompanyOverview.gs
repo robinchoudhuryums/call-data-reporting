@@ -2613,3 +2613,64 @@ function probeOverviewChartDates() {
       return missing.length ? missing.join(', ') : '(none)';
     })());
 }
+
+/**
+ * AA-1 follow-up (editor-run, admin-gated, READ-ONLY): the Overview chart's
+ * "Avg Answer Time" per department per date, computed FRESH by the chart's own
+ * code (computeQcdSnapshots_ -> ovAvgAnswerSec_) on the active QCD read source,
+ * so the 6 h report cache is never involved. Use it after re-importing dates
+ * to confirm their Avg Answer came back before the cache turns over. Range =
+ * OV_PROBE_FROM..OV_PROBE_TO (the probeOverviewChartDates properties); unset,
+ * the 60 days ending yesterday. A date with calls whose every department
+ * reads "--" is still a GAP on the chart: QCD Historical col J holds 0 or a
+ * non-time value there (AA-1) -- re-import it (Operator State #56).
+ */
+function probeOverviewAvgAnswer() {
+  assertAdmin_();
+  const props = PropertiesService.getScriptProperties();
+  const today = new Date();
+  const dayIso = function (offsetDays) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offsetDays, 12);
+    return Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
+  };
+  const from = props.getProperty('OV_PROBE_FROM') || dayIso(-60);
+  const to   = props.getProperty('OV_PROBE_TO')   || dayIso(-1);
+  const ssTZ  = openSpreadsheet_().getSpreadsheetTimeZone();
+  const depts = getAllDepartments_();
+  const snaps = computeQcdSnapshots_(depts, from, ssTZ);
+  const source = (typeof getQcdReadSource_ === 'function') ? getQcdReadSource_() : 'sheet';
+  Logger.log('=== probeOverviewAvgAnswer %s..%s | source=%s ===', from, to, source);
+
+  const dateSet = {};
+  depts.forEach(function (d) {
+    Object.keys((snaps[d] && snaps[d].daily) || {}).forEach(function (iso) {
+      if (iso >= from && iso <= to) dateSet[iso] = true;
+    });
+  });
+  const dates = Object.keys(dateSet).sort();
+  if (!dates.length) { Logger.log('No queue data in %s..%s.', from, to); return { from: from, to: to, source: source, gaps: [] }; }
+
+  const fmt = function (sec) {
+    return sec === null ? '--' : Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  };
+  const gaps = [];
+  dates.forEach(function (iso) {
+    const parts = [];
+    let withCalls = 0, blank = 0;
+    depts.forEach(function (d) {
+      const q = snaps[d] && snaps[d].daily && snaps[d].daily[iso];
+      if (!q || !(Number(q.totalCalls) > 0)) return;   // no calls: nothing to plot
+      withCalls++;
+      const aa = ovAvgAnswerSec_(q);
+      if (aa === null) blank++;
+      parts.push(d + ' ' + fmt(aa));
+    });
+    const gap = withCalls > 0 && blank === withCalls;
+    if (gap) gaps.push(iso);
+    Logger.log('%s%s | %s', iso, gap ? '  [NO AVG ANSWER]' : '', parts.join(' | '));
+  });
+  Logger.log(gaps.length
+    ? 'Dates with calls but NO Avg Answer in any department (' + gaps.length + '): ' + gaps.join(', ')
+    : 'Every date with calls has an Avg Answer value.');
+  return { from: from, to: to, source: source, gaps: gaps };
+}
