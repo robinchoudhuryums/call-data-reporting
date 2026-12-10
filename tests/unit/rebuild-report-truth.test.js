@@ -661,3 +661,51 @@ test('WK-1: qcdDateRowsWithCalls_ counts only the date\'s rows that carry a call
   assert.ok(iCount > 0 && iCount < blk.indexOf('deleteHistoricalRowsForDate(qcdHD'), 'counted before the rows are deleted');
   assert.ok(SRC.indexOf('forceDeleted.qcd = !!existsInQCD;') < SRC.indexOf('if (qcdDateRowsWithCalls_(qcdHD'), 'refines the P26 capture, after it');
 });
+
+// ── AA-1: the bulk QCD wait columns come from the STORED value ──────────────
+// Avg Answer is queued as the engine's day fraction. Pending Archive keeps its
+// cells' old number formats (clearContent), so the DISPLAY of that number can
+// read "0" -- which the archive used to copy into QCD Historical col J, and the
+// date lost its Avg Answer on the Overview chart (owner report 2026-12-10).
+
+test('AA-1: a reused Pending Archive cell whose display reads "0" still archives the real Avg Answer', function () {
+  const a = archiveHarness(false);
+  const pend = a.ss.getSheetByName('Pending Archive');
+  const qcdRow = pend._data[2];
+  qcdRow[9] = '0:02:15';            // Longest Wait: the source's own text
+  qcdRow[10] = 30 / 86400;          // Avg Answer: the engine's day fraction (0:00:30)
+  // The display a leftover "#,##0" format gives those cells.
+  pend._displays = pend._data.map(function (r) { return r.map(function (v) { return String(v); }); });
+  pend._displays[2][10] = '0';
+  a.h.call('processBatchArchive', true, true);
+  const hist = a.ss.getSheetByName('QCD Historical Data')._data;
+  const row = hist[hist.length - 1];
+  assert.equal(row[3], 'A_Q_CSR');
+  assert.equal(Math.round(Number(row[9]) * 86400), 30, 'col J holds the 30-second day fraction, not the display\'s "0"');
+  assert.equal(typeof row[9], 'number', 'the same shape the daily path writes');
+  assert.equal(row[8], '0:02:15', 'Longest Wait text passes through');
+});
+
+test('AA-1: time-formatted cells (1899-epoch Dates) read back in the SPREADSHEET TZ, never String()-ed', function () {
+  const a = archiveHarness(false);
+  const tz = a.ss.getSpreadsheetTimeZone();
+  const pend = a.ss.getSheetByName('Pending Archive');
+  const h = a.h;
+  const pdf = h.ctx.pendingDayFraction_;
+  const pwt = h.ctx.pendingWaitText_;
+  // A Date as Apps Script hands back a duration cell: the wall time in the sheet's TZ.
+  const want = Date.UTC(1899, 11, 30, 0, 0, 45);
+  let guess = want;
+  for (let i = 0; i < 3; i++) {
+    const f = h.ctx.Utilities.formatDate(new Date(guess), tz, 'yyyy-MM-dd HH:mm:ss').split(/[- :]/).map(Number);
+    guess -= Date.UTC(f[0], f[1] - 1, f[2], f[3], f[4], f[5]) - want;
+  }
+  const d = new Date(guess);
+  assert.equal(Math.round(pdf(d, 'x', tz) * 86400), 45);
+  assert.equal(pwt(d, 'x', tz), '0:00:45');
+  assert.equal(pwt(135 / 86400, '0', tz), '0:02:15', 'a bare serial becomes the H:MM:SS text');
+  assert.equal(pdf('', '', tz), '', 'an empty cell stays empty, as the daily path writes it');
+  assert.equal(pdf(0, '0', tz), 0);
+  assert.equal(Math.round(pdf('0:01:05', '', tz) * 86400), 65, 'uncoerced text still parses');
+  assert.ok(pend, 'harness sanity');
+});
