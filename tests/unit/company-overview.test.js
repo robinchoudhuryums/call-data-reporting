@@ -354,3 +354,55 @@ test('S2A-2: widening the Company chart series leaves the 30-day recently-active
   const ca = h.call('getCompanyOverview', {}).companyAggregate;
   assert.equal(ca.recentlyActiveCount, 1, 'Anna is outside the 30-day recently-active window');
 });
+
+// ── AA-1 follow-up: probeOverviewAvgAnswer (editor-run, read-only) ───────────
+// It must read the chart's OWN computation (computeQcdSnapshots_ ->
+// ovAvgAnswerSec_), fresh, and name a date whose every department would plot
+// no Avg Answer -- the gap a bulk re-import left before AA-1.
+
+function aaQcdRow(iso, answered, avgDisplay) {
+  const v = new Array(12).fill(''); v[2] = iso; v[3] = 'A_Q_CSR'; v[4] = 'Total Calls';
+  v[5] = 20; v[6] = answered; v[7] = 1;
+  const d = v.map(String); d[8] = '0:02:00'; d[9] = avgDisplay;
+  return { v: v, d: d };
+}
+
+test('AA-1 probe: a "0" Avg Answer date is named as a chart gap; a good date shows its time', function () {
+  // Its own instance: install() stubs computeQcdSnapshots_, the very code under test.
+  const h = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'DeptConfig.gs', 'QCDReport.gs', 'CompanyOverview.gs', 'Data.gs'] });
+  h.state.userEmail = 'admin@x.com';
+  h.state.props = { SPREADSHEET_ID: 'fake', ADMIN_EMAILS: 'admin@x.com' };
+  h.ctx.openSpreadsheet_ = function () { return { getSpreadsheetTimeZone: function () { return 'America/Chicago'; } }; };
+  const rows = [aaQcdRow('2026-07-16', 19, '0:00:30'), aaQcdRow('2026-07-17', 19, '0')];
+  h.ctx.getAllDepartments_ = function () { return ['CSR']; };
+  h.ctx.getDeptQcdQueues_ = function () { return ['A_Q_CSR']; };
+  h.ctx.getQcdReadSource_ = function () { return 'sheet'; };
+  h.ctx.readQcdGrid_ = function () {
+    return { values: rows.map(function (r) { return r.v; }), displays: rows.map(function (r) { return r.d; }), ssTZ: 'America/Chicago' };
+  };
+  h.state.props.OV_PROBE_FROM = '2026-07-16';
+  h.state.props.OV_PROBE_TO = '2026-07-17';
+  const logs = [];
+  const origLog = h.ctx.Logger.log;
+  h.ctx.Logger.log = function () {
+    const a = Array.prototype.slice.call(arguments);
+    let i = 1;
+    logs.push(String(a[0]).replace(/%s/g, function () { return String(a[i++]); }));
+  };
+  try {
+    const res = JSON.parse(JSON.stringify(h.call('probeOverviewAvgAnswer')));
+    assert.deepEqual(res.gaps, ['2026-07-17'], logs.join('\n'));
+    assert.ok(logs.some(function (l) { return l.indexOf('2026-07-16 | CSR 0:30') === 0; }), logs.join('\n'));
+    assert.ok(logs.some(function (l) { return l.indexOf('2026-07-17  [NO AVG ANSWER] | CSR --') === 0; }), logs.join('\n'));
+  } finally {
+    h.ctx.Logger.log = origLog;
+  }
+});
+
+test('AA-1 probe: admin-gated and writes nothing', function () {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../../apps-script/department-dashboard/CompanyOverview.gs'), 'utf8');
+  const body = src.slice(src.indexOf('function probeOverviewAvgAnswer('));
+  const fn = body.slice(0, body.indexOf('\n}\n') + 3);
+  assert.ok(/^\s*assertAdmin_\(\);/m.test(fn.split('\n').slice(1, 3).join('\n')), 'assertAdmin_ is the first statement');
+  assert.ok(!/setValue|setProperty|deleteProperty|appendRow|sendAppEmail_|\.put\(/.test(fn), 'read-only');
+});

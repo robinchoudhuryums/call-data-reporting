@@ -2390,7 +2390,13 @@ When something looks wrong, before assuming a code bug, check:
     window; an invalid pair stores and runs nothing; a deploy resets the two
     lines to blank, the stored window stays).
     Then release the held copy: CDR Tools -> Bulk Export -> "Finish Neon copy
-    for the last bulk run". The hand passes -- `backfillDQEHistoryUpsert()`
+    for the last bulk run". **Check the Overview without waiting for its
+    6 h cache (AA-1):** run `probeOverviewAvgAnswer()` (dashboard editor,
+    admin, read-only; range = `OV_PROBE_FROM` / `OV_PROBE_TO`, unset = the 60
+    days to yesterday). It computes the chart's Avg Answer Time per department
+    per date with the chart's own code and lists any date with calls but no
+    value -- a date archived by the bulk path before AA-1 (2026-12-10) that
+    still needs re-importing. The hand passes -- `backfillDQEHistoryUpsert()`
     (cdr-report; `DQE_UPSERT_SINCE` / `DQE_UPSERT_UNTIL`, BU-1) and
     `backfillDirectCallToNeon` (#26) -- stay for repairs and for a run that
     could not queue its dates. **Where the gains are (2026-12-02):** the per-agent numbers change
