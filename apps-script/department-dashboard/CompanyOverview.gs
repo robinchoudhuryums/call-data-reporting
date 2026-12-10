@@ -2622,8 +2622,11 @@ function probeOverviewChartDates() {
  * to confirm their Avg Answer came back before the cache turns over. Range =
  * OV_PROBE_FROM..OV_PROBE_TO (the probeOverviewChartDates properties); unset,
  * the 60 days ending yesterday. A date with calls whose every department
- * reads "--" is still a GAP on the chart: QCD Historical col J holds 0 or a
- * non-time value there (AA-1) -- re-import it (Operator State #56).
+ * reads "--" or "0:00" is still BROKEN on the chart: QCD Historical col J holds
+ * 0 or a non-time value there (AA-1) -- re-import it (Operator State #56).
+ * "0:00" counts too: a bare day fraction (e.g. "0.000174") parses as a fraction
+ * of a SECOND, so the chart plots zero rather than a gap, and no real queue
+ * answers in under half a second across every department.
  */
 function probeOverviewAvgAnswer() {
   assertAdmin_();
@@ -2662,7 +2665,7 @@ function probeOverviewAvgAnswer() {
       if (!q || !(Number(q.totalCalls) > 0)) return;   // no calls: nothing to plot
       withCalls++;
       const aa = ovAvgAnswerSec_(q);
-      if (aa === null) blank++;
+      if (aa === null || aa === 0) blank++;   // "0:00" = a bare day fraction read as seconds
       parts.push(d + ' ' + fmt(aa));
     });
     const gap = withCalls > 0 && blank === withCalls;
@@ -2670,7 +2673,7 @@ function probeOverviewAvgAnswer() {
     Logger.log('%s%s | %s', iso, gap ? '  [NO AVG ANSWER]' : '', parts.join(' | '));
   });
   Logger.log(gaps.length
-    ? 'Dates with calls but NO Avg Answer in any department (' + gaps.length + '): ' + gaps.join(', ')
+    ? 'Dates with calls but NO real Avg Answer (blank or 0:00) in any department (' + gaps.length + '): ' + gaps.join(', ')
     : 'Every date with calls has an Avg Answer value.');
   return { from: from, to: to, source: source, gaps: gaps };
 }
