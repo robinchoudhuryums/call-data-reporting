@@ -1682,6 +1682,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   const dataRange      = pendingSheet.getRange(2, 1, totalPendingRows, 34);
   const pendingData    = dataRange.getValues();
   const pendingDisplay = dataRange.getDisplayValues();
+  const pendingTz      = targetSS.getSpreadsheetTimeZone();   // AA-1: the wait cells' Date form
 
   const cdrBatch      = [];
   const qPathBatch    = [];
@@ -1735,13 +1736,17 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
       qcdBatch.push([
         row[3], row[4], parsePendingDate(row[0]), row[2], row[5],
         total, ans, abnd,
-        // Wait times via the DISPLAY grid (F-7 / INV-02): getValues() on the
-        // coerced duration cells returns 1899-epoch Dates whose String()
-        // form ("Sat Dec 30 1899 00:12:34 GMT-0553...") sailed through
-        // normalizeDuration's indexOf(':') branch INTO Neon's longest_wait /
-        // avg_answer for every bulk-archived QCD row. Display strings are
-        // the "H:MM:SS" the daily path writes.
-        dispRow[9], dispRow[10],
+        // Wait times (F-7 / INV-02, AA-1): never String() a 1899-epoch Date
+        // (F-7: that is what reached Neon), and never trust the DISPLAY either.
+        // Avg Answer is queued as the engine's DAY FRACTION, not "H:MM:SS"
+        // text, and Pending Archive is cleared with clearContent, which keeps
+        // every cell's old number format -- so its display could read "0" and
+        // the date's Avg Answer was lost (owner report 2026-12-10: re-imported
+        // dates had no Avg Answer on the Overview chart). Both columns are
+        // rebuilt from the STORED value, in the form the daily path writes:
+        // Longest Wait as "H:MM:SS" text, Avg Answer as the day fraction.
+        pendingWaitText_(row[9], dispRow[9], pendingTz),
+        pendingDayFraction_(row[10], dispRow[10], pendingTz),
         abndPct, viol
       ]);
     } else if (type === "CSR_TRANSFER") {
@@ -3418,6 +3423,41 @@ if (!skipCDR && obcHD) {
  * @param  {string|Date} val
  * @returns {Date}
  */
+/**
+ * AA-1: a Pending Archive wait cell back as a DAY FRACTION, whatever format
+ * that reused cell carries. A number is already one; a Date (a time-formatted
+ * cell) is a 1899-epoch Date built in the SPREADSHEET's TZ, so it is read back
+ * in that TZ (formatting it in the script TZ adds the INV-02 phantom offset);
+ * text goes through parseDurationDecimal, as the engine's own input does.
+ * An empty cell stays '' -- the daily path writes the engine's '' as is.
+ */
+function pendingDayFraction_(raw, disp, tz) {
+  if (typeof raw === 'number') return isFinite(raw) ? raw : 0;
+  if (raw && typeof raw.getTime === 'function') {
+    if (isNaN(raw.getTime())) return 0;
+    const p = Utilities.formatDate(raw, tz, 'HH:mm:ss').split(':');
+    return (Number(p[0]) * 3600 + Number(p[1]) * 60 + Number(p[2])) / 86400;
+  }
+  let s = String(raw == null ? '' : raw).trim();
+  if (!s) s = String(disp == null ? '' : disp).trim();
+  if (!s) return '';
+  return parseDurationDecimal(s);
+}
+
+/**
+ * AA-1: a Pending Archive wait cell back as the "H:MM:SS" text the daily path
+ * writes (QCD Longest Wait is queued as the source's own text, which Sheets
+ * coerces). Text that stayed text is returned as it was.
+ */
+function pendingWaitText_(raw, disp, tz) {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  const f = pendingDayFraction_(raw, disp, tz);
+  if (f === '') return '';
+  const t = Math.round(f * 86400);
+  return Math.floor(t / 3600) + ':' + String(Math.floor((t % 3600) / 60)).padStart(2, '0')
+    + ':' + String(t % 60).padStart(2, '0');
+}
+
 function parsePendingDate(val) {
   if (val instanceof Date) return val; // backward compat for pre-fix rows
   const parts = String(val).split('-');
