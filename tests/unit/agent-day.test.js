@@ -588,5 +588,8 @@ test('RC-7: insurer labels reach managers on the day view -- the gate is manager
   assert.match(src, /var insurerOk = isAdmin \|\| !!\(scope\.user && scope\.user\.role === 'manager'\);/);
   assert.match(src, /agentDayFetchCapture_\(scope\.agentName, scope\.date, \{ insurer: insurerOk \}\)/);
   assert.match(src, /agentDayLabelContext_\(scope, cap, insurerOk\)/);
-  assert.match(src, /var dir = isAdmin \? agentDayDirect_/, 'the admin-only direct-call list keeps its own gate');
+  // DRL-1: the direct-call list keeps its OWN gate -- the Direct Calls release switch, not the insurer one.
+  assert.match(src, /var directOk = isAdmin \|\| \(typeof directVettingGated_ === 'function' && !directVettingGated_\(\)\);/,
+    'the admin-only direct-call list keeps its own gate');
+  assert.match(src, /var dir = directOk \? agentDayDirect_/);
 });

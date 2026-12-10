@@ -2119,6 +2119,7 @@ items for anything it flags or doesn't cover.)
 95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's phone number can be shown, one call per click, logged to `Callback Number Log` first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release
 96. The build ledger (ST3) -- the `Build Ledger` tab cdr-import writes per rebuilt date + output; the Health `rule-register` row names dates still on an older import rule; re-import them (#56); a new non-retroactive rule bumps `BUILD_LEDGER_RULES_VERSION_` + `IMPORT_RULE_CHANGES_`
 97. `diagnoseQueueSplitTalk` (F41-0, cdr-import, read-only): how much of the per-queue split's talk would move if it followed the answering queue; runs the held Call_Legs tabs through the build's own probe mode -- F41 CLOSED 2026-12-02: 0 of 3,773 calls would move, the earliest-queue rule stays
+98. Direct Calls data for managers (DRL-1) -- HELD behind `DIRECT_VETTING_GATE_`; run `runDirectVettingCheck` (dashboard, read-only) and release only on `ok parity`, in ONE commit with the My Department surfaces (cross-file-pins); the Overview tile row stays admin-only
 
 ## Cycle Workflow Config
 

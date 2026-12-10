@@ -23,15 +23,17 @@ const daysAgo = (n) => new Date(NOW - n * 86400000).toISOString();
 function base(extra) {
   return Object.assign({
     nowMs: NOW, neonConfigured: true, obGated: true, vettingLast: null, vettingResult: null,
+    dcGated: true, dcVettingLast: null, dcVettingResult: null,
     notifyOn: false, alertsTriggerInstalled: true,
     coachingOn: false, coachingTriggerInstalled: false, coachingLast: null, coachingResult: null,
     callbackOn: false, cdrImportIdSet: true, hmacSet: true, callbackLogSheet: true, probeLast: null, probeResult: null,
   }, extra || {});
 }
 
-test('ST4: four rows, all held, each naming its next step (muted is never a fault)', function () {
+test('ST4: five rows, all held, each naming its next step (muted is never a fault)', function () {
   const r = rows(base({ alertsTriggerInstalled: false }));
-  assert.deepEqual(r.map((x) => x.key), ['rel-outbound', 'rel-notify', 'rel-coaching', 'rel-callback']);
+  assert.deepEqual(r.map((x) => x.key), ['rel-outbound', 'rel-direct', 'rel-notify', 'rel-coaching', 'rel-callback']);
+  assert.match(byKey(r, 'rel-direct').value, /runDirectVettingCheck/);
   assert.ok(r.every((x) => x.status === 'muted'));
   assert.match(byKey(r, 'rel-outbound').value, /runOutboundVettingCheck/);
   assert.match(byKey(r, 'rel-notify').value, /daily alerts trigger/);
@@ -108,4 +110,18 @@ test('ST4 wiring: the section reads the recorded verdicts, the trigger map and t
   const i = src.indexOf('function healthReleaseRows_(');
   const body = src.slice(i, src.indexOf('\n}\n', i));
   assert.doesNotMatch(body, /runOutboundVettingCheck\(|probeCallbackNumberLookup\(|getReachableNeonConn_|setProperty/, 'reads only');
+});
+
+test('DRL-1: the Direct row -- ready only on a recent ok parity; released reads ok; no probe reads n/a', function () {
+  assert.equal(byKey(rows(base({ dcVettingLast: daysAgo(3), dcVettingResult: 'ok parity: 40 agent-days ...' })), 'rel-direct').status, 'ok');
+  ['MISMATCH sheet vs Neon 2', 'INCONCLUSIVE (no direct calls in range', 'FAILED (Neon unreachable', 'ERROR: x'].forEach(function (res) {
+    const row = byKey(rows(base({ dcVettingLast: daysAgo(3), dcVettingResult: res })), 'rel-direct');
+    assert.equal(row.status, 'muted', res);
+    assert.match(row.value, /release only on ok parity/);
+  });
+  const stale = byKey(rows(base({ dcVettingLast: daysAgo(45), dcVettingResult: 'ok parity: 9' })), 'rel-direct');
+  assert.equal(stale.status, 'muted');
+  assert.match(stale.value, /days old -- re-run it/);
+  assert.equal(byKey(rows(base({ dcGated: false })), 'rel-direct').value, 'released to managers');
+  assert.equal(byKey(rows(base({ dcGated: null })), 'rel-direct').value, 'n/a (probe unavailable)');
 });

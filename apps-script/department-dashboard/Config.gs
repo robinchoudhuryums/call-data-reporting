@@ -1078,6 +1078,7 @@ var PROP_REGISTRY_ = Object.freeze({
     BRIEF_PROBE_FROM: 'tool', BRIEF_PROBE_TO: 'tool',   // UX-2: probeBriefThresholds window
     COACHING_DELIVERY_LAST: 'engine', COACHING_DELIVERY_LAST_RESULT: 'engine', COACHING_DELIVERY_STARTED: 'engine',   // SF-4
     OUTBOUND_VETTING_LAST: 'engine', OUTBOUND_VETTING_LAST_RESULT: 'engine',   // ST4: the vetting verdict, read by Release readiness
+    DIRECT_VETTING_LAST: 'engine', DIRECT_VETTING_LAST_RESULT: 'engine',       // DRL-1: runDirectVettingCheck's verdict, read by Release readiness
     CALLBACK_PROBE_LAST: 'engine', CALLBACK_PROBE_LAST_RESULT: 'engine',       // ST4: the number-lookup probe's verdict
     COACHING_NOTIFY_PENDING: 'engine',
     COMPANY_HOLIDAYS_SHEET_COPY: 'engine',   // ENG-8: last-good Company Holidays ranges (sheet-read failure fallback)
@@ -1118,6 +1119,8 @@ var PROP_REGISTRY_ = Object.freeze({
     INBOUND_QCD_PARITY_DEPT: 'tool',
     OUTBOUND_VETTING_FROM: 'tool', OUTBOUND_VETTING_TO: 'tool',
     OUTBOUND_VETTING_DEPT: 'tool', OUTBOUND_VETTING_SAMPLE: 'tool',
+    DIRECT_VETTING_FROM: 'tool', DIRECT_VETTING_TO: 'tool',                  // DRL-1: runDirectVettingCheck's window (self-clearing)
+    DIRECT_VETTING_DEPT: 'tool', DIRECT_VETTING_SAMPLE: 'tool',
     OUTBOUND_PROBE_FROM: 'tool', OUTBOUND_PROBE_TO: 'tool',
     OUTBOUND_MIX_AGENTS: 'tool',   // probeOutboundCallMix: which agents (unset = the top diallers)
     OUTBOUND_SOURCE_FROM: 'tool', OUTBOUND_SOURCE_TO: 'tool',   // Batch C: probeOutboundSourceAgreement window

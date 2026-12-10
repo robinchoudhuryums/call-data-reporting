@@ -1664,6 +1664,28 @@ function releaseReadinessRows_(s) {
       s.obGated ? 'Release is the one-commit flip in #63 step 4.' : '');
   }
 
+  // 1b. The Direct Calls data (DRL-1, #98): the same shape as the outbound
+  // views -- a code switch, released on a recent clean vetting run.
+  var dc = [];
+  if (!s.neonConfigured) dc.push('Neon is not configured on this project (#18)');
+  var dAge = ageDays(s.dcVettingLast);
+  if (s.dcGated === false) { /* released: the vetting record no longer gates anything */ }
+  else if (!s.dcVettingLast) dc.push('run runDirectVettingCheck (#98) -- no run recorded');
+  else if (!/^ok parity/.test(String(s.dcVettingResult || ''))) {
+    dc.push('the last vetting run (' + day(s.dcVettingLast) + ') read "' + String(s.dcVettingResult || '').slice(0, 80)
+      + '" -- release only on ok parity');
+  } else if (dAge != null && dAge > RELEASE_VETTING_MAX_AGE_DAYS_) {
+    dc.push('the last clean vetting run is ' + dAge + ' days old -- re-run it');
+  }
+  if (s.dcGated == null) {
+    rows.push({ key: 'rel-direct', label: 'Direct Calls data for managers', status: 'muted', value: 'n/a (probe unavailable)', hint: 'Operator State #98.' });
+  } else {
+    row('rel-direct', 'Direct Calls data for managers', !s.dcGated, dc,
+      'ready to release: vetting read ok parity on ' + day(s.dcVettingLast),
+      'released to managers', '#98',
+      s.dcGated ? 'Release is the one-commit flip in #98.' : '');
+  }
+
   // 2. The alert + coaching manager layer (Steps 5a/5b, #77).
   var nt = [];
   if (!s.alertsTriggerInstalled) nt.push('the daily alerts trigger is not installed (#8) -- the layer only changes a running alert');
@@ -1717,6 +1739,9 @@ function healthReleaseRows_(add, ctx) {
       obGated: (typeof OUTBOUND_VETTING_GATE_ === 'undefined') ? null : !!OUTBOUND_VETTING_GATE_,
       vettingLast: props.getProperty('OUTBOUND_VETTING_LAST'),
       vettingResult: props.getProperty('OUTBOUND_VETTING_LAST_RESULT'),
+      dcGated: (typeof directVettingGated_ === 'function') ? directVettingGated_() : null,
+      dcVettingLast: props.getProperty('DIRECT_VETTING_LAST'),
+      dcVettingResult: props.getProperty('DIRECT_VETTING_LAST_RESULT'),
       notifyOn: String(props.getProperty('NOTIFY_MANAGER_EDIT') || '') === 'true',
       alertsTriggerInstalled: !!installed.runDailyAlerts_,
       coachingOn: String(props.getProperty('COACHING_DELIVERY_ENABLED') || '') === 'true',

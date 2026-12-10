@@ -1182,6 +1182,51 @@ test('6c: the outbound vetting gate and the My Department outbound surfaces are 
     'personalizeOverview_ must strip the tiles\' outbound line for non-admins while OUTBOUND_VETTING_GATE_ stands');
 });
 
+// DRL-1 (owner 2026-12-10): the Direct Calls data goes to managers the same
+// way the outbound views did -- one code switch, released in ONE commit with
+// the client surfaces that show it (Operator State #98). Half a release is
+// the failure both ways: a released server under hidden surfaces reaches
+// nobody; un-hidden surfaces over a held server throw at every manager. The
+// Overview tile's direct-line row is NOT part of it (OVD-1 strips it always).
+test('DRL-1: the Direct Calls release switch and the manager surfaces are released TOGETHER', function () {
+  const gs = read('DirectCallReport.gs', DASH);
+  const m = gs.match(/var DIRECT_VETTING_GATE_ = (true|false);/);
+  assert.ok(m, 'DIRECT_VETTING_GATE_ is missing from DirectCallReport.gs -- it is the documented '
+    + 'release switch (Operator State #98); do not inline a role check instead.');
+  const gated = m[1] === 'true';
+  // Both server gates must READ the switch, or flipping it does nothing.
+  assert.match(gs, /function directVettingGated_\(\) \{\n  return DIRECT_VETTING_GATE_ !== false;\n\}/);
+  assert.match(gs, /if \(directVettingGated_\(\) && user\.role !== 'admin'\) \{/,
+    'the report\'s admin-only throw no longer reads the switch');
+  assert.match(read('AgentDay.gs', DASH),
+    /var directOk = isAdmin \|\| \(typeof directVettingGated_ === 'function' && !directVettingGated_\(\)\);/,
+    'the agent panel\'s per-call list no longer reads the switch');
+
+  const html = read('dashboard.html', DASH);
+  const btn = html.match(/<button[^>]*data-dir-pick="direct"[^>]*>/);
+  const panel = html.match(/<div[^>]*id="dept-team-direct"[^>]*>/);
+  assert.ok(btn && panel, 'the Direct button or #dept-team-direct is missing from dashboard.html');
+  const s5 = read('script-5-dept.html', DASH);
+  const tdc = s5.slice(s5.indexOf('function tdcActive_()'), s5.indexOf('function tdcKey_()'));
+  const adminOnlyTdc = /USER\.role === 'admin'\s*&& document\.body\.getAttribute\('data-view-as'\) !== 'manager'/.test(tdc);
+  const s10 = read('script-10-escalations.html', DASH);
+  const sd = (s10.match(/const showDirect = [^;]*;/) || [''])[0];
+  const held = {
+    'the Direct button keeps data-admin-only': /data-admin-only/.test(btn[0]),
+    '#dept-team-direct keeps data-admin-only': /data-admin-only/.test(panel[0]),
+    'tdcActive_ is admin-only (and off in View-as)': adminOnlyTdc,
+    'the agent panel\'s showDirect needs isAdminView_()': /isAdminView_\(\)/.test(sd),
+  };
+  Object.keys(held).forEach(function (k) {
+    assert.equal(held[k], gated, 'DIRECT_VETTING_GATE_ is ' + gated + ' but "' + k + '" is ' + held[k]
+      + ' -- release (or hold) the Direct Calls server switch and every manager surface in ONE commit '
+      + '(Operator State #98).');
+  });
+  // Never part of this release: the Overview tile's direct-line row.
+  const co = read('CompanyOverview.gs', DASH);
+  assert.match(co, /delete d\.direct/, 'OVD-1: the Overview direct-line row stays admin-only (owner 2026-12-10)');
+});
+
 // G2 (owner 2026-10-08): Callbacks by department lives on the Overview,
 // ADMIN-ONLY FOREVER (it is a company view; a manager's page is one
 // department) and LAZY (a company-wide Neon read must never ride the

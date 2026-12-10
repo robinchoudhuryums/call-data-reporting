@@ -4855,3 +4855,73 @@ When something looks wrong, before assuming a code bug, check:
     Only `talk` / `n` would move; unique calls stay on the earliest leg's
     queue, so each call is still counted once.
 
+
+98. **Direct Calls data for managers -- the RELEASE runbook (DRL-1, owner
+    2026-12-10; dashboard).** **HELD** behind `DIRECT_VETTING_GATE_`
+    (DirectCallReport.gs), the same shape as the outbound release (#63).
+    **Scope (owner):** a manager, for their own department(s), gets the
+    Direct Calls data on My Department -- the direction switch's **Direct**
+    button and the agent table's Direct view, the **Team Direct Calls** panel,
+    the **their line / main line** split of outside calls (DID-2), and the
+    agent panel's per-call **Direct calls** tab (AC-6; an outside party is a
+    label, never a number or hash). **Not in it:** the Overview tile's
+    direct-line row (OVD-1 strips it for every non-admin, switch or not) and
+    the Reports menu's Direct Calls modal (that menu is admin-only; managers
+    get the My Department version, as with Outbound G3 -- giving them the
+    modal too is an addition to the release commit, not a separate switch).
+    Both server gates read the switch: the report's resolver
+    (`directCallResolveRequest_`) and `getAgentDay`'s per-call list.
+    1. **Pick a window with per-call rows.** `direct_calls` exists from AC-6
+       (2026-11-04) on, and a date the bulk path rebuilt has them once its
+       Neon copy finished (BM-1, #56). `backfillDirectCallToNeon` (#26)
+       restores the COUNTS only, never the per-call rows.
+    2. **Vet.** Optionally set `DIRECT_VETTING_FROM` / `_TO` (default: the 14
+       days ending yesterday; at most 31), `DIRECT_VETTING_DEPT` ('' = every
+       department), `DIRECT_VETTING_SAMPLE` (default 6), then run
+       `runDirectVettingCheck` (dashboard editor, admin, read-only). It checks:
+       **A** the Direct Call History sheet (the primary) equals Neon
+       `direct_call_history` on every figure of every agent-day; **B** those
+       totals equal a recount from the per-call `direct_calls` rows (what the
+       agent panel lists must add up to what the report shows), and no ring
+       counted "missed while free" names a call the person was busy with;
+       **C** the live report (exception days included, like the stored rows)
+       equals the stored totals, and its their-line / main-line split adds up
+       to its outside-call figures; **D** it logs sample busy / free /
+       answered rings with their call ids.
+    3. **Read the verdict literally -- release ONLY on `ok parity`.**
+       - `MISMATCH sheet vs Neon`: Neon is behind the sheet for those dates --
+         re-import them (#56; the bulk run copies its own dates) and re-run.
+       - `MISMATCH Neon vs per-call recount`: re-import those dates (the
+         counts and the per-call rows are written in one transaction, so a
+         gap means the date was copied by counts only). If it persists on a
+         freshly re-imported date, stop: that is a capture bug.
+       - `MISMATCH report vs stored` / `split vs outside calls`: a report bug
+         -- stop, do not release.
+       - `INCONCLUSIVE`: no calls, an unreadable split, or dates with calls
+         but no per-call rows -- re-import those dates or narrow the window.
+         Never a pass. `FAILED`: Neon down or the report served from the
+         sheet copy -- re-run when Neon is back.
+       Check a few logged samples by eye (the call id in Raw Data or the
+       agent panel's Direct tab; a busy ring should overlap the call it names).
+       Every run is recorded in `DIRECT_VETTING_LAST` / `_LAST_RESULT`; the
+       Health page's Release readiness row **"Direct Calls data for
+       managers"** reads "ready to release" on an `ok parity` within 30 days.
+       A clean run clears its window properties.
+    4. **Release -- every piece in ONE commit.** Set `DIRECT_VETTING_GATE_` to
+       `false`; in `dashboard.html` drop `data-admin-only` (and
+       `style="display:none;"`) from the `data-dir-pick="direct"` button and
+       `#dept-team-direct`; make `tdcActive_` (script-5-dept) admin OR
+       manager, View-as included; make the agent panel's `showDirect`
+       (script-10-escalations) `!!meta.directSource` (the server decides);
+       drop `meta.vetting`. `cross-file-pins.test.js` ("DRL-1: ... released
+       TOGETHER") fails on any half. Then update the pins that describe the
+       held state -- `direct-call-report.test.js` ("admin-only while
+       vetted"), `direct-vetting.test.js` (the held-switch test),
+       `direct-calls-capture.test.js` / `client-dead-ends.test.js` (the
+       `showDirect` line), `brief-accordion.test.js` (DV-1 / TDC-1 markup),
+       `team-direct-card.test.js` (P4), `drive-deptoutbound.js` (the manager
+       half) -- and Regression Scenarios S67 / S70's manager lines.
+    5. **Verify.** Deploy, then as a test manager (or View-as): the Direct
+       button, the Team Direct Calls panel and the agent panel's Direct tab
+       show for their own department only; another department is refused;
+       the Overview tiles carry no direct-line row.

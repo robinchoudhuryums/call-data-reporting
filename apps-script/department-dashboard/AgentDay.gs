@@ -979,7 +979,9 @@ function getAgentDay(req) {
   out.outbound = outbound;
   // AC-6: the Direct tab -- ADMIN-ONLY while the Direct Calls report is
   // vetted (its own gate); everyone else gets no list and no source.
-  var dir = isAdmin ? agentDayDirect_(cap, scope.agentName, scope.date)
+  // DRL-1: the same release switch as the report (Operator State #98).
+  var directOk = isAdmin || (typeof directVettingGated_ === 'function' && !directVettingGated_());
+  var dir = directOk ? agentDayDirect_(cap, scope.agentName, scope.date)
     : { rows: [], source: null, captureStart: null, truncated: false };
   out.direct = dir.rows;
   out.directSummary = dir.summary || null;   // ADT-2 (admin-only, with the list)
