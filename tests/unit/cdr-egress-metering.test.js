@@ -187,10 +187,8 @@ const UNMETERED_ALLOWED = {
   // neonbackfill.js left this list with CRT-4 (2026-09-23): its keep-stored
   // pre-read returns payload and meters it ('backfill:dqe-keep-stored'); its
   // COUNT(*) verification reads stay unmetered in a now-metered file.
-  // INV-16: neonWrite.js is byte-identical across cdr-report and cdr-import.
-  // Instrumenting it here alone would break check-duplicated-files.sh, and its
-  // one read is a parent-id subselect inside a write transaction.
-  'neonWrite.js': 'INV-16 duplicated pair; write-path id subselect only',
+  // neonWrite.js left this list with EG-1 (2026-12-11): both INV-16 copies
+  // now meter the id lookup behind a typeof guard ('mirror:cdr-id-lookup').
   // The existence probe (to_regclass) is unmetered; the payload read in the
   // same file IS metered, which the assertion below verifies separately.
 };
@@ -236,4 +234,75 @@ test('coverage: the allowlist has no stale entries', function () {
   });
   assert.deepEqual(stale, [],
     'UNMETERED_ALLOWED names a file that no longer needs the exemption');
+});
+
+// ── EG-1: cdr-import meters too ────────────────────────────────────────────
+//
+// cdr-import was the last unmetered project. Its own copy of the meter keeps
+// cdr-report's shape and function NAMES, because the INV-16-duplicated
+// neonWrite.js calls `cdrNoteEgress_` from one byte-identical line.
+
+const IMPORT_DIR = path.join(__dirname, '..', '..', 'apps-script', 'cdr-import');
+const hi = loadGas({ project: 'cdr-import', files: ['neonEgress.js'] });
+
+test('EG-1: the cdr-import meter writes the same record shape under the same key', function () {
+  Object.keys(hi.state.props).forEach(function (k) { delete hi.state.props[k]; });
+  hi.fn('cdrNoteEgress_')(300, 'mirror:cdr-id-lookup');
+  hi.fn('cdrNoteEgress_')(200, 'mirror:cdr-id-lookup');
+  const cur = JSON.parse(hi.state.props.NEON_EGRESS_MTD);
+  assert.match(cur.m, /^\d{4}-\d{2}$/);
+  assert.equal(cur.bytes, 500);
+  assert.equal(cur.reads, 2);
+  assert.deepEqual(cur.by['mirror:cdr-id-lookup'], { b: 500, r: 2 });
+  assert.equal(hi.fn('cdrReadEgress_')().bytes, 500);
+  assert.doesNotThrow(function () { hi.fn('showNeonEgress')(); });
+});
+
+test('EG-1: the two meters differ only in their header and the project they name', function () {
+  // Drift between them would make the same label mean different things in
+  // the two projects' readings.
+  const strip = function (src) {
+    return src.slice(src.indexOf('var CDR_EGRESS_PROP_'))
+      .replace(/CDR (Report|Import) project/g, 'CDR X project')
+      .replace(/CDR (REPORT|IMPORT) project only[\s\S]*?\*\//, '')
+      .replace(/lines\.push\('  NOTE:[\s\S]*?same key\.'\);/, '');
+  };
+  const rep = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'cdr-report', 'neonEgress.js'), 'utf8');
+  const imp = fs.readFileSync(path.join(IMPORT_DIR, 'neonEgress.js'), 'utf8');
+  assert.equal(strip(imp), strip(rep));
+});
+
+// Reads in cdr-import with no payload worth counting. FILE:REASON pairs.
+// Empty today: every reader meters. (NeonMirror.js calls no executeQuery.)
+const IMPORT_UNMETERED_ALLOWED = {};
+
+test('EG-1 coverage: every Neon-reading file in cdr-import meters or is allowlisted', function () {
+  const offenders = [];
+  fs.readdirSync(IMPORT_DIR).filter(function (f) { return f.endsWith('.js'); }).forEach(function (f) {
+    const src = fs.readFileSync(path.join(IMPORT_DIR, f), 'utf8');
+    if (src.indexOf('executeQuery') === -1) return;
+    if (src.indexOf('cdrNoteEgress_(') !== -1) return;
+    if (Object.prototype.hasOwnProperty.call(IMPORT_UNMETERED_ALLOWED, f)) return;
+    offenders.push(f);
+  });
+  assert.deepEqual(offenders, [],
+    'a cdr-import file reads from Neon but never calls cdrNoteEgress_ -- meter '
+    + 'the read, or allowlist the file with the reason its reads carry no payload.');
+});
+
+test('EG-1 coverage: the cdr-import allowlist has no stale entries', function () {
+  const stale = Object.keys(IMPORT_UNMETERED_ALLOWED).filter(function (f) {
+    const p = path.join(IMPORT_DIR, f);
+    if (!fs.existsSync(p)) return true;
+    const src = fs.readFileSync(p, 'utf8');
+    return src.indexOf('executeQuery') === -1 || src.indexOf('cdrNoteEgress_(') !== -1;
+  });
+  assert.deepEqual(stale, [], 'IMPORT_UNMETERED_ALLOWED names a file that no longer needs it');
+});
+
+test('EG-1: the shared neonWrite.js id lookup meters, in both copies', function () {
+  ['cdr-report', 'cdr-import'].forEach(function (proj) {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', proj, 'neonWrite.js'), 'utf8');
+    assert.match(src, /typeof cdrNoteEgress_ === 'function'\) cdrNoteEgress_\(idBytes, 'mirror:cdr-id-lookup'\)/);
+  });
 });

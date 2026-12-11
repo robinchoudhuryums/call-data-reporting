@@ -4230,6 +4230,7 @@ function dateWholeLedger_(targetSS, iso) {
   const conn = (typeof getReachableNeonConn_ === 'function') ? getReachableNeonConn_() : null;
   if (!conn) { out.neonNote = 'unreachable'; return out; }
   out.neon = {};
+  let ledgerBytes = 0;   // EG-1
   try {
     DATE_WHOLE_NEON_TABLES_.forEach(function (t) {
       try {
@@ -4239,6 +4240,7 @@ function dateWholeLedger_(targetSS, iso) {
         const rs = st.executeQuery();
         out.neon[t] = rs.next() ? Number(rs.getString('n')) || 0 : 0;
         rs.close(); st.close();
+        ledgerBytes += String(out.neon[t]).length;   // EG-1
       } catch (te) {
         out.neon[t] = null;
         console.warn('dateWholeLedger_: could not count ' + t + ' for ' + iso + ': ' + (te && te.message ? te.message : te));
@@ -4256,11 +4258,13 @@ function dateWholeLedger_(targetSS, iso) {
       const rs2 = st2.executeQuery();
       out.directActivity = rs2.next() ? Number(rs2.getString('a')) || 0 : 0;
       rs2.close(); st2.close();
+      ledgerBytes += String(out.directActivity).length;   // EG-1
     } catch (ae) {
       console.warn('dateWholeLedger_: could not sum direct calls for ' + iso + ': ' + (ae && ae.message ? ae.message : ae));
     }
   } finally {
     try { conn.close(); } catch (ce) { /* closed */ }
+    if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(ledgerBytes, 'ledger:date-whole');   // EG-1
   }
   return out;
 }

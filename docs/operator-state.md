@@ -803,7 +803,11 @@ When something looks wrong, before assuming a code bug, check:
     `escalations`, `escalation_activity`, `inbound_calls` (incl. journey
     JSON) -- as one-JSON-object-per-line files: a full escalations
     snapshot per run (newest `NEON_BACKUP_KEEP`=8 kept) + monthly
-    partition files for the other two (current month rewritten each run;
+    partition files for the other two (current month rewritten each run --
+    NB-1, 2026-12-11: rewritten from what the file already holds for every
+    week window whose MD5 still matches Neon's, so only changed weeks are
+    downloaded; the outcome says "N of M week window(s) unchanged, not
+    re-read"; the file is byte-identical to a full fetch;
     a CLOSED month is rewritten until a run lands >= 3 days after it
     closed, then frozen -- ENG-1, 2026-09-23: before that fix a month froze
     at its last IN-month Saturday and the days after it were never backed
@@ -1932,7 +1936,14 @@ When something looks wrong, before assuming a code bug, check:
     counter read ~196 MB against a 5 GB cap -- about 4% of the overage -- and
     the rest was in projects nothing was watching, including the two daily
     per-call export triggers (#49/#50) that `json_agg` a whole window each run.
-    cdr-import is still uninstrumented. General levers if it climbs: the
+    **A THIRD counter lives in cdr-import (EG-1, 2026-12-11)**, same key, same
+    shape, its own store: CDR Tools -> 🔁 Neon Mirror -> "Neon read volume
+    (this project)". It counts reads only (mirror writes are not egress) --
+    the shared neonWrite.js id lookup on every daily mirror, the bulk run's
+    key lists, the backfills' date lists, the insurer hash list, the
+    date-whole ledger. The month's total is the SUM of all three projects;
+    `cdr-egress-metering.test.js` fails on an unmetered reader in either
+    sibling project. General levers if it climbs: the
     6 h report TTL plus the `reportFreshnessTag_` key suffix (#19) --
     every cached serve is a Neon fetch avoided -- then payload-shape
     slimming (json_build_object -> array) and SQL-side rollups on whatever

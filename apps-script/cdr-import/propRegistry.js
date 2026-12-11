@@ -41,6 +41,7 @@ var CDR_IMPORT_PROP_REGISTRY_ = Object.freeze({
     IC_BACKFILL_TIME_LIMIT_MS: 'operator',  // #70: inbound/outbound backfill budget (P-3)
     // engine -- written by the code
     bulkQueue: 'engine', bulkIndex: 'engine', bulkReport: 'engine',   // processBulkQueue state
+    NEON_EGRESS_MTD: 'engine',                                         // #47 (EG-1): this project's egress floor
     BULK_NEON_PENDING: 'engine',                                       // BM-1: the bulk run's Neon end-pass queue
     lastSheets: 'engine',                                              // autoImport's recent-sheet memo
     RETENTION_HOLD: 'engine',                                          // ING-5: recovered Call_Legs tabs held from the prune

@@ -22,6 +22,8 @@ const RealDate = Date;
 let now = null;          // the fixed "current time" while a run executes
 let files = {};          // name -> { content, updated }
 let inbound = [];        // inbound_calls call_date ISO strings, one row each
+let hashing = false;     // NB-1: answer the md5 probe like Postgres does
+let fetches = [];        // NB-1: [from, to] of every row-returning window fetch
 
 function fileObj(name) {
   return {
@@ -60,7 +62,12 @@ function mkConn() {
             j = inbound.length ? inbound.slice().sort()[0].slice(0, 7) : null;
           } else if (/MIN\(/.test(sql)) {
             j = null;                                       // other tables empty
+          } else if (hashing && /^SELECT md5\(/.test(sql) && /FROM inbound_calls WHERE call_date >= \?/.test(sql)) {
+            j = require('crypto').createHash('md5').update(inbound
+              .filter(function (d) { return d >= params[0] && d < params[1]; }).sort()
+              .map(function (d) { return JSON.stringify({ call_date: d }); }).join('\n'), 'utf8').digest('hex');
           } else if (/FROM inbound_calls WHERE call_date >= \?/.test(sql)) {
+            if (!/^SELECT md5\(/.test(sql)) fetches.push([params[0], params[1]]);
             j = inbound.filter(function (d) { return d >= params[0] && d < params[1]; }).sort()
               .map(function (d) { return JSON.stringify({ call_date: d }); }).join('\n');
           } else if (/FROM inbound_calls WHERE call_date > \?/.test(sql)) {
@@ -82,7 +89,7 @@ function mkConn() {
 }
 
 function install() {
-  files = {}; inbound = [];
+  files = {}; inbound = []; hashing = false; fetches = [];
   h.state.props = { NEON_BACKUP_FOLDER_ID: 'F' };
   h.ctx.DriveApp = { getFolderById: function () { return folder; }, createFolder: function () { return folder; } };
   h.ctx.getDashboardNeonConn_ = mkConn;
@@ -486,4 +493,112 @@ test('OFB-3: a multi-part closed month whose write fails midway is NOT final -- 
     h.ctx.NB_FILE_BUDGET_CHARS = realBudget;
     folder.createFile = realCreate;
   }
+});
+
+// -- NB-1: unchanged week windows are not downloaded again ----------------
+//
+// The weekly run used to re-read the whole current month (and the
+// just-closed month during its grace days) from Neon every Saturday. Now it
+// asks Neon for each week window's MD5 first and keeps the window's text from
+// the existing file when the two agree -- only 32 characters cross the wire.
+
+function lines(ds) { return ds.map(function (d) { return JSON.stringify({ call_date: d }); }).join('\n'); }
+const SPEC = { table: 'inbound_calls', dateCol: 'call_date', cast: 'date' };
+const BOUNDS = ['2026-12-01', '2026-12-09', '2026-12-17', '2026-12-25', '2027-01-01'];
+
+test('NB-1: nbSplitPriorWindows_ splits a month file at the week boundaries', function () {
+  const text = lines(['2026-12-01', '2026-12-08', '2026-12-09', '2026-12-09', '2026-12-24', '2026-12-31']);
+  const w = h.call('nbSplitPriorWindows_', text, SPEC, BOUNDS);
+  assert.deepEqual(Array.from(w), [
+    lines(['2026-12-01', '2026-12-08']),
+    lines(['2026-12-09', '2026-12-09']),
+    lines(['2026-12-24']),
+    lines(['2026-12-31']),
+  ]);
+  // Gaps split to empty windows, which is what the fetch returns for them.
+  assert.deepEqual(Array.from(h.call('nbSplitPriorWindows_', lines(['2026-12-20']), SPEC, BOUNDS)),
+    ['', '', lines(['2026-12-20']), '']);
+  assert.deepEqual(Array.from(h.call('nbSplitPriorWindows_', '', SPEC, BOUNDS)), ['', '', '', '']);
+});
+
+test('NB-1: nbSplitPriorWindows_ refuses text it cannot split with certainty', function () {
+  assert.equal(h.call('nbSplitPriorWindows_', null, SPEC, BOUNDS), null);
+  assert.equal(h.call('nbSplitPriorWindows_', 'not json', SPEC, BOUNDS), null);
+  assert.equal(h.call('nbSplitPriorWindows_', lines(['2026-11-30', '2026-12-02']), SPEC, BOUNDS), null,
+    'a row from outside the month');
+  assert.equal(h.call('nbSplitPriorWindows_', lines(['2026-12-02']) + '\n\n' + lines(['2026-12-03']), SPEC, BOUNDS), null,
+    'a blank line');
+  assert.equal(h.call('nbSplitPriorWindows_', JSON.stringify({ call_date: null }), SPEC, BOUNDS), null,
+    'a row with no date');
+});
+
+test('NB-1: nbMd5Hex_ matches Postgres md5(text) on UTF-8 input', function () {
+  const crypto = require('crypto');
+  ['', 'abc', '{"caller":"Zoë Ñ — 東京"}'].forEach(function (s) {
+    assert.equal(h.call('nbMd5Hex_', s), crypto.createHash('md5').update(s, 'utf8').digest('hex'));
+  });
+});
+
+test('NB-1: an unchanged current month is rebuilt from the file, byte-identical, with no window re-read', function () {
+  install(); hashing = true;
+  inbound = days('2026-12-01', '2026-12-04');
+  runAt('2026-12-05');
+  const before = files['inbound_calls-2026-12.jsonl'].content;
+  assert.equal(fetches.length, 4, 'the first run fetches every window (no file yet)');
+
+  fetches = [];
+  const r = runAt('2026-12-12');                       // nothing new landed (a quiet week)
+  assert.match(r, /^ok /);
+  assert.equal(fetches.length, 0, 'every window matched its MD5, so nothing was downloaded');
+  assert.equal(files['inbound_calls-2026-12.jsonl'].content, before);
+  assert.match(r, /inbound_calls ok \(1 month file\(s\) written, 0 closed skipped, 4 of 4 week window\(s\) unchanged, not re-read\)/);
+});
+
+test('NB-1: only the windows that changed are downloaded, and the file equals a full fetch', function () {
+  install(); hashing = true;
+  inbound = days('2026-12-01', '2026-12-11');
+  runAt('2026-12-12');
+  fetches = [];
+  inbound = days('2026-12-01', '2026-12-18').concat(['2026-12-03']);   // a re-import touched week 1
+  const r = runAt('2026-12-19');
+  assert.deepEqual(fetches.map(function (f) { return f[0]; }), ['2026-12-01', '2026-12-09', '2026-12-17'],
+    'week 1 (re-import), week 2 (12-12..12-16 landed) and week 3 (new) changed; week 4 (empty) did not');
+  assert.deepEqual(rowsIn('inbound_calls-2026-12.jsonl'), inbound.slice().sort());
+  assert.match(r, /1 of 4 week window\(s\) unchanged, not re-read/);
+});
+
+test('NB-1: ENG-1 still holds with reuse on -- the grace rewrite picks up the late days and a late re-import', function () {
+  install(); hashing = true;
+  inbound = days('2026-09-01', '2026-09-25');
+  runAt('2026-09-26');
+  inbound = days('2026-09-01', '2026-10-02');
+  runAt('2026-10-03');
+  assert.deepEqual(rowsIn('inbound_calls-2026-09.jsonl'), days('2026-09-01', '2026-09-30'));
+  inbound = days('2026-09-01', '2026-10-09').concat(['2026-09-30']);
+  fetches = [];
+  runAt('2026-10-10');
+  assert.equal(rowsIn('inbound_calls-2026-09.jsonl').filter(function (d) { return d === '2026-09-30'; }).length, 2);
+  assert.ok(!fetches.some(function (f) { return f[0] === '2026-09-01' || f[0] === '2026-09-09'; }),
+    'September weeks 1-2 were unchanged and not downloaded again');
+  inbound.push('2026-09-15');
+  runAt('2026-10-17');
+  assert.equal(rowsIn('inbound_calls-2026-09.jsonl').length, 31, 'final month is still frozen');
+});
+
+test('NB-1: a month written as parts, or a stale/edited file, is never reused blindly', function () {
+  install(); hashing = true;
+  inbound = days('2026-12-01', '2026-12-04');
+  // A file whose text does NOT match what Neon holds (e.g. scrubbed or hand-edited).
+  files['inbound_calls-2026-12.jsonl'] = { content: lines(['2026-12-01', '2026-12-02']), updated: 0 };
+  runAt('2026-12-05');
+  assert.deepEqual(rowsIn('inbound_calls-2026-12.jsonl'), days('2026-12-01', '2026-12-04'),
+    'the MD5 mismatch forces the window to be fetched');
+
+  // The parts layout is left to OFB-3: no prior text is read for it.
+  files = {};
+  files['inbound_calls-2026-12.part1.jsonl'] = { content: lines(['2026-12-01']), updated: 0 };
+  assert.equal(h.call('nbPriorMonthText_', folder, SPEC, '2026-12'), null);
+  // escalation_activity (timestamptz) is never compared.
+  files['escalation_activity-2026-12.jsonl'] = { content: '{"at":"2026-12-01T10:00:00+00:00"}', updated: 0 };
+  assert.equal(h.call('nbPriorMonthText_', folder, { table: 'escalation_activity', dateCol: 'at', cast: 'timestamptz' }, '2026-12'), null);
 });

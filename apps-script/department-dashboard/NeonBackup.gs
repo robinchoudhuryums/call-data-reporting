@@ -156,6 +156,7 @@ function runNeonBackup_() {
         if (!firstYm) { outcomes.push(spec.table + ' empty'); continue; }
         var months = nbMonthsBetween_(firstYm, currentYm);
         var written = 0, skipped = 0, tails = 0, unreached = 0;
+        var reuse = { reused: 0, checked: 0 };   // NB-1
         // BU-3: newest first, and stop at the run budget.
         for (var i = months.length - 1; i >= 0; i--) {
           if (overBudget()) { unreached = i + 1; break; }
@@ -191,7 +192,9 @@ function runNeonBackup_() {
           // the chunks are joined back into the ONE month file (restore
           // format unchanged); an oversize month is written as
           // <table>-<ym>.partN.jsonl files instead.
-          var chunks = nbFetchMonthChunks_(conn, spec, ym);
+          // NB-1: hand the month's existing single file in, so week windows
+          // Neon still holds byte-for-byte are not downloaded again.
+          var chunks = nbFetchMonthChunks_(conn, spec, ym, nbPriorMonthText_(folder, spec, ym), reuse);
           var total = 0;
           for (var c = 0; c < chunks.length; c++) total += chunks[c].length;
           if (total <= NB_FILE_BUDGET_CHARS) {
@@ -246,7 +249,9 @@ function runNeonBackup_() {
         outcomes.push(spec.table + (unreached ? ' partial (' : ' ok (') + written + ' month file(s) written, '
           + (tails ? tails + ' closed-month tail(s) written, ' : '')
           + skipped + ' closed skipped'
-          + (unreached ? ', ' + unreached + ' older month(s) not reached -- run budget' : '') + ')');
+          + (unreached ? ', ' + unreached + ' older month(s) not reached -- run budget' : '')
+          + (reuse.reused ? ', ' + reuse.reused + ' of ' + reuse.checked + ' week window(s) unchanged, not re-read' : '')
+          + ')');
       } catch (e2) {
         var m2 = (e2 && e2.message ? e2.message : String(e2));
         // P5: a per-call table not created yet (outbound_calls before the
@@ -367,20 +372,115 @@ var NB_FINAL_GRACE_DAYS_ = 3;
  *  string to a fraction of the month; each window keeps the same
  *  one-string_agg-round-trip discipline. Returns one string per window
  *  ('' for empty windows). */
-function nbFetchMonthChunks_(conn, spec, ym) {
+function nbFetchMonthChunks_(conn, spec, ym, priorText, stats) {
   var next = nbNextMonth_(ym) + '-01';
   var bounds = [ym + '-01', ym + '-09', ym + '-17', ym + '-25', next];
+  var prior = nbSplitPriorWindows_(priorText, spec, bounds);
   var chunks = [];
   for (var w = 0; w < bounds.length - 1; w++) {
-    chunks.push(nbFetchAgg_(conn,
-      "SELECT COALESCE(string_agg(row_to_json(t)::text, E'\\n'), '') AS j "
-      + 'FROM (SELECT * FROM ' + spec.table
+    var inner = 'FROM (SELECT * FROM ' + spec.table
       + ' WHERE ' + spec.dateCol + ' >= ?::' + spec.cast
       + ' AND ' + spec.dateCol + ' < ?::' + spec.cast
-      + ' ORDER BY ' + spec.orderBy + ') t',
+      + ' ORDER BY ' + spec.orderBy + ') t';
+    if (prior) {
+      // NB-1: the SAME aggregate the fetch below returns, hashed in Neon, so
+      // only 32 characters cross the wire. A match means the window's text
+      // in the existing file is byte-identical to what the fetch would bring
+      // back, so writing it again changes nothing a restore can see.
+      if (stats) stats.checked++;
+      var remote = nbFetchAgg_(conn,
+        "SELECT md5(COALESCE(string_agg(row_to_json(t)::text, E'\\n'), '')) AS j " + inner,
+        [bounds[w], bounds[w + 1]]);
+      if (remote && remote === nbMd5Hex_(prior[w])) {
+        chunks.push(prior[w]);
+        if (stats) stats.reused++;
+        continue;
+      }
+    }
+    chunks.push(nbFetchAgg_(conn,
+      "SELECT COALESCE(string_agg(row_to_json(t)::text, E'\\n'), '') AS j " + inner,
       [bounds[w], bounds[w + 1]]));
   }
   return chunks;
+}
+
+/**
+ * NB-1 (Neon usage, 2026-12-11). The text of the month's existing SINGLE
+ * file, or null when there is nothing safe to compare against. The weekly
+ * run used to download the whole current month (and the just-closed month,
+ * during its grace days) every Saturday, although most of its week windows
+ * had not changed since the last run -- the largest Neon read of the month.
+ *
+ * Null (= fetch every window, the old behaviour) for: a timestamptz table
+ * (escalation_activity is small, and its window edges fall on the session's
+ * midnight, which a date string cannot locate), a month written as parts
+ * (OFB-3 owns that layout), no file yet, or any read failure.
+ */
+function nbPriorMonthText_(folder, spec, ym) {
+  if (!spec || spec.cast !== 'date') return null;
+  try {
+    var f = nbFirstFile_(folder, spec.table + '-' + ym + '.jsonl');
+    if (!f) return null;
+    var text = f.getBlob().getDataAsString();
+    return typeof text === 'string' ? text : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * NB-1. Pure: split a month file's text into its week windows (the file is
+ * the windows' non-empty chunks joined by newlines, ordered by
+ * spec.orderBy, whose first key is the date column). Boundaries are found by
+ * binary search on each line's date. Returns one string per window, or null
+ * when the text cannot be split with certainty -- the caller then fetches
+ * every window. A wrong split cannot do harm either way: a window is reused
+ * only when its MD5 matches Neon's.
+ */
+function nbSplitPriorWindows_(text, spec, bounds) {
+  if (typeof text !== 'string' || !spec || !bounds || bounds.length < 2) return null;
+  var lines = text === '' ? [] : text.split('\n');
+  var dateOf = function (i) {
+    var row = JSON.parse(lines[i]);
+    var v = row ? row[spec.dateCol] : null;
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error('no date on line ' + i);
+    return v;
+  };
+  try {
+    // The file must be in date order for the search to mean anything.
+    for (var k = 1; k < lines.length; k++) {
+      if (lines[k] === '') return null;
+    }
+    // First line index whose date is >= iso.
+    var firstAtOrAfter = function (iso) {
+      var lo = 0, hi = lines.length;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (dateOf(mid) < iso) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    };
+    if (lines.length && (dateOf(0) < bounds[0] || dateOf(lines.length - 1) >= bounds[bounds.length - 1])) return null;
+    var cuts = bounds.map(firstAtOrAfter);
+    var out = [];
+    for (var w = 0; w < bounds.length - 1; w++) out.push(lines.slice(cuts[w], cuts[w + 1]).join('\n'));
+    return out;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** NB-1: lowercase hex MD5 of a string's UTF-8 bytes (Postgres md5(text) on a UTF8 database). */
+function nbMd5Hex_(str) {
+  var cs = (Utilities.Charset && Utilities.Charset.UTF_8) ? Utilities.Charset.UTF_8 : undefined;
+  var bytes = cs ? Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, String(str), cs)
+    : Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, String(str));
+  var hex = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var v = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
+    hex += (v < 16 ? '0' : '') + v.toString(16);
+  }
+  return hex;
 }
 
 /** One-string aggregate fetch (never per-row JDBC iteration). */

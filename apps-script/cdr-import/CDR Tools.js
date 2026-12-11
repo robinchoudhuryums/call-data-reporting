@@ -62,7 +62,8 @@ function onOpen() {
   const neonSubMenu = ui.createMenu('🔁 Neon Mirror')
     .addItem('Install trigger',   'installNeonMirrorTrigger')
     .addItem('Uninstall trigger', 'uninstallNeonMirrorTrigger')
-    .addItem('Run now',           'runNeonMirrorNow');
+    .addItem('Run now',           'runNeonMirrorNow')
+    .addItem('Neon read volume (this project)', 'showNeonEgress');   // EG-1
 
   // C-3: the Call_Legs_* retention prune (DeleteOldSheets.js, Operator State
   // #43) -- the ~14-day window everything assumes rests on it.
