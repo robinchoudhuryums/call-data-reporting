@@ -105,11 +105,11 @@ test('getOrphanFixInit caches the init blob; a write busts it (Batch 1 item 6)',
   install();
   const first = h.call('getOrphanFixInit', null);
   assert.equal(first.rosterNames.indexOf('Zoe New'), -1);
-  assert.ok(h.state.cache.has('orphanFix:init:v1'), 'init blob cached after first read');
+  assert.ok(h.state.cache.has('orphanFix:init:v2'), 'init blob cached after first read');
 
   // A write busts the cache so a subsequent cold open recomputes.
   add({ name: 'Zoe New', department: 'Beta', extensions: '399' });
-  assert.equal(h.state.cache.has('orphanFix:init:v1'), false, 'write busts the init cache');
+  assert.equal(h.state.cache.has('orphanFix:init:v2'), false, 'write busts the init cache');
 
   const second = h.call('getOrphanFixInit', null);
   assert.ok(second.rosterNames.indexOf('Zoe New') !== -1, 'fresh read reflects the write');

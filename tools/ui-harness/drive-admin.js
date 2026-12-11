@@ -64,6 +64,17 @@ const MODALS = [
       record('DCA-6: the row says whose extension it is and how many direct calls went uncredited',
         d.found && /Direct line 101/.test(d.note) && /Anna Reyes/.test(d.note) && /7 direct calls not credited/.test(d.note), JSON.stringify(d));
       record('DCA-6: New Assignment is pre-filled with HER extension', d.found && d.exts === '101', JSON.stringify(d));
+      // OF-1: someone seen only on the sister company's queue (ext 782) is left
+      // off the list, and the note under the table says how many and why.
+      const sis = await page.evaluate(() => {
+        const el = document.getElementById('of-sister-note');
+        return { listed: /Uma Dialysis/.test(document.getElementById('of-orphans-tbody').textContent),
+                 shown: !!el && el.style.display !== 'none', text: el ? el.textContent : '' };
+      });
+      record('OF-1: a person seen only on the sister company\'s queue (ext 782) is not on the Outlier Fix list',
+        sis.listed === false, JSON.stringify(sis));
+      record('OF-1: the note says one person was left off, and names the queue',
+        sis.shown && /^1 person seen only on a sister company/.test(sis.text) && /: ext 782, UDC_A_Q_Main \(Universal Dialysis\)\.$/.test(sis.text), JSON.stringify(sis));
       // DCA-7: people on an extension NO roster lists are listed too, after
       // everyone else, each with a "Not an agent" button nobody else gets.
       const u = await page.evaluate(() => {
