@@ -484,8 +484,10 @@ async function md4Pass(browser, role) {
   }
 
   // F-b: the Daily view of By agent.
+  // TT-1: the admin's Team row opens the chart on Team total, so both roles pick By agent.
   if (role === 'admin') await click('#ins-brief .ins-brief-row[data-brief-key="agents"]');
-  else { await page.evaluate(() => { document.getElementById('ins-trend-fold').open = true; }); await page.waitForTimeout(800); await click('#ins-trend-scope .seg-btn[data-scope="agent"]'); }
+  else { await page.evaluate(() => { document.getElementById('ins-trend-fold').open = true; }); await page.waitForTimeout(800); }
+  await click('#ins-trend-scope .seg-btn[data-scope="agent"]');
   const before = await page.evaluate(() => {
     const d = document.querySelector('#ins-trend-view-toggle .seg-btn[data-view="daily"]');
     const t = document.getElementById('ins-trend-view-toggle');
@@ -1815,90 +1817,68 @@ const ROLES = ROLE_ARG ? [ROLE_ARG] : ALL_ROLES;
           if (await teamRow.count()) { await teamRow.click(); await page.waitForTimeout(400); }
         }
         // A row opens its section IN PLACE, under the row, and draws its chart.
-        const trendRow = page.locator('#ins-brief .ins-brief-row[data-brief-key="trend"]');
-        if (await trendRow.count()) {
-          await trendRow.click();
+        // TT-1 (owner 2026-12-11): there is no Trend row -- the Trends fold
+        // rides FIRST in the Team row, which opens the chart on Team total.
+        const teamRow2 = page.locator('#ins-brief .ins-brief-row[data-brief-key="agents"]');
+        if (await teamRow2.count()) {
+          await page.evaluate(function () {   // the viewer's last choice was By agent; the row must not follow it
+            const b = document.querySelector('#ins-trend-scope .seg-btn[data-scope="agent"]');
+            if (b && !b.classList.contains('active')) b.click();
+          });
+          await teamRow2.click();
           await page.waitForTimeout(900);
           const o = await page.evaluate(function () {
             const f = document.getElementById('ins-trend-fold');
-            const slot = document.getElementById('ins-brief-slot-trend');
-            const btn = document.querySelector('#ins-brief .ins-brief-row[data-brief-key="trend"]');
+            const a = document.getElementById('ins-agents-fold');
+            const slot = document.getElementById('ins-brief-slot-agents');
+            const btn = document.querySelector('#ins-brief .ins-brief-row[data-brief-key="agents"]');
+            const w = document.getElementById('ins-trend-wrap');
+            const ch = (window.Chart && Chart.getChart) ? Chart.getChart('ins-trend-chart') : null;
+            const sets = ch ? ch.data.datasets : [];
+            const scope = Array.from(document.querySelectorAll('#ins-trend-scope .seg-btn'))
+              .filter(function (b) { return b.classList.contains('active'); }).map(function (b) { return b.getAttribute('data-scope'); }).join(',');
             const cv = f && f.querySelector('canvas');
             // An earlier check leaves the trend on its Calendar view (a saved
             // pref), which hides the canvas -- either view drawn counts.
             const cal = document.getElementById('ins-trend-calendar');
             return { open: !!(f && f.open), inSlot: !!(slot && f && slot.contains(f)), slotShown: !!(slot && !slot.hidden),
+                     first: !!(f && a && (f.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING)),
+                     inFold: !!(w && f && f.contains(w)), wraps: document.querySelectorAll('#ins-trend-wrap').length,
+                     noTrendRow: !document.querySelector('#ins-brief [data-brief-key="trend"]'),
+                     scope: scope, agentLines: sets.filter(function (d) { return d._agent; }).length,
                      expanded: btn && btn.getAttribute('aria-expanded'), focus: document.activeElement === btn,
                      canvas: !!(cv && cv.offsetWidth > 0 && cv.offsetHeight > 0)
                        || !!(cal && cal.offsetHeight > 0 && cal.querySelectorAll('.ins-cal-drill').length > 0) };
           });
-          record('admin: Step 3 a brief row opens its section in place under the row (chart drawn, focus kept)',
-            o.open && o.inSlot && o.slotShown && o.expanded === 'true' && o.focus && o.canvas, JSON.stringify(o));
-          await trendRow.click();
+          record('admin: TT-1 no Trend row; the Team row opens the Trends fold first, in place, on Team total (chart drawn, focus kept)',
+            o.noTrendRow && o.open && o.inSlot && o.slotShown && o.first && o.inFold && o.wraps === 1 && o.scope === 'team'
+              && o.agentLines === 0 && o.expanded === 'true' && o.focus && o.canvas, JSON.stringify(o));
+          await page.evaluate(function () { document.querySelector('#ins-trend-scope .seg-btn[data-scope="agent"]').click(); });
+          await page.waitForTimeout(700);
+          const byAgent = await page.evaluate(function () {
+            const ch = (window.Chart && Chart.getChart) ? Chart.getChart('ins-trend-chart') : null;
+            return ch ? ch.data.datasets.filter(function (d) { return d._agent; }).length : 0;
+          });
+          await teamRow2.click();
           await page.waitForTimeout(400);
           const c = await page.evaluate(function () {
-            const slot = document.getElementById('ins-brief-slot-trend');
-            const btn = document.querySelector('#ins-brief .ins-brief-row[data-brief-key="trend"]');
+            const slot = document.getElementById('ins-brief-slot-agents');
+            const btn = document.querySelector('#ins-brief .ins-brief-row[data-brief-key="agents"]');
             return { hidden: !!(slot && slot.hidden), expanded: btn && btn.getAttribute('aria-expanded') };
           });
           record('admin: Step 3 a second click collapses it', c.hidden && c.expanded === 'false', JSON.stringify(c));
+          await teamRow2.click();
+          await page.waitForTimeout(900);
+          const back = await page.evaluate(function () {
+            return Array.from(document.querySelectorAll('#ins-trend-scope .seg-btn'))
+              .filter(function (b) { return b.classList.contains('active'); }).map(function (b) { return b.getAttribute('data-scope'); }).join(',');
+          });
+          record('admin: TT-1 the switch still draws By agent inside the Team row, and a reopened row is back on Team total',
+            byAgent >= 2 && back === 'team', JSON.stringify({ byAgent: byAgent, back: back }));
+          await teamRow2.click();
+          await page.waitForTimeout(400);
         } else {
-          record('admin: Step 3 a brief row opens its section in place under the row (chart drawn, focus kept)', false, 'no trend row');
-        }
-        // MD3 (owner 2026-11-20): ONE trend chart. The Team row shows it By
-        // agent (above the gap bars), the Trend row as the Team total; with
-        // both open it sits in the row opened last and the other offers it
-        // back; a row that closes hands it over. Both rows end closed.
-        {
-          const md3 = function () {
-            return page.evaluate(function () {
-              const vis = function (el) { return !!el && el.offsetParent !== null && getComputedStyle(el).display !== 'none'; };
-              const w = document.getElementById('ins-trend-wrap');
-              const ch = (window.Chart && Chart.getChart) ? Chart.getChart('ins-trend-chart') : null;
-              const sets = ch ? ch.data.datasets : [];
-              const scope = Array.from(document.querySelectorAll('#ins-trend-scope .seg-btn'))
-                .filter(function (b) { return b.classList.contains('active'); }).map(function (b) { return b.getAttribute('data-scope'); }).join(',');
-              return {
-                host: (w && w.parentNode && w.parentNode.id) || '', wraps: document.querySelectorAll('#ins-trend-wrap').length,
-                width: ch ? ch.width : 0, agentLines: sets.filter(function (d) { return d._agent; }).length,
-                ref: sets.filter(function (d) { return d._ref; }).length, scope: scope,
-                awayAgents: vis(document.getElementById('ins-trend-away-agents')), awayTrend: vis(document.getElementById('ins-trend-away-trend')),
-                monthly: vis(document.getElementById('ins-trend-view-toggle')), render: vis(document.getElementById('ins-trend-render-toggle')),
-                basis: !!document.getElementById('ins-cards-chart-mode'),
-                gapAboveChart: !!(w && document.getElementById('ins-cards-chart')
-                  && (w.compareDocumentPosition(document.getElementById('ins-cards-chart')) & Node.DOCUMENT_POSITION_FOLLOWING)),
-              };
-            });
-          };
-          const rowClick = async function (key) {
-            await page.evaluate(function (k) {
-              const b = document.querySelector('#ins-brief .ins-brief-row[data-brief-key="' + k + '"]');
-              if (b) b.click();
-            }, key);
-            await page.waitForTimeout(900);
-          };
-          await rowClick('agents');
-          const t1 = await md3();
-          record('admin: MD3 the Team row opens the trend chart By agent, above the gap bars (agent lines + a dashed team reference, monthly only)',
-            t1.wraps === 1 && t1.host === 'ins-trend-host-agents' && t1.scope === 'agent' && t1.width > 0 && t1.agentLines >= 2
-              && t1.ref === 1 && !t1.monthly && !t1.render && !t1.basis && t1.gapAboveChart && !t1.awayAgents,
-            JSON.stringify(t1));
-          await rowClick('trend');
-          const t2 = await md3();
-          record('admin: MD3 the Trend row takes the chart as the Team total; the Team row says where it went and offers it back',
-            t2.host === 'ins-trend-host-trend' && t2.scope === 'team' && t2.width > 0 && t2.agentLines === 0 && t2.ref === 0
-              && t2.render && t2.awayAgents && !t2.awayTrend,
-            JSON.stringify(t2));
-          await page.evaluate(function () { const b = document.querySelector('[data-trend-claim="agents"]'); if (b) b.click(); });
-          await page.waitForTimeout(700);
-          const t3 = await md3();
-          record('admin: MD3 "Show it here, by agent" brings the chart back to the Team row',
-            t3.host === 'ins-trend-host-agents' && t3.scope === 'agent' && t3.agentLines >= 2 && t3.awayTrend && !t3.awayAgents, JSON.stringify(t3));
-          await rowClick('agents');   // closes Team while it holds the chart; Trend is still open
-          const t4 = await md3();
-          record('admin: MD3 closing the row that holds the chart hands it to the other open row',
-            t4.host === 'ins-trend-host-trend' && t4.scope === 'team' && t4.width > 0 && !t4.awayTrend, JSON.stringify(t4));
-          await rowClick('trend');
+          record('admin: TT-1 no Trend row; the Team row opens the Trends fold first, in place, on Team total (chart drawn, focus kept)', false, 'no Team row');
         }
         // The brief follows the page's dates even with the bottom region
         // COLLAPSED (it used to freeze on the old window until reopened).
@@ -1992,11 +1972,11 @@ const ROLES = ROLE_ARG ? [ROLE_ARG] : ALL_ROLES;
               const w = document.getElementById('ins-trend-wrap');
               const ch = (window.Chart && Chart.getChart) ? Chart.getChart('ins-trend-chart') : null;
               const sets = ch ? ch.data.datasets : [];
-              return { host: (w && w.parentNode && w.parentNode.id) || '', width: ch ? ch.width : 0,
+              const tf = document.getElementById('ins-trend-fold');
+              return { host: (w && tf && tf.contains(w)) ? 'ins-trend-fold' : '', width: ch ? ch.width : 0,
                 agentLines: sets.filter(function (d) { return d._agent; }).length, ref: sets.filter(function (d) { return d._ref; }).length,
                 sw: vis(document.getElementById('ins-trend-scope')), basis: !!document.getElementById('ins-cards-chart-mode'),
-                hostAgentsEmpty: !document.getElementById('ins-trend-host-agents').firstElementChild,
-                away: vis(document.getElementById('ins-trend-away-agents')) || vis(document.getElementById('ins-trend-away-trend')),
+                hostAgentsEmpty: !document.querySelector('#ins-agents-fold #ins-trend-wrap'),
                 cal: vis(document.getElementById('ins-trend-calendar')),
                 header: ((document.getElementById('ins-trend-header') || {}).textContent || '') };
             });
@@ -2014,8 +1994,8 @@ const ROLES = ROLE_ARG ? [ROLE_ARG] : ALL_ROLES;
           // picks one): By agent always draws the lines, and Team total must
           // come back exactly as it was left.
           record(role + ': MD3 the Trends fold holds the one chart; the switch draws By agent (agent lines + the team reference) and back; the Agents fold has no Trend basis',
-            m1.host === 'ins-trend-host-trend' && m1.sw && (m1.width > 0 || m1.cal) && m1.agentLines === 0 && m1.hostAgentsEmpty && !m1.away && !m1.basis
-              && m2.agentLines >= 2 && m2.ref === 1 && m2.width > 0 && !m2.cal && /by agent/.test(m2.header) && m2.host === 'ins-trend-host-trend'
+            m1.host === 'ins-trend-fold' && m1.sw && (m1.width > 0 || m1.cal) && m1.agentLines === 0 && m1.hostAgentsEmpty && !m1.basis
+              && m2.agentLines >= 2 && m2.ref === 1 && m2.width > 0 && !m2.cal && /by agent/.test(m2.header) && m2.host === 'ins-trend-fold'
               && m3.agentLines === 0 && m3.header === m1.header && m3.cal === m1.cal && (m3.width > 0) === (m1.width > 0),
             JSON.stringify({ m1: m1, m2: m2, m3: m3 }));
           if (!wasOpen) await page.evaluate(function () { document.getElementById('ins-trend-fold').open = false; });

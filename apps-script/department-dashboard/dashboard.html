@@ -1221,15 +1221,6 @@
             <span class="ins-fold-head" id="ins-agents-fold-head"></span>
           </summary>
           <div class="ins-fold-body">
-        <!-- MD3 (owner 2026-11-20): the ONE trend chart (#ins-trend-wrap, at
-             home in the Trends fold) is shown HERE, on "By agent", while the
-             brief's Team row holds it (insTrendClaim_). Empty for a viewer
-             with no brief -- the chart then stays in the Trends fold. -->
-        <div id="ins-trend-host-agents" class="ins-trend-host"></div>
-        <p id="ins-trend-away-agents" class="ins-trend-away" hidden>
-          The trend chart is open in the Trend section, on Team total.
-          <button type="button" class="link-btn" data-trend-claim="agents">Show it here, by agent</button>
-        </p>
         <h3 class="al-section-title">Per-agent comparison (vs prior period)</h3>
         <div class="ir-cards-toolbar" id="ins-cards-toolbar">
           <label class="ir-sort-control">
@@ -1511,14 +1502,9 @@
             <span class="ins-fold-head" id="ins-trend-fold-head">12-month team trend</span>
           </summary>
           <div class="ins-fold-body">
-        <!-- MD3: the chart's HOME. In the brief accordion the Team row can
-             take it (see #ins-trend-host-agents); the note then says where
-             it went and offers it back. -->
-        <p id="ins-trend-away-trend" class="ins-trend-away" hidden>
-          The trend chart is open in the Team section, by agent.
-          <button type="button" class="link-btn" data-trend-claim="trend">Show it here, as the team total</button>
-        </p>
-        <div id="ins-trend-host-trend" class="ins-trend-host">
+        <!-- MD3: the ONE trend chart. TT-1 (owner 2026-12-11): it never leaves
+             this fold -- in the admin brief the whole fold rides in the Team
+             row, ahead of the agent cards. -->
         <div class="ir-chart-wrap" id="ins-trend-wrap">
           <div class="ins-trend-headrow">
             <div class="ir-chart-header" id="ins-trend-header">12-month team trend</div>
@@ -1592,7 +1578,6 @@
                Chart.js). Populated by insRenderTrendCalendar_. -->
           <div id="ins-trend-calendar" class="ins-trend-calendar" style="display:none;"></div>
         </div>
-        </div><!-- /#ins-trend-host-trend -->
           </div>
         </details>
         <!-- /Trends fold -->

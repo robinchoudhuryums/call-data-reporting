@@ -13,7 +13,8 @@
 //   - trend: the latest WHOLE month vs the average of the 3 before it -- red
 //     at 12+ points down, amber 8 to 12 down, green 8+ up;
 //   - callbacks: always grey (no standard yet); team detail rides the Team
-//     row with the agents since BR-4;
+//     row with the agents since BR-4, and the trend since TT-1 -- where the
+//     two disagree the TREND's verdict leads and sets the row's tier;
 //   - ranking: red, amber, green, grey; ties in the fixed section order.
 // The client rules are PURE functions lifted out of script-8-insights.html
 // (the date-presets.test.js technique); the queue-wait verdict is server-side
@@ -89,8 +90,8 @@ test('queue health (owner 2026-10-28): 1 to 3 violation days is a lighter green,
   assert.equal(queueV({ perQueue: [q('A_Q_A', 3, 2), q('A_Q_B', 3, 5)] }, 4).tier, 'amber', 'judged by the worst queue');
   assert.equal(queueV({ perQueue: [q('A_Q_A', 3, 2)].map((x) => Object.assign(x, { wait: { flagged: true, ratio: 1.6, avgAnswerSec: 40, ownMedianSec: 25 } })) }, 4).tier,
     'amber', 'a slow queue stays amber whatever its violation days');
-  assert.deepEqual(rank([{ key: 'trend', tier: 'green' }, { key: 'queue', tier: 'fade' }, { key: 'agents', tier: 'amber' }]).map((r) => r.key),
-    ['agents', 'queue', 'trend'], 'fade ranks between amber and green');
+  assert.deepEqual(rank([{ key: 'callbacks', tier: 'green' }, { key: 'queue', tier: 'fade' }, { key: 'agents', tier: 'amber' }]).map((r) => r.key),
+    ['agents', 'queue', 'callbacks'], 'fade ranks between amber and green');
 });
 
 test('queue health: 4.00% is red, 4+ violation days or a slow queue is amber, else green', function () {
@@ -204,10 +205,10 @@ test('trend shading: neutral within 2 points, full colour at 15', function () {
 
 test('ranking: red, amber, green, grey; ties in the fixed section order', function () {
   const out = rank([
-    { key: 'trend', tier: 'grey' }, { key: 'outbound', tier: 'grey' }, { key: 'agents', tier: 'amber' },
+    { key: 'outbound', tier: 'grey' }, { key: 'agents', tier: 'amber' },
     { key: 'queue', tier: 'amber' }, { key: 'callbacks', tier: 'grey' }, { key: 'x', tier: 'red' },
   ]).map(function (r) { return r.key; });
-  assert.deepEqual(out, ['x', 'queue', 'agents', 'outbound', 'callbacks', 'trend']);
+  assert.deepEqual(out, ['x', 'queue', 'agents', 'outbound', 'callbacks']);
 });
 
 test('BR-4: one Team row -- the agents verdict, then talk time per call; it mounts the agent cards, then the team detail', function () {
@@ -218,9 +219,42 @@ test('BR-4: one Team row -- the agents verdict, then talk time per call; it moun
   assert.equal(teamText('Ann (behind)', {}), 'Ann (behind)');
   const src = fs.readFileSync(path.join(DIR, F), 'utf8');
   const tgt = src.slice(src.indexOf('var INS_BRIEF_TARGET_ = {'), src.indexOf('};', src.indexOf('var INS_BRIEF_TARGET_ = {')));
-  assert.match(tgt, /agents:\s*\{\s*ids:\s*\['ins-agents-fold',\s*'ins-team-detail'\],\s*label:\s*'Team'\s*\}/);
+  // TT-1 put the Trends fold ahead of them (brief-accordion.test.js pins it).
+  assert.match(tgt, /agents:\s*\{\s*ids:\s*\['ins-trend-fold',\s*'ins-agents-fold',\s*'ins-team-detail'\],\s*label:\s*'Team'\s*\}/);
   assert.doesNotMatch(tgt, /\bdetail:/, 'no separate Team detail row');
   assert.doesNotMatch(src, /key:\s*'detail'/, 'the brief builds no detail row');
+});
+
+test('TT-1: the Team row carries the trend, and where trend and agents disagree the TREND wins', function () {
+  const src = fs.readFileSync(path.join(DIR, F), 'utf8');
+  const body = function (name) {
+    const start = src.indexOf('function ' + name + '(');
+    let depth = 0, i = src.indexOf('{', start);
+    for (; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) break; }
+    return src.slice(start, i + 1);
+  };
+  // eslint-disable-next-line no-new-func
+  const row = new Function(body('insBriefTeamText_') + '\nreturn (' + body('insBriefTeamRow_') + ');')();
+  const ts = { att: { val: 181, formatted: '0:03:01' } };
+  const tr = function (tier, change) { return { tier: tier, change: change, text: 'Nov answer rate 80.0%, ' + Math.abs(change) + ' pts ' + (change < 0 ? 'below' : 'above') + ' its prior 3-month average' }; };
+  const behind = { tier: 'amber', text: 'Ann (behind)' };
+  const nobody = { tier: 'green', text: 'Nobody is behind the team average' };
+  // A judged trend leads and sets the tier -- including over an amber agents verdict.
+  let r = row(behind, tr('green', 9), ts);
+  assert.equal(r.tier, 'green', 'a green trend wins over someone behind');
+  assert.equal(r.text, 'Nov answer rate 80.0%, 9 pts above its prior 3-month average · Ann (behind) · talk time 0:03:01 per call');
+  assert.equal(row(nobody, tr('red', -13), ts).tier, 'red', 'a red trend wins over nobody behind');
+  assert.equal(row(nobody, tr('amber', -9), {}).text.indexOf('Nov answer rate'), 0, 'the trend leads the text');
+  // No trend signal: the agents verdict leads and sets it; a judged in-band trend follows.
+  r = row(behind, tr('grey', -2), ts);
+  assert.equal(r.tier, 'amber');
+  assert.equal(r.text, 'Ann (behind) · Nov answer rate 80.0%, 2 pts below its prior 3-month average · talk time 0:03:01 per call');
+  r = row(nobody, { tier: 'grey', change: null, text: 'Not enough whole months to judge the trend' }, ts);
+  assert.equal(r.tier, 'green');
+  assert.equal(r.text, 'Nobody is behind the team average · talk time 0:03:01 per call', 'a trend too short to judge says nothing here');
+  assert.equal(row({ tier: 'grey', text: 'Too few agents with enough calls to compare' }, tr('grey', 1), {}).tier, 'grey');
+  // The render builds the row from it.
+  assert.match(body('insRenderBrief_'), /var teamV = insBriefTeamRow_\(agentsV, trendV, ts\);[\s\S]*?\{ key: 'agents', tier: teamV\.tier, text: teamV\.text \}/);
 });
 
 test('--caution (the brief amber) is defined at every site --stale is, with the same values', function () {

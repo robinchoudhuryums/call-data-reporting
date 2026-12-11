@@ -143,22 +143,18 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
   DELETED by MD4 (F-c), with the Absolute renderer and the A/B Basis row. A
   prefs blob saved on the old Trend basis carries over as By agent with its
   metric (PURE `insTrendPrefsFrom_`). **Where the chart sits:**
-  `#ins-trend-wrap` is ONE element whose home is the Trends fold
-  (`#ins-trend-host-trend`). In the brief accordion the row a viewer OPENS
-  takes it (`insTrendClaim_`, from `insBriefToggle_`): the Team row shows it
-  By agent in `#ins-trend-host-agents`, above the gap bars and the team
-  detail; the Trend row shows it as the Team total. With both rows open it
-  sits in the one opened last and the other shows a one-line note offering
-  it back (`.ins-trend-away`, `data-trend-claim`); a row that closes while
-  holding it hands it to the other row if that one is open (PURE
-  `insTrendRowTaker_`). A claim sets the scope but never SAVES it -- the
-  saved scope belongs to the switch. With no brief (a manager, View-as)
-  `insRenderBrief_` sends the chart home and it never leaves the Trends
-  fold. Two traps: a moved canvas is REDRAWN (`insDrawTrendChart_`), never
-  resized; and every draw-on-open gate asks about the fold HOLDING the chart
-  (`insTrendChartOpen_` / `insTrendHostFold_`), never `insFoldOpen_('trend')`
-  by name. Pinned by `brief-accordion.test.js` (the MD3 block) and
-  `drive-smoke.js` (both roles). **The donut shows TRUE dept shares
+  `#ins-trend-wrap` is ONE element and it never leaves the Trends fold
+  (TT-1, owner 2026-12-11 -- MD3's two-row hand-off, with its second host in
+  the Agents fold and its "show it here" notes, went with the brief's Trend
+  row). In the brief accordion the whole Trends fold rides FIRST in the Team
+  row, and opening that row sets the scope to Team total (`insBriefToggle_`,
+  before the sections open so the draw-on-open draws it); setting it never
+  SAVES it -- the saved scope belongs to the switch. With no brief (a
+  manager, View-as) the fold sits at home and `insRenderBrief_` restores the
+  viewer's saved scope. Trap: every draw-on-open gate asks about the fold
+  HOLDING the chart (`insTrendChartOpen_` / `insTrendHostFold_`), never
+  `insFoldOpen_('trend')` by name. Pinned by `brief-accordion.test.js` (the
+  MD3 / TT-1 blocks) and `drive-smoke.js` (both roles). **The donut shows TRUE dept shares
   (R11-E6):** slices divide by `meta.answeredDeptTotal` (the whole dept's
   answered, all active roster agents, current window) and the unselected
   agents fold into a muted "Other agents" slice, so an agent's share is
@@ -3202,9 +3198,17 @@ stay pinned by INV-39, INV-53 and INV-06.
   there never sees a click in a section the brief is holding -- the agent
   card's "open Individual Report" link did nothing for the admin until it
   moved to the document (`insInSection_` keeps it to Insights' own markup;
-  `brief-accordion.test.js` fails on a `page.addEventListener`). **MD3:** the Team row also takes the ONE trend chart and
-  shows it By agent, above the gap bars; the Trend row shows it as the Team
-  total (see the MD3 paragraph in the Insights bullet above).
+  `brief-accordion.test.js` fails on a `page.addEventListener`). **TT-1
+  (owner 2026-12-11): there is no Trend row -- it is folded into the Team
+  row.** The row mounts the Trends fold, then the agent cards, then the team
+  detail, and its text and tier come from PURE `insBriefTeamRow_`: where the
+  team TREND and the agents verdict disagree, the TREND wins -- a judged
+  trend (red / amber / green, `insBriefTrend_`'s 12 / 8-point bands) leads
+  the text and sets the tier; with no trend signal (grey) the agents verdict
+  leads and sets it, a trend judged inside the bands follows it, and one too
+  short to judge is left out. Talk time per call ends the text either way
+  (`insBriefTeamText_`). So the brief counts the Team row once in "N things
+  need a look", where two rows used to count separately.
   The queue-wait verdict is server-side
   (`queueHealth.perQueue[].wait`, InsightsReport.gs). Each tier renders as an
   ICON (Step 1, owner 2026-10-16: `insBriefTierIconHtml_` -- green thumbs-up,
