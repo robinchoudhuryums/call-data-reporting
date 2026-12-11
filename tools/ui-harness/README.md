@@ -228,6 +228,8 @@ bite-checking a manager assertion, rebuild the manager site AFTER the mutation.
   (DCA-7: two people on an extension no roster lists sit after the others,
   only they offer "Not an agent", and one click sends that one name, drops
   the row and keeps it restorable)
+  (OF-1: a person seen only on the sister company's queue, ext 782, is not
+  on the list, and the note under it says one was left off and names the queue)
   eleven **modals** (Alerts, Outlier Fix, Dept Config --
   DCD-1: the "default" note, the Save-all-defaults bar from the real init, its
   confirm and the one no-argument request --

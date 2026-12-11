@@ -62,6 +62,7 @@
  *       rosterNames: [...],   // sorted union across all depts
  *       aliases:     [...],   // current Agent Alias Overrides rows
  *       log:         [...],   // last 20 Orphan Fix Log rows
+ *       sisterHidden: { count, queues: [{ ext, label }] },   // OF-1
  *       spreadsheetUrl: string }
  *   addAgentAlias({ oldName, canonicalName, notes? }) -> { added: 1 }
  *   removeAgentAlias({ oldName }) -> { removed: N }
@@ -91,7 +92,9 @@ const ORPHAN_FIX_MAX_NAME_LENGTH = 200;
 // busts it via bustOrphanFixCache_() (and the client updates in place per
 // item 5a, so the bust only matters for the NEXT cold open). Admin-only
 // surface, so the shared script cache is safe (no per-viewer personalization).
-const ORPHAN_FIX_INIT_CACHE_KEY = 'orphanFix:init:v1';
+// v2 (OF-1, owner 2026-12-11): people seen only on a sister company's queue
+// (ORPHAN_SISTER_QUEUE_EXTS_) are left off the list.
+const ORPHAN_FIX_INIT_CACHE_KEY = 'orphanFix:init:v2';
 
 function getOrphanFixInit() {
   assertAdmin_();
@@ -107,8 +110,12 @@ function getOrphanFixInit() {
   // orphan fold-in and the "list was cut" note.
   let healthRows = null;
   try { healthRows = orphanReadDirectHealthRows_(); } catch (eHealth) { healthRows = null; }
+  const stats = {};
   const init = {
-    orphans:        computeOrphans_({ rosterNames: rosterNames, directHealthRows: healthRows }),
+    orphans:        computeOrphans_({ rosterNames: rosterNames, directHealthRows: healthRows, stats: stats }),
+    // OF-1: how many were left off as sister-company staff, and which queues
+    // that means, so the modal can say so rather than hide them silently.
+    sisterHidden:   { count: stats.sisterHidden || 0, queues: orphanSisterQueueLabels_() },
     ignored:        readOrphanIgnore_(),
     directCut:      healthRows ? orphanDirectCut_(healthRows) : null,
     rosterNames:    rosterNames,
@@ -572,6 +579,22 @@ function addOrphanToRoster(req) {
  */
 const ORPHAN_LOOKBACK_DAYS = 180;
 
+// OF-1 (owner 2026-12-11): queue extensions that belong to a SISTER company.
+// Its staff are rung through these queues, so they reach DQE Historical Data,
+// but they are on no Universal Med Supply roster and never will be -- listing
+// them buried the real outliers. A name is left off only when EVERY queue
+// extension its rows carry is one of these; anyone also seen on one of our
+// queues is still listed. Key = the extension as DQE col D holds it.
+const ORPHAN_SISTER_QUEUE_EXTS_ = Object.freeze({
+  '782': 'UDC_A_Q_Main (Universal Dialysis)',
+});
+
+function orphanSisterQueueLabels_() {
+  return Object.keys(ORPHAN_SISTER_QUEUE_EXTS_).map(function (ext) {
+    return { ext: ext, label: ORPHAN_SISTER_QUEUE_EXTS_[ext] };
+  });
+}
+
 function computeOrphans_(opts) {
   // DATA-6 (broad-scan 2026-09-23, Batch 9): a caller that has ALREADY loaded
   // every dept's roster (the Overview, on each cache miss) passes the names in
@@ -592,12 +615,18 @@ function computeOrphans_(opts) {
     if (rosterSet[agent]) return;
     let e = byName[agent];
     if (!e) {
-      e = { rows: 0, lastSeen: '', exts: {} };
+      e = { rows: 0, lastSeen: '', exts: {}, sister: false, ours: false };
       byName[agent] = e;
     }
     e.rows++;
     if (dateIso > e.lastSeen) e.lastSeen = dateIso;
     const exts = parseExtensions_(extCell);
+    // OF-1: over EVERY extension, not just the three kept as a sample. A row
+    // with no extension counts for neither side.
+    for (let k = 0; k < exts.length; k++) {
+      if (Object.prototype.hasOwnProperty.call(ORPHAN_SISTER_QUEUE_EXTS_, exts[k])) e.sister = true;
+      else e.ours = true;
+    }
     for (let j = 0; j < exts.length && Object.keys(e.exts).length < 3; j++) {
       e.exts[exts[j]] = true;
     }
@@ -657,6 +686,14 @@ function computeOrphans_(opts) {
     }
   };
   if (!usedNeon) scanSheet();
+  // OF-1: leave off anyone seen ONLY on a sister company's queue.
+  const sisterOnly = {};
+  Object.keys(byName).forEach(function (name) {
+    if (byName[name].sister && !byName[name].ours) {
+      sisterOnly[name] = true;
+      delete byName[name];
+    }
+  });
   // DCA-6 (owner 2026-11-11): people 8x8 names on a ROSTER extension who are
   // on no roster -- the new hire on a former employee's extension. Their
   // direct calls are credited to no one, and someone who takes no QUEUE calls
@@ -677,6 +714,10 @@ function computeOrphans_(opts) {
     direct.forEach(function (d) {
       if (rosterSet[d.name] || aliased[d.name]) return;   // since fixed: rostered, or mapped to a roster name
       if (!d.listedFor && ignored[d.name]) return;
+      // OF-1: sister-company staff on an extension no roster lists stay off
+      // too. One on an extension OUR roster lists is still listed -- that
+      // touches our own people's direct-call credit.
+      if (!d.listedFor && sisterOnly[d.name]) return;
       if (/^A_Q_/.test(d.name) || d.name === 'Backup CSR') return;
       let e = byName[d.name];
       if (!e) e = byName[d.name] = { rows: 0, lastSeen: '', exts: {} };
@@ -687,6 +728,9 @@ function computeOrphans_(opts) {
     });
   } catch (eDirect) {
     Logger.log('computeOrphans_: direct-line (DCA-6) read failed: ' + (eDirect && eDirect.message ? eDirect.message : eDirect));
+  }
+  if (opts && opts.stats) {
+    opts.stats.sisterHidden = Object.keys(sisterOnly).filter(function (n) { return !byName[n]; }).length;
   }
   // DCA-7: a person known ONLY from an unlisted extension sorts after
   // everyone else -- there can be many, and they must not bury the rest.
