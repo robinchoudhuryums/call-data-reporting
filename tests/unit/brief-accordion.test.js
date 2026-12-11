@@ -420,79 +420,68 @@ test('IC-3: a brief row slides open AND shut on a user toggle; a rebuild and red
 // ---- MD3 (owner 2026-11-20): ONE trend chart, "Team total / By agent" ------
 //
 // THE RULE: the Agents fold's per-agent "Trend" basis and the Trends fold's
-// team line are ONE chart (#ins-trend-wrap) with a scope switch. In the brief
-// accordion the row a viewer opens takes the chart -- Team shows it By agent,
-// Trend shows it as the Team total -- and with no brief it stays in the Trends
-// fold. The pure rules are driven here; the moves are RENDERED by drive-smoke.
+// team line are ONE chart (#ins-trend-wrap) with a scope switch. TT-1 (owner
+// 2026-12-11): the brief's Trend row is folded into the Team row, so the chart
+// never moves -- the whole Trends fold rides FIRST in the Team row, which
+// opens it on Team total; with no brief the fold sits at home. The pure rules
+// are driven here; the layout is RENDERED by drive-smoke.
 
 const lift = function (name) {
   // eslint-disable-next-line no-new-func
   return new Function('return (' + extractFn(S8, name) + ');')();
 };
 
-test('MD3: the row a viewer opens takes the chart; a closing row hands it to the other only if that one is open', function () {
-  const taker = lift('insTrendRowTaker_');
-  assert.equal(taker('agents', true, 'trend', false), 'agents', 'opening Team takes it');
-  assert.equal(taker('trend', true, 'agents', true), 'trend', 'opening Trend takes it, even from an open Team row');
-  assert.equal(taker('agents', false, 'agents', true), 'trend', 'Team closes while holding it and Trend is open: Trend gets it');
-  assert.equal(taker('trend', false, 'trend', true), 'agents', 'and the other way round');
-  assert.equal(taker('agents', false, 'agents', false), null, 'nobody is open to take it: it stays where it is');
-  assert.equal(taker('agents', false, 'trend', true), null, 'a row that does not hold the chart closes without moving it');
-  const scope = lift('insTrendScopeForRow_');
-  assert.equal(scope('agents'), 'agent', 'the Team row opens on By agent');
-  assert.equal(scope('trend'), 'team', 'the Trend row opens on Team total');
-  const tog = extractFn(S8, 'insBriefToggle_');
-  assert.ok(tog.indexOf('insTrendOnRowToggle_(key, INS_BRIEF_OPEN_[key])') < tog.indexOf('insBriefApply_(key, true)'),
-    'the chart is claimed before the row opens, so the section\'s draw-on-open finds it in place');
-  assert.match(tog, /if \(key === 'agents' \|\| key === 'trend'\)/, 'only the two rows that share the chart');
-  // A claim sets the scope and redraws; it never writes the saved scope.
-  const claim = extractFn(S8, 'insTrendClaim_');
-  assert.match(claim, /insTrendScope = insTrendScopeForRow_\(owner\);/);
-  assert.match(claim, /insDrawTrendChart_\(insLastData\)/, 'a moved canvas is redrawn, not resized');
-  assert.ok(!/insSavePrefs_/.test(claim), 'the saved scope belongs to the switch');
-  assert.match(S8, /insTrendScope = next;\s*insTrendScopePref_ = next;\s*insSavePrefs_\(\);/, 'a click on the switch is saved');
-  assert.ok(!/insTrendScopePref_/.test(claim), 'a row never changes the saved scope');
-  assert.match(extractFn(S8, 'insSavePrefs_'), /trendScope: insTrendScopePref_,/,
-    'any later prefs save (a sort change, say) writes the CHOSEN scope, not the one a row put on screen');
+test('TT-1: no Trend row -- the Team row mounts the Trends fold FIRST, then the agent cards, then the team detail', function () {
+  const target = S8.slice(S8.indexOf('var INS_BRIEF_TARGET_ = {'), S8.indexOf('};', S8.indexOf('var INS_BRIEF_TARGET_ = {')));
+  assert.match(target, /agents:\s*\{ ids: \['ins-trend-fold', 'ins-agents-fold', 'ins-team-detail'\], label: 'Team' \}/);
+  assert.ok(!/\btrend:/.test(target), 'no Trend row target');
+  assert.ok(!/key: 'trend'/.test(extractFn(S8, 'insRenderBrief_')), 'no Trend row is built');
+  assert.ok(!/trend:/.test(extractFn(S8, 'insBriefRank_')), 'and none is ranked');
+  // The two-row hand-off went with it: no second host, no notes, no claims.
+  ['insTrendClaim_', 'insTrendMoveTo_', 'insTrendOwner_', 'insTrendAwaySync_', 'insTrendRowTaker_',
+    'insTrendOnRowToggle_', 'insTrendScopeForRow_', 'INS_TREND_HOSTS_'].forEach(function (n) {
+    assert.ok(S8.indexOf(n) === -1, n + ' is gone');
+  });
+  ['ins-trend-host-agents', 'ins-trend-host-trend', 'ins-trend-away', 'data-trend-claim'].forEach(function (n) {
+    assert.ok(HTML.indexOf(n) === -1 && S8.indexOf(n) === -1 && CSS.indexOf(n) === -1, n + ' is gone from the markup, client and CSS');
+  });
 });
 
-test('MD3: with no brief the chart goes home to the Trends fold; the notes show only in the accordion', function () {
+test('TT-1: the Team row opens the chart on Team total, and never writes the saved scope', function () {
+  const tog = extractFn(S8, 'insBriefToggle_');
+  assert.match(tog, /if \(key === 'agents' && INS_BRIEF_OPEN_\[key\]\) insTrendScope = 'team';/);
+  assert.ok(tog.indexOf("insTrendScope = 'team'") < tog.indexOf('insBriefApply_(key, true)'),
+    'set before the sections open, so the fold\'s draw-on-open draws Team total');
+  assert.ok(!/insTrendScopePref_|insSavePrefs_/.test(tog), 'a row never changes the saved scope');
+  assert.match(S8, /insTrendScope = next;\s*insTrendScopePref_ = next;\s*insSavePrefs_\(\);/, 'a click on the switch is saved');
+  assert.match(extractFn(S8, 'insSavePrefs_'), /trendScope: insTrendScopePref_,/,
+    'any later prefs save (a sort change, say) writes the CHOSEN scope, not the one the row put on screen');
+});
+
+test('MD3: with no brief the viewer\'s own scope comes back; the draw-on-open gate follows the fold holding the chart', function () {
   const r = extractFn(S8, 'insRenderBrief_');
   const gone = r.slice(r.indexOf('if (!insBriefActive_()'), r.indexOf("box.style.display = 'none'"));
-  assert.match(gone, /insTrendMoveTo_\('trend'\);/, 'a manager / View-as never has the chart in the Agents fold');
-  assert.match(gone, /insTrendScope = insTrendScopePref_;/, 'and sees the scope the viewer chose, not the one a row left');
-  // The notes follow every mount and unmount (Print unmounts and remounts on its own).
-  assert.match(extractFn(S8, 'insBriefMountAll_'), /insTrendAwaySync_\(\);/);
-  assert.match(extractFn(S8, 'insBriefUnmountAll_'), /insTrendAwaySync_\(\);/);
-  assert.match(extractFn(S8, 'insTrendAwaySync_'), /note\.hidden = !\(k !== owner && fold && insBriefMounted_\(fold\)\);/);
-  // The draw-on-open gate follows the fold HOLDING the chart.
+  assert.match(gone, /insTrendScope = insTrendScopePref_;/, 'a manager / View-as sees the scope the viewer chose, not the one the row left');
   assert.match(extractFn(S8, 'insTrendChartOpen_'), /insFoldOpen_\(\(f && f\.getAttribute\('data-fold'\)\) \|\| 'trend'\)/);
-  assert.ok(!/insFoldOpen_\('trend'\)/.test(S8), 'no draw gate still asks about the Trends fold by name');
+  assert.ok(!/insFoldOpen_\('trend'\)/.test(S8), 'no draw gate asks about the Trends fold by name');
   assert.match(S8, /if \(fold\.open && insLastData && fold === insTrendHostFold_\(\)\) insDrawTrendChart_\(insLastData\);/);
 });
 
-test('MD3: markup -- one chart, a host in each section, the switch, and no Trend basis left in the Agents fold', function () {
+test('MD3: markup -- one chart at home in the Trends fold, the switch, and no Trend basis left in the Agents fold', function () {
   assert.equal((HTML.match(/id="ins-trend-wrap"/g) || []).length, 1, 'ONE chart element');
   assert.equal((HTML.match(/id="ins-trend-chart"/g) || []).length, 1);
   const agents = HTML.slice(HTML.indexOf('<details id="ins-agents-fold"'), HTML.indexOf('<!-- /Agents fold -->'));
   const trends = HTML.slice(HTML.indexOf('<details id="ins-trend-fold"'), HTML.indexOf('<!-- /Trends fold -->'));
-  assert.match(agents, /id="ins-trend-host-agents" class="ins-trend-host"><\/div>/, 'an EMPTY host: the chart starts at home');
-  assert.ok(agents.indexOf('id="ins-trend-host-agents"') < agents.indexOf('Per-agent comparison'), 'above the gap bars');
+  assert.ok(agents.indexOf('ins-trend-wrap') === -1, 'the Agents fold never holds the chart (TT-1)');
   assert.ok(!/data-mode="trend"/.test(agents), 'the Trend basis button is gone');
   // MD4 (F-c): ...and so is the rest of the basis sub-toggle; the gap chart stays.
   assert.ok(!/id="ins-cards-chart-mode"/.test(HTML) && !/data-mode="(gap|abs)"/.test(HTML), 'no basis sub-toggle left');
   assert.match(agents, /id="ins-cards-chart"/, 'the gap bars stay');
-  const host = trends.indexOf('id="ins-trend-host-trend"');
-  assert.ok(host > 0 && trends.indexOf('id="ins-trend-wrap"') > host, 'the chart\'s home is the Trends fold');
+  assert.ok(trends.indexOf('id="ins-trend-wrap"') > 0, 'the chart\'s home is the Trends fold');
   assert.match(trends, /id="ins-trend-scope"[\s\S]*?data-scope="team"[^>]*>Team total<[\s\S]*?data-scope="agent"[^>]*>By agent</);
   const sel = trends.slice(trends.indexOf('id="ins-trend-agent-metric"'));
   assert.deepEqual((sel.slice(0, sel.indexOf('</select>')).match(/value="(\w+)"/g) || []).join(','),
     'value="answered",value="missed",value="pct"', 'By agent offers the three agent metrics');
-  ['agents', 'trend'].forEach(function (k) {
-    assert.match(HTML, new RegExp('id="ins-trend-away-' + k + '" class="ins-trend-away" hidden>[\\s\\S]{0,160}data-trend-claim="' + k + '"'),
-      'a hidden note in the ' + k + ' section offers the chart back');
-  });
-  assert.match(CSS, /\.ins-trend-host:empty \{ display: none; \}/);
   // MD4 (F-c): the dead basis code is gone -- state, renderer, remote buttons, prefs field.
   assert.ok(!/insCardsChartMode\b/.test(S8.replace(/\/\/[^\n]*/g, '')), 'no basis state');
   assert.ok(!/insRenderCardsChartAbs_|insSyncCardsChartMode_/.test(S8), 'the Absolute renderer and the basis sync are deleted');

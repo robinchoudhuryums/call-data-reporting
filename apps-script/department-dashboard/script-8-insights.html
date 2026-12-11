@@ -620,9 +620,8 @@
       if (insLastData) insRenderTrendChart_(insLastData);
     });
 
-    // MD3: Team total / By agent, the by-agent metric, and the two "show it
-    // here" buttons the brief accordion offers when the chart is in the other
-    // row. A click on the switch is the viewer's own choice, so it is saved.
+    // MD3: Team total / By agent and the by-agent metric. A click on the
+    // switch is the viewer's own choice, so it is saved.
     const trendScopeSeg = $('ins-trend-scope');
     if (trendScopeSeg) trendScopeSeg.addEventListener('click', function (e) {
       const b = e.target.closest('.seg-btn');
@@ -639,12 +638,6 @@
       insTrendAgentMetric = INS_TREND_AGENT_METRICS_.indexOf(trendAgentMetricSel.value) !== -1 ? trendAgentMetricSel.value : 'answered';
       insSavePrefs_();
       if (insLastData) insRenderTrendChart_(insLastData);
-    });
-    // On the document: in the accordion these sit inside #ins-brief, which is
-    // outside #insights-page.
-    document.addEventListener('click', function (e) {
-      const cb = e.target.closest && e.target.closest('[data-trend-claim]');
-      if (cb) insTrendClaim_(cb.getAttribute('data-trend-claim') === 'agents' ? 'agents' : 'trend');
     });
 
     // MD4: the Queue health chart's controls. The table's column-header
@@ -864,8 +857,8 @@
       fold.addEventListener('toggle', function () {
         const key = fold.getAttribute('data-fold') || '';
         if (key) insFoldSet_(key, fold.open);
-        // MD3: the trend chart draws when the fold HOLDING it opens -- its
-        // home, or the Agents fold while the brief's Team row has it.
+        // MD3: the trend chart draws when the fold HOLDING it opens (its home,
+        // the Trends fold -- in the brief, inside the Team row since TT-1).
         if (fold.open && insLastData && fold === insTrendHostFold_()) insDrawTrendChart_(insLastData);
         if (key === 'qh' && fold.open && insLastData) insDrawQhChart_(insLastData);   // MD4: draw-on-open
         if (key === 'cb' && fold.open) insCbSync_();   // G1: lazy fetch / draw-on-open
@@ -1964,7 +1957,7 @@
   // Most urgent first; within a colour the fixed section order.
   function insBriefRank_(rows) {
     var tierOrder = { red: 0, amber: 1, fade: 2, green: 3, grey: 4 };
-    var keyOrder = { queue: 0, agents: 1, outbound: 2, callbacks: 3, trend: 4 };
+    var keyOrder = { queue: 0, agents: 1, outbound: 2, callbacks: 3 };
     return (rows || []).slice().sort(function (a, b) {
       var t = (tierOrder[a.tier] != null ? tierOrder[a.tier] : 9) - (tierOrder[b.tier] != null ? tierOrder[b.tier] : 9);
       if (t) return t;
@@ -1993,12 +1986,13 @@
   }
   // BR-4 (owner 2026-10-29): one Team row holds BOTH the agent cards and the
   // team detail, in that order -- a row may mount several sections (`ids`).
+  // TT-1 (owner 2026-12-11): the Trend row is folded in too -- its section
+  // (the one trend chart) leads the Team row, as its verdict leads the text.
   var INS_BRIEF_TARGET_ = {
-    queue:     { ids: ['ins-qh-fold'],                        label: 'Queue health' },
-    agents:    { ids: ['ins-agents-fold', 'ins-team-detail'], label: 'Team' },
-    outbound:  { ids: ['ins-ob-fold'],                        label: 'Outbound' },      // Step 3
-    callbacks: { ids: ['ins-cb-fold'],                        label: 'Callbacks' },
-    trend:     { ids: ['ins-trend-fold'],                     label: 'Trend' },
+    queue:     { ids: ['ins-qh-fold'],                                          label: 'Queue health' },
+    agents:    { ids: ['ins-trend-fold', 'ins-agents-fold', 'ins-team-detail'], label: 'Team' },
+    outbound:  { ids: ['ins-ob-fold'],                                          label: 'Outbound' },      // Step 3
+    callbacks: { ids: ['ins-cb-fold'],                                          label: 'Callbacks' },
   };
   // BR-4: PURE. The Team row's text -- the agents verdict, then the team's
   // talk time per call when there is one.
@@ -2006,6 +2000,19 @@
     var att = ts && ts.att;
     return String(agentsText || '')
       + (att && att.formatted && Number(att.val) > 0 ? ' · talk time ' + att.formatted + ' per call' : '');
+  }
+  // TT-1 (owner 2026-12-11): PURE. The Team row now carries the team TREND
+  // as well as the agents verdict, and where they disagree the TREND wins:
+  // a judged trend (red / amber / green) leads the text and sets the row's
+  // tier; with no trend signal (grey) the agents verdict leads and sets it,
+  // and a trend that was judged but sits inside the bands follows it. A trend
+  // too short to judge says nothing here (its fold head says so).
+  function insBriefTeamRow_(agentsV, trendV, ts) {
+    var a = agentsV || {}, t = trendV || {};
+    var trendLeads = !!t.tier && t.tier !== 'grey';
+    var parts = trendLeads ? [t.text, a.text] : [a.text].concat(t.change != null ? [t.text] : []);
+    return { tier: trendLeads ? t.tier : (a.tier || 'grey'), trendLeads: trendLeads,
+             text: insBriefTeamText_(parts.filter(Boolean).join(' · '), ts) };
   }
   function insBriefTargetKey_(id) {
     return Object.keys(INS_BRIEF_TARGET_).filter(function (k) { return INS_BRIEF_TARGET_[k].ids.indexOf(id) >= 0; })[0] || null;
@@ -2137,8 +2144,7 @@
     if (!box) return;
     if (!insBriefActive_() || !data || !data.teamStats) {
       insBriefRestoreFolds_();   // home for good: back to the viewer's own fold layout
-      insTrendMoveTo_('trend');  // MD3: with no brief the chart lives in the Trends fold,
-      insTrendScope = insTrendScopePref_;   // on the scope the viewer chose, not a row's
+      insTrendScope = insTrendScopePref_;   // MD3: the scope the viewer chose, not the Team row's
       box.style.display = 'none'; box.innerHTML = '';
       if (res) res.classList.remove('ins-has-brief');
       return;
@@ -2149,9 +2155,9 @@
     var hasCalls = Number((ts.rung && ts.rung.val) || 0) > 0;
     var topTier = hasCalls ? insBriefTopTier_(answerTierCls_(pct, dept)) : 'grey';
     var targetNote = insBriefTargetNote_(answerStdFor_(dept), hasCalls);   // G2
+    var teamV = insBriefTeamRow_(agentsV, trendV, ts);   // BR-4 + TT-1
     var rows = [
-      { key: 'agents', tier: agentsV.tier, text: insBriefTeamText_(agentsV.text, ts) },   // BR-4
-      { key: 'trend', tier: trendV.tier, text: trendV.text },
+      { key: 'agents', tier: teamV.tier, text: teamV.text },
     ];
     if (insBriefQueueVisible_(data.queueHealth)) {   // F28
       rows.unshift(Object.assign({ key: 'queue' }, insBriefQueue_(data.queueHealth, ABANDON_STANDARD_)));
@@ -2249,7 +2255,6 @@
       });
     });
     INS_BRIEF_MOUNTED_ = {};
-    insTrendAwaySync_();   // MD3: at home neither section shows the "it is in the other row" note
   }
   // Back home with the brief gone (View-as, no payload): each section takes the
   // viewer's saved fold state again -- the accordion left them all closed.
@@ -2287,7 +2292,6 @@
       });
       insBriefApply_(key);
     });
-    insTrendAwaySync_();   // MD3
   }
   // IC-3 (owner 2026-11-02): a row's section slides open AND shut, like the
   // agent panel (apAnimateOpen_/apAnimateClose_). Only a user toggle animates
@@ -2340,26 +2344,21 @@
   }
   function insBriefToggle_(key, force) {
     INS_BRIEF_OPEN_[key] = (force === undefined) ? !INS_BRIEF_OPEN_[key] : !!force;
-    // MD3: the Team and Trend rows share the ONE trend chart.
-    if (key === 'agents' || key === 'trend') insTrendOnRowToggle_(key, INS_BRIEF_OPEN_[key]);
+    // TT-1: the Team row opens the trend chart on Team total -- set BEFORE
+    // the sections open, so the fold's draw-on-open draws that scope. The
+    // switch can still change it; a row never writes the saved scope.
+    if (key === 'agents' && INS_BRIEF_OPEN_[key]) insTrendScope = 'team';
     insBriefApply_(key, true);
   }
 
-  // ---- MD3 (owner 2026-11-20): the ONE trend chart and where it sits --------
-  // #ins-trend-wrap is a single element whose home is the Trends fold. In the
-  // brief accordion the row a viewer OPENS takes it: the Team row shows it on
-  // "By agent" (above the gap bars and the team detail), the Trend row on
-  // "Team total". With both rows open it sits in the one opened last, and the
-  // other shows a one-line note offering it back. A row that closes hands the
-  // chart to the other row if that one is open. With no brief (a manager,
-  // View-as) it never leaves the Trends fold and the switch alone picks the
-  // scope. A claim never writes the saved scope -- that belongs to the switch.
-  var INS_TREND_HOSTS_ = { agents: 'ins-trend-host-agents', trend: 'ins-trend-host-trend' };
+  // ---- MD3 (owner 2026-11-20): the ONE trend chart ----------------------------
+  // #ins-trend-wrap is a single element and, since TT-1 (owner 2026-12-11),
+  // it never leaves the Trends fold: in the brief accordion that whole fold
+  // rides at the top of the Team row (INS_BRIEF_TARGET_), which opens it on
+  // "Team total"; with no brief (a manager, View-as) the fold sits at home and
+  // the switch alone picks the scope. (MD3's two-row hand-off -- a second host
+  // in the Agents fold, "show it here" notes -- went with the Trend row.)
   var INS_TREND_AGENT_METRICS_ = ['answered', 'missed', 'pct'];
-  function insTrendOwner_() {
-    var w = $('ins-trend-wrap');
-    return (w && w.parentNode && w.parentNode.id === INS_TREND_HOSTS_.agents) ? 'agents' : 'trend';
-  }
   function insTrendHostFold_() {
     var w = $('ins-trend-wrap');
     return (w && w.closest) ? w.closest('details[data-fold]') : null;
@@ -2368,44 +2367,6 @@
   function insTrendChartOpen_() {
     var f = insTrendHostFold_();
     return insFoldOpen_((f && f.getAttribute('data-fold')) || 'trend');
-  }
-  function insTrendAwaySync_() {
-    var owner = insTrendOwner_();
-    ['agents', 'trend'].forEach(function (k) {
-      var note = $('ins-trend-away-' + k);
-      if (!note) return;
-      var fold = note.closest ? note.closest('details[data-fold]') : null;
-      // Only in the accordion: at home a section either has the chart or never does.
-      note.hidden = !(k !== owner && fold && insBriefMounted_(fold));
-    });
-  }
-  function insTrendMoveTo_(owner) {
-    var w = $('ins-trend-wrap'), host = $(INS_TREND_HOSTS_[owner]);
-    if (!w || !host) return false;
-    var moved = w.parentNode !== host;
-    if (moved) host.appendChild(w);
-    insTrendAwaySync_();
-    return moved;
-  }
-  // PURE: the scope a row shows the chart on.
-  function insTrendScopeForRow_(owner) { return owner === 'agents' ? 'agent' : 'team'; }
-  function insTrendClaim_(owner) {
-    insTrendMoveTo_(owner);
-    insTrendScope = insTrendScopeForRow_(owner);
-    // A moved canvas is redrawn, never resized (the C3-safe path); the draw is
-    // measure-guarded, so a row still sliding open draws once it has a size.
-    if (insLastData) insDrawTrendChart_(insLastData);
-  }
-  // PURE: which row (if any) takes the chart when `key` goes to `open`.
-  function insTrendRowTaker_(key, open, owner, otherOpen) {
-    var other = key === 'agents' ? 'trend' : 'agents';
-    if (open) return key;
-    return (owner === key && otherOpen) ? other : null;
-  }
-  function insTrendOnRowToggle_(key, open) {
-    var other = key === 'agents' ? 'trend' : 'agents';
-    var taker = insTrendRowTaker_(key, open, insTrendOwner_(), !!INS_BRIEF_OPEN_[other]);
-    if (taker) insTrendClaim_(taker);
   }
   // Step 3: a jump that opens a section (an agent chip, a calendar day) must
   // open its brief ROW when the section sits in the accordion -- setting the
