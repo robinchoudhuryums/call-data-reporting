@@ -30,7 +30,13 @@ function record(name, pass, detail) {
 async function boot(browser, role, errors) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   page.on('pageerror', (e) => errors.push(role + ' pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(role + ' console: ' + m.text()); });
+  // A resource the test page fetches from the network (fonts, a placeholder
+  // link) failing is the machine's network, not the dashboard: every other
+  // driver ignores it (the drive-admin / drive-crossstate filter). A page
+  // error still fails.
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !/favicon|Failed to load resource|ERR_FILE_NOT_FOUND/i.test(m.text())) errors.push(role + ' console: ' + m.text());
+  });
   await page.addInitScript(() => {
     localStorage.setItem('cdr.tour.done', '1');
     localStorage.setItem('cdr.ins.intro.v1', '1');
