@@ -49,7 +49,7 @@
 // last date with data, workdays with no rows are listed, the prior comparison
 // is dropped when either window has a gap, and the full int/ext split ships.
 // v7 (DID-2): the outside inbound calls split by how they arrived (`via`).
-const DIRECT_CALL_CACHE_KEY_PREFIX = 'directCall:v8';   // v8: RC-2 a call with no dial-in recorded is `unsplit`, never their line. v7: DID-2: their line vs a main line
+const DIRECT_CALL_CACHE_KEY_PREFIX = 'directCall:v9';   // v9: DID-4 each agent's direct-line numbers (`lineNumbers`). v8: RC-2 a call with no dial-in recorded is `unsplit`, never their line. v7: DID-2: their line vs a main line
 const DIRECT_CALL_MAX_RANGE_DAYS = 366;
 
 /**
@@ -537,7 +537,7 @@ function directCallShapePayload_(scope, obj) {
 var DIRECT_VIA_MAIN_LOOKBACK_DAYS = 120;
 var DIRECT_VIA_CLASSES_ = ['line', 'main', 'colleague', 'unsplit'];
 
-/** Best-effort. Rows { agent, dept, cls, outcome, n } or null when unreadable. */
+/** Best-effort. Rows { agent, dept, cls, outcome, num, n } or null when unreadable (`num`: the number a `line` call came in on, DID-4). */
 function directCallViaRows_(conn, scope, from, to) {
   try {
     var labels = (typeof inboundDialInLabels_ === 'function') ? Object.keys(inboundDialInLabels_()) : [];
@@ -547,7 +547,7 @@ function directCallViaRows_(conn, scope, from, to) {
     var deptPred = scope.companyView ? '' : ' AND c.department = ' + directCallSqlLit_(scope.dept);
     var sql = "WITH m AS (SELECT DISTINCT to_jsonb(d)->>'dial_in' AS n FROM direct_calls d "
       + "WHERE to_jsonb(d)->>'via' = 'menu' AND COALESCE(to_jsonb(d)->>'dial_in', '') <> '' AND d.call_date >= '" + to + "'::date - " + DIRECT_VIA_MAIN_LOOKBACK_DAYS + '), '
-      + 'k AS (SELECT c.agent_name, c.department, c.outcome, CASE '
+      + 'k AS (SELECT c.agent_name, c.department, c.outcome, j.dial_in, CASE '
       +   "WHEN j.via IS NULL THEN 'unsplit' WHEN j.via = 'colleague' THEN 'colleague' WHEN j.via = 'menu' THEN 'main' "
       +   "WHEN COALESCE(j.dial_in, '') = '' THEN 'unsplit' "   // RC-2: no dial-in recorded is unknown
       +   "WHEN j.dial_in = ANY(" + labelArr + ") OR j.dial_in IN (SELECT n FROM m) THEN 'main' ELSE 'line' END AS cls "
@@ -556,7 +556,10 @@ function directCallViaRows_(conn, scope, from, to) {
       +   " AND c.direction = 'in' AND c.side = 'ext' AND c.in_window" + deptPred
       +   dcExcSql_(from, to, scope.companyView ? null : scope.dept) + ') '   // EXC-2
       + "SELECT COALESCE(json_agg(t), '[]')::text AS j FROM ("
-      + 'SELECT agent_name AS agent, department AS dept, cls, outcome, count(*) AS n FROM k GROUP BY 1, 2, 3, 4) t';
+      // DID-4: a direct-line row also names the number it came in on, so the
+      // CSV can say which numbers it took for each person's direct line.
+      + "SELECT agent_name AS agent, department AS dept, cls, outcome, CASE WHEN cls = 'line' THEN dial_in END AS num, "
+      + 'count(*) AS n FROM k GROUP BY 1, 2, 3, 4, 5) t';
     var stmt = conn.createStatement();
     var rs = stmt.executeQuery(sql);
     var j = rs.next() ? rs.getString('j') : null;
@@ -581,7 +584,10 @@ function directCallViaEmpty_() {
  * PURE. Folds the via rows onto the shaped payload: `kpis.via` and each
  * agent's `via` -- { line, main, colleague, unsplit } x { answered,
  * missedFree, missedBusy } -- plus `meta.viaAvailable`. Null rows (unreadable)
- * leave every `via` null.
+ * leave every `via` null. DID-4: each agent also gets `lineNumbers` -- the
+ * numbers its "their direct line" calls came in on, [{ number, calls }],
+ * busiest first (null with `via`). These are company lines, never a caller's
+ * number (INV-62).
  */
 function directCallApplyVia_(payload, rows) {
   if (!payload) return payload;
@@ -589,12 +595,13 @@ function directCallApplyVia_(payload, rows) {
   if (!rows) {
     payload.meta.viaAvailable = false;
     if (payload.kpis) payload.kpis.via = null;
-    (payload.agents || []).forEach(function (a) { a.via = null; });
+    (payload.agents || []).forEach(function (a) { a.via = null; a.lineNumbers = null; });
     return payload;
   }
   var key = { answered: 'answered', missed_free: 'missedFree', missed_busy: 'missedBusy' };
   var total = directCallViaEmpty_();
   var byAgent = {};
+  var numsByAgent = {};
   rows.forEach(function (r) {
     var cls = DIRECT_VIA_CLASSES_.indexOf(r.cls) >= 0 ? r.cls : 'unsplit';
     var f = key[r.outcome];
@@ -603,11 +610,16 @@ function directCallApplyVia_(payload, rows) {
     total[cls][f] += n;
     var ak = String(r.agent || '') + '|' + String(r.dept || '');
     (byAgent[ak] = byAgent[ak] || directCallViaEmpty_())[cls][f] += n;
+    var num = cls === 'line' ? String(r.num == null ? '' : r.num).replace(/\D/g, '') : '';
+    if (num) { var m = numsByAgent[ak] = numsByAgent[ak] || {}; m[num] = (m[num] || 0) + n; }
   });
   payload.meta.viaAvailable = true;
   if (payload.kpis) payload.kpis.via = total;
   (payload.agents || []).forEach(function (a) {
     a.via = byAgent[a.agent + '|' + a.dept] || directCallViaEmpty_();
+    var m = numsByAgent[a.agent + '|' + a.dept] || {};
+    a.lineNumbers = Object.keys(m).map(function (k) { return { number: k, calls: m[k] }; })
+      .sort(function (x, y) { return (y.calls - x.calls) || (x.number < y.number ? -1 : x.number > y.number ? 1 : 0); });
   });
   return payload;
 }
