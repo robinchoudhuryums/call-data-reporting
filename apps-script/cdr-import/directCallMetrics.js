@@ -1911,6 +1911,7 @@ function dcNeonDirectOwed_(iso, opts) {
     const h = rs.next() ? Number(rs.getString('h')) || 0 : 0;
     const a = Number(rs.getString('a')) || 0, e = Number(rs.getString('e')) || 0;
     rs.close(); st.close();
+    if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(String(h).length + String(a).length + String(e).length, 'direct:owed-check');   // EG-1
     if (!h) return { owed: true, reason: 'direct_call_history has no rows for the date' };
     if (a > 0 && !e) return { owed: true, reason: 'direct_calls has no rows (' + a + ' direct calls counted)' };
     return { owed: false, reason: 'whole' };

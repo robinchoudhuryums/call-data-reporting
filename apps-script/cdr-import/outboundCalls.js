@@ -425,6 +425,7 @@ function ocFetchMirroredDates_() {
       "SELECT COALESCE(json_agg(DISTINCT call_date::text), '[]')::text AS j FROM outbound_calls");
     var json = rs.next() ? rs.getString('j') : '[]';
     rs.close(); stmt.close();
+    if (json && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(json.length, 'backfill:outbound-dates');   // EG-1
     JSON.parse(json || '[]').forEach(function (d) { out[String(d)] = true; });
   } catch (e) {
     Logger.log('ocFetchMirroredDates_: ' + (e && e.message ? e.message : e)
@@ -788,8 +789,10 @@ function ocInsurerLookup_() {
     var st = conn.createStatement();
     st.setQueryTimeout(20);
     var rs = st.executeQuery('SELECT phone_hash FROM insurance_numbers');
-    while (rs.next()) { hashes[rs.getString(1)] = true; count++; }
+    var hashBytes = 0;
+    while (rs.next()) { var ph = rs.getString(1); hashes[ph] = true; count++; hashBytes += ph ? ph.length : 0; }
     rs.close(); st.close();
+    if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(hashBytes, 'insurance:hashes');   // EG-1
   } catch (e) {
     return { fn: null, why: 'insurance_numbers unreadable: ' + (e.message || e) };
   } finally {

@@ -867,6 +867,7 @@ function cdrInsertPhoneChildRows_(conn, rows, hmacSecret, opts) {
   // F-18 bulk-archive mirror (whole Pending Archive in one call), which
   // then lost the phone-child mirror for the whole run.
   var CDR_ID_LOOKUP_CHUNK_ROWS = 400;
+  var idBytes = 0;   // EG-1
   for (var lk = 0; lookupNeeded && lk < rows.length; lk += CDR_ID_LOOKUP_CHUNK_ROWS) {
     var lkChunk = rows.slice(lk, lk + CDR_ID_LOOKUP_CHUNK_ROWS);
     var joinPlaceholders = lkChunk.map(function() { return '(?::date, ?, ?)'; }).join(',');
@@ -884,10 +885,14 @@ function cdrInsertPhoneChildRows_(conn, rows, hmacSecret, opts) {
     }
     var idRs = idStmt.executeQuery();
     while (idRs.next()) {
-      idMap[cdrKeyPart_(idRs.getString(2)) + '|' + cdrKeyPart_(idRs.getString(3)) + '|' + cdrKeyPart_(idRs.getString(4))] = idRs.getInt(1);
+      var idKey = cdrKeyPart_(idRs.getString(2)) + '|' + cdrKeyPart_(idRs.getString(3)) + '|' + cdrKeyPart_(idRs.getString(4));
+      idMap[idKey] = idRs.getInt(1);
+      idBytes += idKey.length + 8;
     }
     idRs.close(); idStmt.close();
   }
+  // EG-1: meter the lookup once per write (both projects define the meter).
+  if (idBytes && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(idBytes, 'mirror:cdr-id-lookup');
 
   // IMP-4: per-parent DELETE-then-insert. The old upsert was
   // `ON CONFLICT ON CONSTRAINT uq_phone_entry DO NOTHING`, so a force

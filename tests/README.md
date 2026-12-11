@@ -427,7 +427,14 @@ tests/
                               until a run lands >= 3 days after it closed,
                               then frozen; a pre-fix month too old to
                               rewrite losslessly gets a .tail.jsonl of the
-                              rows after its last row, never an overwrite),
+                              rows after its last row, never an overwrite;
+                              NB-1: a week window whose MD5 in Neon matches
+                              the existing file's text is kept, not
+                              downloaded again -- only changed weeks are
+                              fetched, the file stays byte-identical to a
+                              full fetch, ENG-1 still holds with reuse on,
+                              and a parts month, a timestamptz table or a
+                              mismatched file is never reused),
                               ch4-split-snapshot (CH-4: getSystemHealth +
                               getCompanyOverview payloads pinned BYTE FOR
                               BYTE against tests/unit/snapshots/ch4-payloads.json
@@ -873,7 +880,12 @@ tests/
                               record reported as stale rather than current --
                               plus the COVERAGE tripwire that every Neon
                               reader in that project meters or is allowlisted,
-                              which is what the dashboard-only gauge lacked),
+                              which is what the dashboard-only gauge lacked;
+                              EG-1: cdr-import's own copy of the meter, the
+                              same tripwire over cdr-import's readers, the
+                              two meters' code kept identical, and the
+                              shared neonWrite.js id lookup metered in both
+                              copies),
                               insurance-numbers (HDN-6 / F54: the table is created before the transaction opens and the replace runs inside it; the insurer-label reference
                               table: every punctuation variant canonicalizes
                               to one form, REP-7's 10-digit country-code fix,

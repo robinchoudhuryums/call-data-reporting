@@ -296,9 +296,11 @@ function bnNeonKeys_(conn, sql, iso) {
   st.setString(1, iso);
   var rs = st.executeQuery();
   var keys = [];
-  while (rs.next()) keys.push(rs.getString(1));
+  var bytes = 0;
+  while (rs.next()) { var k = rs.getString(1); keys.push(k); bytes += k ? k.length : 0; }
   try { rs.close(); } catch (e) {}
   st.close();
+  if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(bytes, 'bulk:neon-keys');   // EG-1
   return keys;
 }
 

@@ -101,9 +101,8 @@ function cdrEgressMb_(bytes) { return Math.round((Number(bytes) || 0) / 10485.76
  * per-surface ranking. The point of the ranking: egress reduction should start
  * from evidence, not from guessing which report "feels heavy".
  *
- * NB this covers the CDR REPORT project only. The dashboard keeps its own
- * counter under the same key, and cdr-import is still UNMETERED (its Neon
- * traffic is mirror WRITES, a different question). Add them for a total.
+ * NB this covers the CDR REPORT project only. The dashboard and cdr-import
+ * (EG-1) keep their own counters under the same key; add the three for a total.
  */
 function showNeonEgress() {
   var e = cdrReadEgress_();
@@ -118,8 +117,8 @@ function showNeonEgress() {
       lines.push('  ' + t.label + ': ' + cdrEgressMb_(t.bytes) + ' MB / ' + t.reads + ' reads');
     });
   }
-  lines.push('  NOTE: a FLOOR (payload bytes, not wire). The dashboard project');
-  lines.push('  meters separately under the same key; cdr-import is unmetered.');
+  lines.push('  NOTE: a FLOOR (payload bytes, not wire). The dashboard and CDR');
+  lines.push('  Import projects meter separately under the same key.');
   var msg = lines.join('\n');
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e2) { /* editor-run: log only */ }

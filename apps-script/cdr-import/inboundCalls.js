@@ -1784,6 +1784,7 @@ function firstRingBackfill_(apply) {
     var rs = st.executeQuery(sql);
     var v = rs.next() ? rs.getString(1) : null;
     rs.close(); st.close();
+    if (v && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(v.length, 'backfill:ring');   // EG-1
     return v;
   };
   try {
@@ -2102,6 +2103,7 @@ function icFetchMirroredDates_() {
       "SELECT COALESCE(json_agg(DISTINCT call_date::text), '[]')::text AS j FROM inbound_calls");
     var json = rs.next() ? rs.getString('j') : '[]';
     rs.close(); stmt.close();
+    if (json && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(json.length, 'backfill:inbound-dates');   // EG-1
     JSON.parse(json || '[]').forEach(function (d) { out[String(d)] = true; });
   } catch (e) {
     Logger.log('icFetchMirroredDates_: ' + (e && e.message ? e.message : e)
@@ -2828,7 +2830,9 @@ function previewInternalWaitStart(dateIso) {
           + "FROM inbound_calls WHERE COALESCE(is_internal, FALSE) AND call_date BETWEEN '"
           + isos[0] + "'::date AND '" + isos[isos.length - 1] + "'::date");
         var stored = {};
-        JSON.parse((rs.next() ? rs.getString(1) : '[]') || '[]').forEach(function (x) {
+        var storedJson = (rs.next() ? rs.getString(1) : '[]') || '[]';
+        if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(storedJson.length, 'preview:internal-wait');   // EG-1
+        JSON.parse(storedJson).forEach(function (x) {
           stored[x[0] + '|' + x[1]] = x[2];
         });
         rs.close(); st.close();
@@ -3127,9 +3131,10 @@ function perCallAgentRewrite_(apply) {
     return st;
   };
   var distinct = function (sql) {
-    var st = q(sql), rs = st.executeQuery(), vals = [];
-    while (rs.next()) { var v = rs.getString(1); if (v) vals.push(v); }
+    var st = q(sql), rs = st.executeQuery(), vals = [], bytes = 0;
+    while (rs.next()) { var v = rs.getString(1); if (v) { vals.push(v); bytes += v.length; } }
     rs.close(); st.close();
+    if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(bytes, 'rewrite:agent-names');   // EG-1
     return vals;
   };
   var count = function (sql, binds) {
