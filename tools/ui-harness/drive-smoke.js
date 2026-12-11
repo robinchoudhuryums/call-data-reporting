@@ -352,11 +352,26 @@ async function qhPass(browser, role) {
     const mon = await read();
     await page.mouse.move(4, 4); await page.waitForTimeout(200);
     const monTotal = mon.marks ? mon.marks.points.reduce((a, p) => a + p.count, 0) : 0;
+    // The Monthly series holds COMPLETE months only, and a mark can land only on
+    // a month the axis shows (the chart's $qhView.monthKeys). So once the
+    // window runs into a new month, that month's violation days have no point
+    // to mark: expect the days whose month IS on the axis (date-proof -- this
+    // check used to expect every listed day and went red on the 11th).
+    const monWant = await page.evaluate(() => {
+      const chip = document.querySelector('#ins-qh-tbody tr:not(.ins-qh-empty) .ins-viol-date');
+      const box = chip && chip.closest('.qcd-detail-viol');
+      const c = document.getElementById('ins-qh-chart');
+      const ch = (c && window.Chart) ? Chart.getChart(c) : null;
+      const keys = (ch && ch.$qhView && ch.$qhView.monthKeys) || [];
+      const dates = box ? Array.prototype.map.call(box.querySelectorAll('.ins-viol-date'), (c) => c.getAttribute('data-date') || '') : [];
+      return { onAxis: dates.filter((d) => keys.indexOf(d.slice(0, 7)) !== -1).length, all: dates.length, keys: keys.slice(-2) };
+    });
     record(tag + 'QH2 on Monthly a violation date marks its month and says how many violation days the month holds; QH4 the clicked view is saved as a choice',
-      mon.view === 'monthly' && !!mon.marks && mon.marks.points.length >= 1 && monTotal === haveChips.n
-        && mon.marks.points.every((p) => /^\d+ violation days?$/.test(p.note || ''))
+      mon.view === 'monthly' && monTotal === monWant.onAxis
+        && (monWant.onAxis === 0 ? !mon.marks : (!!mon.marks && mon.marks.points.length >= 1))
+        && (!mon.marks || mon.marks.points.every((p) => /^\d+ violation days?$/.test(p.note || '')))
         && picked.qhViewPicked === true && picked.qhChartView === 'monthly',
-      JSON.stringify({ marks: mon.marks, want: haveChips.n, saved: [picked.qhChartView, picked.qhViewPicked] }));
+      JSON.stringify({ marks: mon.marks, want: monWant, saved: [picked.qhChartView, picked.qhViewPicked] }));
 
     // Calendar: the day cells are outlined (only days on the month shown).
     // The calendar opens on the window's MOST RECENT month, which need not
