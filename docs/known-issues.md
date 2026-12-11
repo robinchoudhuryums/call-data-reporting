@@ -903,7 +903,7 @@ that disagrees, so a missed bump here is a CI failure, not a silent trap.
 | `InsightsReport.gs` | `insights:vN:` | `v32` |
 | `QCDReport.gs` (all-departments daily report) | `qcdAll:vN:` | `v6` |
 | `InboundReport.gs` (weekday×hour abandon heatmap) | `inboundHeatmap:vN:` | `v5` |
-| `DirectCallReport.gs` | `directCall:vN:` | `v8` |
+| `DirectCallReport.gs` | `directCall:vN:` | `v9` |
 
 `Alerts.gs` holds no cached compute. Preview/send always re-reads the
 DQE Historical Data for the chosen date.

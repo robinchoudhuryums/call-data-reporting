@@ -1982,7 +1982,8 @@
       'IB int answered', 'IB ext answered', 'OB int calls', 'OB ext calls',
       'IB int missed (free)', 'IB ext missed (free)', 'IB int missed (busy)', 'IB ext missed (busy)',
       'OB int connected', 'OB ext connected', 'OB ATT sec (outside numbers)',
-      'IB ext on their direct line', 'IB ext from a main line', 'IB ext via a colleague', 'IB ext before the split']));
+      'IB ext on their direct line', 'IB ext from a main line', 'IB ext via a colleague', 'IB ext before the split',
+      'Direct line numbers (calls)']));
     (d.agents || []).forEach(function (r) {
       const sp = r.split || {};
       const g = function (k, side) { return (sp[k] && sp[k][side] != null) ? sp[k][side] : ''; };
@@ -1992,7 +1993,9 @@
         g('ibMissedFree', 'int'), g('ibMissedFree', 'ext'), g('ibMissedBusy', 'int'), g('ibMissedBusy', 'ext'),
         g('obConnected', 'int'), g('obConnected', 'ext'), r.obExt ? r.obExt.attSec : '']
         // DID-2: blank when the split is unavailable (the sheet fallback).
-        .concat(r.via ? (function (c) { return [c.line, c.main, c.colleague, c.unsplit]; })(directViaCounts_(r.via)) : ['', '', '', ''])));
+        .concat(r.via ? (function (c) { return [c.line, c.main, c.colleague, c.unsplit]; })(directViaCounts_(r.via)) : ['', '', '', ''])
+        // DID-4: the numbers the direct-line calls came in on, busiest first.
+        .concat([(r.lineNumbers || []).map(function (x) { return x.number + ' (' + x.calls + ')'; }).join('; ')])));
     });
     const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');

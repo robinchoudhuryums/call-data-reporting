@@ -766,7 +766,7 @@ S70 | Direct calls split by how the outside caller arrived: their direct line vs
   Steps:
     - After the cdr-import push and `rebuildDirectCallHeldDates()` (Operator State #92), as the ADMIN open the Direct Calls report on the last 7 days for a department with direct lines (Sales or Power). Under "From colleagues / From outside callers" a line reads "Outside callers: N on their direct line (X% answered) · M from a main line (Y% answered)".
     - In the agent table, each agent's Answered cell carries "Outside answered: A their line · B main line" under its int / ext split. Hailey Good or Austin Wheeling: almost all on their line; Stella (Sweta) Agarwal: all on a main line.
-    - Download CSV: four columns at the end -- on their direct line, from a main line, via a colleague, before the split -- and each agent's first two equal the line's figures.
+    - Download CSV: four columns at the end -- on their direct line, from a main line, via a colleague, before the split -- and each agent's first two equal the line's figures. Then (DID-4) "Direct line numbers (calls)": each number's calls add up to that agent's "on their direct line" figure, busiest first, and no number in it is a main line (DIAL_IN_LABELS).
     - My Department → Team Direct Calls card: the same split as an "Outside answered" row under the answered bar (P4: a labelled row, no longer a line of text).
     - Open an agent's row → Direct calls tab on a rebuilt date: an outside call reads "Outside caller · their direct line", "· a main line" or "· via a colleague"; a date before the split reads plain "Outside caller".
     - Pick a window older than the held days: the line is absent or small, and its tooltip says how many calls came before the split was recorded.

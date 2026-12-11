@@ -9,6 +9,8 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { loadGas } = require('../harness/loadGas');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 const { rosterGrid } = require('../harness/fixtures');
@@ -287,7 +289,34 @@ test('DID-2: the via rows fold onto the totals and each agent; unreadable leaves
   assert.deepEqual(p.agents[1].via.unsplit, { answered: 3, missedFree: 0, missedBusy: 0 });
   const off = { meta: {}, kpis: {}, agents: [{ agent: 'Anna', dept: 'CSR' }] };
   h.call('directCallApplyVia_', off, null);
-  assert.deepEqual(J(off), { meta: { viaAvailable: false }, kpis: { via: null }, agents: [{ agent: 'Anna', dept: 'CSR', via: null }] });
+  assert.deepEqual(J(off), { meta: { viaAvailable: false }, kpis: { via: null }, agents: [{ agent: 'Anna', dept: 'CSR', via: null, lineNumbers: null }] });
+});
+
+// ── DID-4 (owner 2026-12-11): which numbers count as a person's direct line ──
+test('DID-4: each agent lists the numbers its direct-line calls came in on, busiest first; other classes name none', function () {
+  const J = (x) => JSON.parse(JSON.stringify(x));
+  const payload = { meta: {}, kpis: {}, agents: [{ agent: 'Anna', dept: 'CSR' }, { agent: 'Bob', dept: 'CSR' }, { agent: 'Anna', dept: 'Sales' }] };
+  h.call('directCallApplyVia_', payload, [
+    { agent: 'Anna', dept: 'CSR', cls: 'line', outcome: 'answered', num: '13125550101', n: 5 },
+    { agent: 'Anna', dept: 'CSR', cls: 'line', outcome: 'missed_free', num: '13125550101', n: 2 },
+    { agent: 'Anna', dept: 'CSR', cls: 'line', outcome: 'answered', num: '13125550199', n: 3 },
+    { agent: 'Anna', dept: 'CSR', cls: 'main', outcome: 'answered', num: '18005550000', n: 9 },   // a main line is never listed
+    { agent: 'Anna', dept: 'Sales', cls: 'line', outcome: 'answered', num: '13125550101', n: 1 },  // per (agent, dept)
+    { agent: 'Bob', dept: 'CSR', cls: 'unsplit', outcome: 'answered', num: null, n: 4 },
+  ]);
+  const p = J(payload);
+  assert.deepEqual(p.agents[0].lineNumbers, [{ number: '13125550101', calls: 7 }, { number: '13125550199', calls: 3 }]);
+  assert.deepEqual(p.agents[1].lineNumbers, [], 'no direct-line call: an empty list, not null');
+  assert.deepEqual(p.agents[2].lineNumbers, [{ number: '13125550101', calls: 1 }]);
+  // The numbers add up to the agent's direct-line calls.
+  const a = p.agents[0].via.line;
+  assert.equal(a.answered + a.missedFree + a.missedBusy, 10);
+});
+
+test('DID-4: the Direct Calls CSV ends with the direct-line numbers column', function () {
+  const src = fs.readFileSync(path.join(__dirname, '../../apps-script/department-dashboard/script-9-inbound-direct.html'), 'utf8');
+  assert.match(src, /'IB ext before the split',\s*'Direct line numbers \(calls\)'\]/);
+  assert.match(src, /\(r\.lineNumbers \|\| \[\]\)\.map\(function \(x\) \{ return x\.number \+ ' \(' \+ x\.calls \+ '\)'; \}\)\.join\('; '\)/);
 });
 
 test('DID-2: the report reads the split from direct_calls -- work window, outside, inbound -- and a failed read never costs the report', function () {
@@ -311,6 +340,7 @@ test('DID-2: the report reads the split from direct_calls -- work window, outsid
   const sql = conn.sql.find((x) => x.indexOf('WITH m AS') === 0);
   assert.match(sql, /c\.direction = 'in' AND c\.side = 'ext' AND c\.in_window/);
   assert.match(sql, /WHEN j\.via = 'menu' THEN 'main'/);
+  assert.match(sql, /CASE WHEN cls = 'line' THEN dial_in END AS num, count\(\*\) AS n FROM k GROUP BY 1, 2, 3, 4, 5/, 'DID-4: a direct-line row names its number');
   assert.match(sql, /j\.dial_in = ANY\(ARRAY\[\]::text\[\]\) OR j\.dial_in IN \(SELECT n FROM m\)/, 'labelled main lines + every number seen with a menu');
   // RC-2 (broad-scan 2026-11-24, scan F44): a call with no dial-in recorded is
   // unknown, never "their direct line"; both cdr-import columns via to_jsonb.

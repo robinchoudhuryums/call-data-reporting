@@ -580,7 +580,7 @@ complete set of prefixes.
 | `InsightsReport.gs` | `insights:vN:` | `v32` |
 | `QCDReport.gs` (all-departments daily report) | `qcdAll:vN:` | `v6` |
 | `InboundReport.gs` (weekday×hour abandon heatmap) | `inboundHeatmap:vN:` | `v5` |
-| `DirectCallReport.gs` | `directCall:vN:` | `v8` |
+| `DirectCallReport.gs` | `directCall:vN:` | `v9` |
 | `OutboundReport.gs` | `outboundReport:vN:` | `v12` |
 | `OutboundReport.gs` (CE-3 direct lines) | `outboundDirect:vN:` | `v6` |
 | `CompanyOverview.gs` (YTD trend chart series) | `overviewChartYtd:vN:` | `v5` |
