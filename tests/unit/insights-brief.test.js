@@ -268,13 +268,13 @@ test('--caution (the brief amber) is defined at every site --stale is, with the 
   assert.ok(vals('--caution').length >= 5);
   assert.match(css, /\.ins-brief--amber \{ border-left-color: var\(--caution\); \}/, 'amber rows use --caution');
   assert.match(css, /\.ins-brief--red\s+\{ border-left-color: var\(--warn\); \}/, 'red rows use --warn');
-  assert.match(css, /body:not\(\[data-view-as="manager"\]\) #insights-results\.ins-has-brief #ins-headline/,
-    'the headline hides only while the brief can show');
+  assert.match(css, /#insights-results\.ins-has-brief #ins-headline \{ display: none !important; \}/,
+    'the headline hides only while the brief shows (BRF-1: for any role)');
 });
 
-test('the brief container is admin-only (View-as hides it)', function () {
+test('the brief container carries no data-admin-only (BRF-1: insBriefActive_ decides who sees it)', function () {
   const html = fs.readFileSync(path.join(DIR, 'dashboard.html'), 'utf8');
-  assert.match(html, /<div id="ins-brief" class="ins-brief" data-admin-only style="display:none;"/);
+  assert.match(html, /<div id="ins-brief" class="ins-brief" style="display:none;"/);
 });
 
 // ── Server: the queue-wait verdict ───────────────────────────────────────────

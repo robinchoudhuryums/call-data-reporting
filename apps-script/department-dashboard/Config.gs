@@ -943,6 +943,21 @@ function reportPausedFor_(key, user) {
   return getReportPauses_().keys.indexOf(key) !== -1;
 }
 
+/**
+ * BRF-1 (owner 2026-12-11): the Insights ranked brief (the UX-2 accordion) is
+ * an ADMIN trial until this switch is on; then managers get it too, and an
+ * admin's View-as preview shows it. Presentation only -- the Insights payload
+ * is the same for every role, so the server enforces nothing here. Fail
+ * CLOSED: an unreadable property keeps it admin-only. Set from the Health
+ * page ("Released to managers", saveInsightsBriefRelease).
+ */
+var INSIGHTS_BRIEF_MANAGERS_PROP_ = 'INSIGHTS_BRIEF_MANAGERS';
+function insightsBriefManagersEnabled_() {
+  try {
+    return String(PropertiesService.getScriptProperties().getProperty(INSIGHTS_BRIEF_MANAGERS_PROP_) || '') === 'true';
+  } catch (e) { return false; }
+}
+
 /** The sentence a refused request carries (the client has its own copy). */
 function reportPausedMessage_(key) {
   var note = getReportPauses_().note;
@@ -1114,6 +1129,7 @@ var PROP_REGISTRY_ = Object.freeze({
     // Step 5a (Notifications.gs): the manager layer's release switch, and the
     // stored stricter-only values (written by saveNotifyManagerRule).
     NOTIFY_MANAGER_EDIT: 'operator', NOTIFY_MANAGER_RULES: 'operator',
+    INSIGHTS_BRIEF_MANAGERS: 'operator',   // BRF-1: the Insights brief released to managers (#100)
     COACHING_DEPT_RULES: 'operator',
     ALERT_REASON_RULES: 'operator',   // Step 5c: the admin-only alert reasons (saveAlertReasonRule)   // Step 5b: per-dept coaching gates (saveCoachingDeptRule)
     NEON_EGRESS_BUDGET_MB: 'operator', NEON_STORAGE_CAP_MB: 'operator',

@@ -2112,6 +2112,13 @@
     return 'Default ' + (isFinite(t) && t > 0 ? t + '% ' : '') + 'target';
   }
 
+  // BRF-1: PURE. The chip's hover text -- an admin is pointed at the setting,
+  // a manager (or an admin previewing one) at an admin.
+  function insBriefTargetNoteTitle_(adminView) {
+    return 'This department has no answer target of its own, so it is judged against the company default. '
+      + (adminView ? 'Set one in Alerts, Answer targets.' : 'An admin can set one for it.');
+  }
+
   // F28: PURE. Whether the Queue health fold is on screen -- insQhFoldSync_
   // hides it when there is no payload, or one with no totals that is neither
   // an error nor unmapped. A brief row must never point at a hidden section.
@@ -2187,7 +2194,7 @@
     box.innerHTML = '<p class="ins-brief-top"><span class="ins-brief-top-tier ins-brief--' + topTier + '"'
       + ' title="' + escapeHtml(INS_BRIEF_WORD_[topTier]) + '">'
       + insBriefTierIconHtml_(topTier) + '</span>' + escapeHtml(top)
-      + (targetNote ? ' <span class="ins-brief-default" title="This department has no answer target of its own, so it is judged against the company default. Set one in Alerts, Answer targets.">'
+      + (targetNote ? ' <span class="ins-brief-default" title="' + escapeHtml(insBriefTargetNoteTitle_(isAdminView_())) + '">'
           + escapeHtml(targetNote) + '</span>' : '') + '</p>'
       + '<ul class="ins-brief-list">' + ranked.map(function (r) {
         var t = INS_BRIEF_TARGET_[r.key] || {};
@@ -2223,9 +2230,17 @@
   // per-user fold store (insFoldSet_ skips a mounted section).
   var INS_BRIEF_OPEN_ = {};      // brief key -> open, this page load
   var INS_BRIEF_MOUNTED_ = {};   // brief key -> the mounted elements' ids (BR-4: a row may hold several)
+  // BRF-1 (owner 2026-12-11, Operator State #100): an admin always gets the
+  // brief; a manager -- and an admin previewing one in View-as -- only once
+  // INSIGHTS_BRIEF_MANAGERS is on (the envelope's `briefManagers`). PURE in its
+  // inputs: insBriefShownFor_ is the rule, insBriefActive_ reads the page.
+  function insBriefShownFor_(role, viewAsManager, released) {
+    if (role === 'admin') return !viewAsManager || !!released;
+    return role === 'manager' && !!released;
+  }
   function insBriefActive_() {
-    return typeof USER !== 'undefined' && !!USER && USER.role === 'admin'
-      && document.body.getAttribute('data-view-as') !== 'manager';
+    if (typeof USER === 'undefined' || !USER) return false;
+    return insBriefShownFor_(USER.role, document.body.getAttribute('data-view-as') === 'manager', !!USER.briefManagers);
   }
   function insBriefMounted_(el) {
     return !!(el && el.closest && el.closest('#ins-brief'));
@@ -4498,8 +4513,9 @@
       // change against the average of the 3 months before it -- neutral within
       // 2 points, full colour at 15 (insTrendShade_).
       var shadeFill = color, shadeRadius = 3, shadeChange = null;
-      if (metric === 'pct' && !daily && USER.role === 'admin'
-          && document.body.getAttribute('data-view-as') !== 'manager') {
+      // BRF-1: shaded wherever the brief shows -- its Team row quotes the same
+      // 8 / 12-point trend bands, so the chart marks what the row says.
+      if (metric === 'pct' && !daily && insBriefActive_()) {
         shadeChange = series.map(function (s, i) {
           if (i < 3 || !(Number(s.rung) > 0)) return null;
           var p3 = series.slice(i - 3, i);

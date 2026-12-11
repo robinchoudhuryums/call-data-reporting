@@ -31,8 +31,10 @@ for (const f of ['chart.umd.js', 'datalabels.min.js', 'html2canvas-pro.min.js'])
 const role = process.argv[2] || 'admin';   // admin | manager
 // RP-1 (#99): an optional VARIANT -- `paused` builds index-<role>-paused.html
 // with outbound AND direct reporting paused by an admin (drive-paused.js).
+// BRF-1 (#100): `brief` builds index-<role>-brief.html with the Insights brief
+// released to managers (drive-brief-release.js).
 const variant = process.argv[3] || '';
-if (variant && variant !== 'paused') { console.error('unknown variant: ' + variant); process.exit(1); }
+if (variant && variant !== 'paused' && variant !== 'brief') { console.error('unknown variant: ' + variant); process.exit(1); }
 
 let html = fs.readFileSync(path.join(REPO, 'dashboard.html'), 'utf8');
 
@@ -79,6 +81,8 @@ const user = role === 'admin'
   ? { email: 'admin@ums.com', role: 'admin', department: null,
       departments: ['CSR', 'Sales', 'Spanish', 'Power', 'Billing'] }
   : { email: 'manager@ums.com', role: 'manager', department: 'CSR' };
+// BRF-1 (#100): renderDashboard_ sends `briefManagers` to admins and managers.
+user.briefManagers = variant === 'brief';
 
 // The google.script mock. Chaining API + name-dispatched fixtures; unmocked
 // RPCs invoke the FAILURE handler async (mirrors a server throw) and log.
@@ -417,6 +421,9 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
     getAccessControlInit: function () { return P['access-init']; },
     getSystemHealth: function () { return P['health']; },
     getUiFlags: function () { return P['ui-flags']; },
+    // BRF-1 (#100): the Health page's "Released to managers" switch.
+    getInsightsBriefRelease: function () { return { enabled: !!(window.__USER__ && window.__USER__.briefManagers) }; },
+    saveInsightsBriefRelease: function (req) { return { enabled: !!(req && req.enabled === true) }; },
     // Batch G: outbound report. Inline fixture; the payload shape is pinned
     // server-side by tests/unit/outbound-report.test.js.
     getOutboundReport: function (req) {

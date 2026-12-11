@@ -302,12 +302,12 @@ test('AT-1: the Outbound / Both / Direct explainers are the table\'s ⓘ; a stat
 
 // ---- 3: the accordion -------------------------------------------------------
 
-test('3: the brief sits under the team cards and above the agent table, admin-only', function () {
+test('3: the brief sits under the team cards and above the agent table (who sees it: brief-release.test.js)', function () {
   const strip = HTML.indexOf('id="dept-team-strip"');
   const brief = HTML.indexOf('<div id="ins-brief"');
   const table = HTML.indexOf('id="dqe-table-title"');
   assert.ok(strip > 0 && brief > strip && table > brief, 'team cards -> brief -> agent table');
-  assert.match(HTML.slice(brief, brief + 200), /data-admin-only/);
+  assert.ok(!/data-admin-only/.test(HTML.slice(brief, brief + 200)), 'BRF-1: insBriefActive_ decides, not data-admin-only');
   assert.equal((HTML.match(/id="ins-brief"/g) || []).length, 1, 'one brief, not a copy left behind');
 });
 
@@ -318,8 +318,8 @@ test('3: sections move into the rows and back home on every rebuild; the store i
   assert.ok(r.indexOf('insBriefMountAll_();') > r.indexOf('box.innerHTML = '), 'mounted after the rows exist');
   assert.match(r, /if \(!insBriefActive_\(\) \|\| !data \|\| !data\.teamStats\) \{\s*insBriefRestoreFolds_\(\);/,
     'a section going home for good takes the viewer\'s saved fold state again (Agents open for a manager)');
-  assert.match(extractFn(S8, 'insBriefActive_'), /USER\.role === 'admin'\s*&& document\.body\.getAttribute\('data-view-as'\) !== 'manager'/,
-    'View-as gets the manager layout');
+  assert.match(extractFn(S8, 'insBriefActive_'), /document\.body\.getAttribute\('data-view-as'\) === 'manager'/,
+    'View-as gets the manager layout (BRF-1: with or without the brief, as released)');
   assert.match(r, /aria-expanded="false" aria-controls="' \+ slotId \+ '"/, 'each row is a disclosure button');
   assert.match(extractFn(S8, 'insFoldSet_'), /if \(live && insBriefMounted_\(live\)\) return;/, 'the accordion never writes the fold store');
   assert.match(extractFn(S8, 'insFoldsApply_'), /if \(el && insBriefMounted_\(el\)\) return;/);

@@ -3216,11 +3216,17 @@ stay pinned by INV-39, INV-53 and INV-06.
   its word (On track / Watch / Needs attention / No signal) kept in `.sr-only`
   and the `title`, so colour is never the only carrier; red uses `--warn`, amber the
   new `--caution` (same values as `--stale`, defined at every `--stale`
-  site). ADMIN-ONLY during the trial: `data-admin-only` on the container,
-  `insBriefActive_()` in `insRenderBrief_` (admin and not View-as), and the
-  `USER.role` check on the trend shading; while the brief shows, `#insights-results.ins-has-brief` hides
-  `#ins-headline` -- guarded by `body:not([data-view-as="manager"])` so the
-  headline returns in View-as. The Agents section is now a fold
+  site). **Who sees it (BRF-1, owner 2026-12-11, Operator State #100):**
+  admins always; managers -- and an admin in View-as -- only once
+  `INSIGHTS_BRIEF_MANAGERS` is on (the envelope's `briefManagers`, sent to
+  admins and managers). ONE rule decides, PURE `insBriefShownFor_` behind
+  `insBriefActive_()`, and every gate reads it: `insRenderBrief_`, the
+  report-live check, and the trend-point shading; the container carries no
+  `data-admin-only`. While the brief shows, `#insights-results.ins-has-brief`
+  hides `#ins-headline` -- with no role or View-as guard, because
+  `insRenderBrief_` drops the class whenever the brief is not shown. The
+  "Default target" chip's hover text follows `isAdminView_()` (an admin is
+  sent to Alerts, a manager to an admin; `insBriefTargetNoteTitle_`). The Agents section is now a fold
   (`data-fold="agents"`, open by default) and leads the report, followed by
   Queue health, Team detail and Trend; every fold head is filled by
   `insSyncFoldHeads_` for every role. drive-smoke asserts the admin brief,

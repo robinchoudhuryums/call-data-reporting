@@ -151,6 +151,10 @@ function renderDashboard_(user) {
     // the layer from the Notifications modal instead.
     notifyEdit: user.role === 'manager' && typeof notifyManagerEditEnabled_ === 'function'
       && notifyManagerEditEnabled_(),
+    // BRF-1 (#100): the Insights brief's release to managers. Sent to admins
+    // too, so View-as previews what a manager will see.
+    briefManagers: (user.role === 'admin' || user.role === 'manager')
+      && typeof insightsBriefManagersEnabled_ === 'function' && insightsBriefManagersEnabled_(),
   };
   // Pre-escape the JSON server-side and pass as a single template
   // string. Two reasons we do this here instead of inline in the
