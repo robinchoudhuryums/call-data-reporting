@@ -4967,3 +4967,19 @@ When something looks wrong, before assuming a code bug, check:
     affected (no digest or alert carries outbound or direct figures; the admin
     trial's "callers not called back" reason is admin-only). Pinned by
     `report-pauses.test.js`; walk S75 after turning a pause on or off.
+100. **Releasing the Insights brief to managers (BRF-1, owner 2026-12-11;
+    dashboard).** The ranked brief (the UX-2 accordion under the team cards)
+    is an ADMIN trial until Health page → **"Released to managers"** →
+    tick **Insights brief** → Save. Stored as `INSIGHTS_BRIEF_MANAGERS=true`;
+    unset (or anything else) = admin-only, so the deploy changes nothing.
+    **What release does (presentation only -- the Insights payload is the same
+    for every role, so the server refuses nothing):** managers get the brief
+    in place of the Insights headline banner, its sections ride in the rows
+    and start collapsed on each load (their saved fold layout returns only if
+    the brief is withdrawn), the 12-month answer-rate chart shades points off
+    their 3-month average, and the "Default target" chip tells them an admin
+    can set a target. An admin's **View as** then previews the brief too
+    (before release it hides it). Managers pick a change up on their next page
+    load; untick + Save withdraws it the same way, no redeploy. A failed
+    property read keeps it admin-only. Pinned by `brief-release.test.js` +
+    `drive-brief-release.js`; walk S61 (the View-as step) after turning it on.

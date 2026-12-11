@@ -2080,6 +2080,36 @@ function saveReportPauses(req) {
   }
 }
 
+// -- Released to managers (BRF-1 / Operator State #100) ------------------------
+// The Insights brief's release switch (INSIGHTS_BRIEF_MANAGERS; Config.gs has
+// the reader). Same discipline as the pause editor above: assertAdmin_ +
+// LockService + a Logger audit line; off deletes the property. Presentation
+// only: managers pick it up on their next page load.
+
+/** Admin RPC: whether the Insights brief is released to managers. */
+function getInsightsBriefRelease() {
+  assertAdmin_();
+  return { enabled: insightsBriefManagersEnabled_() };
+}
+
+/** Admin RPC: release (or withdraw) the Insights brief for managers. */
+function saveInsightsBriefRelease(req) {
+  assertAdmin_();
+  var on = !!(req && req.enabled === true);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10 * 1000);
+  try {
+    var props = PropertiesService.getScriptProperties();
+    if (on) props.setProperty(INSIGHTS_BRIEF_MANAGERS_PROP_, 'true');
+    else props.deleteProperty(INSIGHTS_BRIEF_MANAGERS_PROP_);
+    Logger.log('saveInsightsBriefRelease: %s set INSIGHTS_BRIEF_MANAGERS=%s',
+      Session.getActiveUser().getEmail(), on ? 'true' : '(off)');
+    return { enabled: on };
+  } finally {
+    try { lock.releaseLock(); } catch (e) { /* best-effort */ }
+  }
+}
+
 // -- Report Usage summary ------------------------------------------------------
 
 var REPORT_USAGE_SUMMARY_DAYS_ = 30;   // aggregation window

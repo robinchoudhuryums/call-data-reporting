@@ -552,12 +552,13 @@
            row opens ITS section in place beneath it (insBriefToggle_ moves the
            section's existing element into the row's slot and back home again
            when the brief goes away -- View-as, a manager, a re-render).
-           Every section starts collapsed on each page load. ADMIN-ONLY while
-           trialled (data-admin-only, so View-as hides it too); while it shows,
-           the Insights headline banner is hidden by CSS
-           (#insights-results.ins-has-brief). Colour rules: docs/next-steps.md
-           "UX-2 RULED". -->
-      <div id="ins-brief" class="ins-brief" data-admin-only style="display:none;"
+           Every section starts collapsed on each page load. BRF-1: admins
+           always; managers (and View-as) once INSIGHTS_BRIEF_MANAGERS is on --
+           insBriefActive_ decides and insRenderBrief_ shows or hides it, so it
+           carries no data-admin-only. While it shows, the Insights headline
+           banner is hidden by CSS (#insights-results.ins-has-brief). Colour
+           rules: docs/next-steps.md "UX-2 RULED". -->
+      <div id="ins-brief" class="ins-brief" style="display:none;"
            role="region" aria-label="This period's findings, most urgent first"></div>
 
       <!-- (Round-16, owner: the Insights hand-off TEASER STRIP is RETIRED --
@@ -2664,6 +2665,22 @@
           <div class="esc-resolve-actions">
             <button class="btn" id="health-pause-save" type="button">Save</button>
             <span id="health-pause-status" role="status" aria-live="polite" class="al-hint"></span>
+          </div>
+        </div>
+        <!-- BRF-1 (#100): surfaces still on ADMIN trial, released to managers
+             here. The Insights brief is the one so far. -->
+        <div class="al-section" id="health-release-section" style="display:none;">
+          <h3 class="al-section-title">Released to managers</h3>
+          <p class="al-hint">
+            Tick to show the <strong>Insights brief</strong> (the ranked accordion under the team cards)
+            to <strong>managers</strong> as well as admins; View as then previews it too. Untick to take it
+            back. Managers pick a change up on their next page load. No redeploy.
+          </p>
+          <label class="health-uiflag-row"><input type="checkbox" id="health-release-brief"> Insights brief
+            <span id="health-release-state"></span></label>
+          <div class="esc-resolve-actions">
+            <button class="btn" id="health-release-save" type="button">Save</button>
+            <span id="health-release-status" role="status" aria-live="polite" class="al-hint"></span>
           </div>
         </div>
         <!-- R7 (G-3): admin UI-surface toggles (UI_FLAGS Script Property).

@@ -3487,6 +3487,31 @@
         })
         .saveReportPauses({ keys: keys, note: noteEl ? noteEl.value : '' });
     });
+    // BRF-1 (#100): the "Released to managers" switch.
+    const relSave = $('health-release-save');
+    const relBox = $('health-release-brief');
+    if (relBox) relBox.addEventListener('change', function () { healthReleaseDirty_ = true; });
+    if (relSave) relSave.addEventListener('click', function () {
+      const st = $('health-release-status');
+      const on = !!(relBox && relBox.checked);
+      if (st) st.textContent = 'Saving…';
+      relSave.disabled = true;
+      google.script.run
+        .withSuccessHandler(function (resp) {
+          relSave.disabled = false;
+          healthReleaseDirty_ = false;
+          const en = !!(resp && resp.enabled);
+          if (relBox) relBox.checked = en;
+          healthReleaseState_(en);
+          if (st) st.textContent = 'Saved — the Insights brief is ' + (en ? 'shown to managers' : 'admin-only')
+            + '. Managers pick this up on their next page load.';
+        })
+        .withFailureHandler(function (err) {
+          relSave.disabled = false;
+          if (st) st.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+        })
+        .saveInsightsBriefRelease({ enabled: on });
+    });
     // R7 (G-3): UI surface toggles editor.
     const uiSave = $('health-uiflags-save');
     // B3/CL-15: a tick the admin has not saved yet survives a Health reload.
@@ -3572,6 +3597,39 @@
           + ' — press Refresh to try again.</div>';
       })
       .getReportPauses();
+  }
+  // BRF-1 (#100): the release switch, loaded the same way (token + unsaved-kept).
+  var healthReleaseSeq_ = 0;
+  var healthReleaseDirty_ = false;
+  function healthReleaseState_(on) {
+    const el = $('health-release-state');
+    if (el) el.innerHTML = on ? ' — <strong>released</strong>' : ' — admin-only';
+  }
+  function healthLoadRelease_() {
+    const section = $('health-release-section');
+    const box = $('health-release-brief');
+    if (!section || !box) return;
+    const tok = ++healthReleaseSeq_;
+    const st = $('health-release-status');
+    const save = $('health-release-save');
+    google.script.run
+      .withSuccessHandler(function (resp) {
+        if (tok !== healthReleaseSeq_) return;
+        section.style.display = '';
+        if (save) save.disabled = false;
+        if (healthReleaseDirty_) { if (st) st.textContent = 'Unsaved change kept — Save to apply it.'; return; }
+        box.checked = !!(resp && resp.enabled);
+        healthReleaseState_(box.checked);
+      })
+      .withFailureHandler(function (err) {
+        if (tok !== healthReleaseSeq_) return;
+        section.style.display = '';
+        if (healthReleaseDirty_) return;
+        if (save) save.disabled = true;
+        if (st) st.textContent = 'Couldn’t load the release switch: '
+          + (err && err.message ? err.message : String(err)) + ' — press Refresh to try again.';
+      })
+      .getInsightsBriefRelease();
   }
   function healthLoadUiFlags_() {
     const list = $('health-uiflags-list');
@@ -3659,6 +3717,7 @@
     if ($('health-table')) $('health-table').style.display = 'none';
     healthLoadUiFlags_();   // R7 (G-3): the toggle editor loads alongside
     healthLoadPauses_();    // RP-1 (#99)
+    healthLoadRelease_();   // BRF-1 (#100)
     google.script.run
       .withSuccessHandler(function (data) {
         if (tok !== healthLoadSeq_) return;

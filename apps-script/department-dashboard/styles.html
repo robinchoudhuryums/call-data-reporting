@@ -1047,10 +1047,11 @@
   .ins-fold-summary:hover .ds-zone-label { color: var(--ink); }
   .ins-fold-head { color: var(--muted); font-size: 12.5px; }
   .ins-fold-head .ins-fold-muted { color: var(--muted); font-style: italic; }
-  /* UX-2: the ranked brief (insRenderBrief_). Admin-only while trialled; while
-     it shows, the headline banner it replaces is hidden -- except in View-as,
-     where data-admin-only hides the brief and the headline must come back. */
-  body:not([data-view-as="manager"]) #insights-results.ins-has-brief #ins-headline { display: none !important; }
+  /* UX-2: the ranked brief (insRenderBrief_). While it shows, the headline
+     banner it replaces is hidden. BRF-1: insRenderBrief_ sets .ins-has-brief
+     only while the brief is on screen (admins; managers and View-as once it is
+     released), so the class alone decides -- no role or View-as guard. */
+  #insights-results.ins-has-brief #ins-headline { display: none !important; }
   .ins-brief { margin: 0 0 14px; }
   .ins-brief-top { font-size: 15px; font-weight: 600; margin: 0 0 8px; color: var(--ink); }
   .ins-brief-top .ins-brief-top-tier { display: inline-flex; align-items: center; justify-content: center;

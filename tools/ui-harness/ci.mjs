@@ -58,6 +58,9 @@ const SETUP = [
   // RP-1 (#99): the same two sites with outbound + direct paused by an admin.
   ['node', ['build-harness.js', 'admin', 'paused'], 'build admin site (reports paused)'],
   ['node', ['build-harness.js', 'manager', 'paused'], 'build manager site (reports paused)'],
+  // BRF-1 (#100): the same two sites with the Insights brief released to managers.
+  ['node', ['build-harness.js', 'admin', 'brief'], 'build admin site (brief released)'],
+  ['node', ['build-harness.js', 'manager', 'brief'], 'build manager site (brief released)'],
   // Agent role Phase B: the agent app's site, from a payload built by the REAL
   // getAgentHome (drive-agent.js below is its only rendered check).
   ['node', ['build-agent.js'], 'build agent site (payload from real getAgentHome)'],
@@ -113,6 +116,10 @@ const STAGES = [
   // RP-1 (#99): an admin's "under construction" pause -- a manager sees the
   // note in every outbound place and nothing is fetched; the admin is untouched.
   ['node', ['drive-paused.js'], 'reports paused for managers: under-construction notes (RP-1)'],
+  // BRF-1 (#100): the Insights brief released -- a manager gets it (headline
+  // hidden, Team row opens the trend on Team total, the manager chip wording),
+  // View-as previews it, and the Health switch reads and saves.
+  ['node', ['drive-brief-release.js'], 'Insights brief released to managers (BRF-1)'],
   // E5 / ST4 (broad-scan 259): the SEQUENCES before the UX-2 / 6c gates open --
   // dept switch with the brief open, dept switch in the Outbound view, view-as
   // in and out, the Callbacks jump. Every other stage checks one state; the

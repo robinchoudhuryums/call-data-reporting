@@ -144,6 +144,15 @@ bite-checking a manager assertion, rebuild the manager site AFTER the mutation.
   (still held, #98) shows nothing, and no outbound endpoint is called. Admin:
   nothing reads as paused, the outbound view loads, no note shows anywhere;
   View-as a manager shows the pause and leaving it removes it.
+- `drive-brief-release.js` — (BRF-1, Operator State #100) the Insights
+  brief RELEASED to managers, on the two `brief` builds (`build-harness.js
+  <role> brief`: `briefManagers: true` in the envelope). Manager: the brief
+  renders under the team cards with no Trend row, the headline banner is
+  hidden, the Team row opens the trend chart in place on Team total, the
+  "Default target" chip points at an admin, no unmocked calls. Admin: View-as
+  keeps the brief; Health → "Released to managers" reads ticked and unticking
+  + Save withdraws it. The default builds keep the trial (drive-smoke /
+  drive-crossstate).
 - `drive-deptoutbound.js` — (since LB-2, 2026-10-28, the one-line agent
   table: 7 cells on CSR, the group row with its keys, every inbound and
   outbound bar adding up to its counts with the per-day pace under them, the
