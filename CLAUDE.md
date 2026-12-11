@@ -1699,7 +1699,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   cache prefix; bump the relevant version on any aggregation-rule change
   (cache-version-sync's S2 sweep fails on an unregistered prefix). See INV-30 for current versions. **Admin-modal init blobs are
   cached too (Batch 1):** the Outlier Fix + Dept Config init payloads
-  (`orphanFix:init:v1` in OrphanFix.gs, `deptConfig:init:v1` in DeptConfig.gs)
+  (`orphanFix:init:v2` in OrphanFix.gs, `deptConfig:init:v1` in DeptConfig.gs)
   each scan sheets / Neon on every open, so they cache under
   `REPORT_CACHE_TTL_SECONDS` and are busted on EVERY write via
   `bustOrphanFixCache_()` / `dcBustCaches_()` -- admin-only surfaces, so the

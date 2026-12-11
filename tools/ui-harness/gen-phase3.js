@@ -112,6 +112,9 @@ for (let i = 6; i >= 0; i--) {
   const d = ago(i);
   dqeRows.push(dqeRow({ month: d.slice(0,7), date: d, agent: 'Anna Reyes', ext: '101', unique: 8, rung: 10, missed: 1, answered: 9, ttt: '0:30:00', att: '0:03:20' }));
   dqeRows.push(dqeRow({ month: d.slice(0,7), date: d, agent: 'Jon Smyth (Temp)', ext: '777', unique: 2, rung: 4, missed: 1, answered: 3, ttt: '0:09:00', att: '0:03:00' }));
+  // OF-1: a sister-company (Universal Dialysis) agent, rung only through its
+  // queue ext 782 -- left off the Outlier Fix list, and the modal says so.
+  if (i < 2) dqeRows.push(dqeRow({ month: d.slice(0,7), date: d, agent: 'Uma Dialysis', ext: '782', unique: 1, rung: 1, answered: 1, ttt: '0:02:00', att: '0:02:00' }));
 }
 const QCD_HEADER = ['Month Year','Week','Date','Call Queue','Call Source','Total Calls','Total Answered','Abandoned','Longest Wait','Avg Answer','Abandoned %','Violations'];
 const qcdRows = [QCD_HEADER];

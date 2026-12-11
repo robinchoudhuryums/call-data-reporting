@@ -590,7 +590,7 @@ complete set of prefixes.
 | `NeonRead.gs` (derived agent/ext pairs) | `neonAgentExts:vN:` | `v1` |
 
 Operational (non-report) keys, versioned the same way and tracked by the same
-test: `orphanFix:init:v1` (OrphanFix.gs) and `deptConfig:init:v1`
+test: `orphanFix:init:v2` (OrphanFix.gs) and `deptConfig:init:v1`
 (DeptConfig.gs) -- admin-modal init blobs busted on every write;
 `presence:v1` (SystemHealth.gs) -- the live-presence map; `mailThrottle:v1`
 (Config.gs) -- the per-user report-email throttle; `escSchema:v2`

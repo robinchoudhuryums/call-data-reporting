@@ -2378,6 +2378,18 @@
           + 'They are listed once the names above are on a roster.'
         : '';
     }
+    // OF-1: say how many were left off as sister-company staff, and why.
+    const sisEl = $('of-sister-note');
+    if (sisEl) {
+      const sis = data.sisterHidden || {};
+      const sisN = sis.count || 0;
+      const sisQ = (sis.queues || []).map(function (q) { return 'ext ' + q.ext + ', ' + q.label; }).join('; ');
+      sisEl.style.display = sisN ? '' : 'none';
+      sisEl.textContent = sisN
+        ? fmtNumber(sisN) + (sisN === 1 ? ' person' : ' people') + ' seen only on a sister company’s queue '
+          + (sisN === 1 ? 'is' : 'are') + ' left off this list: ' + sisQ + '.'
+        : '';
+    }
     const ignored = data.ignored || [];
     const box = $('of-ignored');
     if (box) box.style.display = ignored.length ? '' : 'none';
