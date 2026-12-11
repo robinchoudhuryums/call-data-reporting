@@ -339,7 +339,7 @@ test('UI-3: the client keys the cached YTD payload by view-as scope and re-fetch
     'a cached payload is fresh only for the view-as scope (and, F48, the latest date) it was fetched under');
   assert.ok(!/ovYtdData && ovYtdData\.available\)/.test(ov.replace(/function ovYtdFresh_[\s\S]*?\n  \}/, '')),
     'every YTD freshness check must go through ovYtdFresh_');
-  const apply = ov.slice(ov.indexOf('function applyViewAs_('), ov.indexOf('function applyViewAs_(') + 4000);
+  const apply = ov.slice(ov.indexOf('function applyViewAs_('), ov.indexOf('function applyViewAs_(') + 6000);
   assert.match(apply, /ovChartRange === 'ytd'[\s\S]*?ovLoadYtdChart_\(\)/,
     'entering/exiting view-as re-fetches the YTD series when YTD is on screen');
 });

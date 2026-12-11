@@ -1158,7 +1158,8 @@ test('6c: the outbound vetting gate and the My Department outbound surfaces are 
     // UX-1: the window is the page's (obSectionWindow_), so the guard is just "no window".
     // Step 3 (owner 2026-10-16): the fold is the brief's Outbound row, so it no
     // longer follows the outbound COLUMNS toggle -- obAllowed_ directly.
-    /var allowed = \(typeof obAllowed_ === 'function'\) && obAllowed_\(\);\n\s*if \(!allowed \|\| !meta\) \{ insObHide_\(\); return; \}/,
+    // RP-1 (#99): an admin's pause shows the note in its place (no fetch).
+    /var allowed = \(typeof obAllowed_ === 'function'\) && obAllowed_\(\);\n\s*if \(allowed && typeof reportPaused_ === 'function' && reportPaused_\('outbound'\)\) \{ insObPaused_\(\); return; \}[^\n]*\n\s*if \(!allowed \|\| !meta\) \{ insObHide_\(\); return; \}/,
     'the Insights Outbound fold must take its permission from obAllowed_ (the ONE client gate)');
 
   // G1: the Insights Callbacks fold (the Outbound report moving onto My
@@ -1178,7 +1179,8 @@ test('6c: the outbound vetting gate and the My Department outbound surfaces are 
   // Batch E2: the Overview tiles' outbound line is stripped on serve while the
   // gate stands, and FAILS CLOSED when OutboundReport.gs is not loaded.
   assert.match(read('CompanyOverview.gs', DASH),
-    /if \(typeof OUTBOUND_VETTING_GATE_ === 'undefined' \|\| OUTBOUND_VETTING_GATE_\) \{\n\s*delete out\.outboundCoverageStart;\n\s*if \(Array\.isArray\(out\.depts\)\) out\.depts\.forEach\(function \(d\) \{ if \(d\) delete d\.outbound; \}\);/,
+    // RP-1 (#99): or while an admin has outbound reporting paused for managers.
+    /if \(typeof OUTBOUND_VETTING_GATE_ === 'undefined' \|\| OUTBOUND_VETTING_GATE_\n\s*\|\| \(typeof reportPausedFor_ === 'function' && reportPausedFor_\('outbound', user\)\)\) \{\n\s*delete out\.outboundCoverageStart;\n\s*if \(Array\.isArray\(out\.depts\)\) out\.depts\.forEach\(function \(d\) \{ if \(d\) delete d\.outbound; \}\);/,
     'personalizeOverview_ must strip the tiles\' outbound line for non-admins while OUTBOUND_VETTING_GATE_ stands');
 });
 
@@ -1199,13 +1201,15 @@ test('DRL-1: the Direct Calls release switch and the manager surfaces are releas
   assert.match(gs, /if \(directVettingGated_\(\) && user\.role !== 'admin'\) \{/,
     'the report\'s admin-only throw no longer reads the switch');
   assert.match(read('AgentDay.gs', DASH),
-    /var directOk = isAdmin \|\| \(typeof directVettingGated_ === 'function' && !directVettingGated_\(\)\);/,
+    /var directReleased = typeof directVettingGated_ === 'function' && !directVettingGated_\(\);[\s\S]{0,300}?var directOk = \(isAdmin \|\| directReleased\) && !directPaused;/,
     'the agent panel\'s per-call list no longer reads the switch');
 
   const html = read('dashboard.html', DASH);
   const btn = html.match(/<button[^>]*data-dir-pick="direct"[^>]*>/);
   const panel = html.match(/<div[^>]*id="dept-team-direct"[^>]*>/);
-  assert.ok(btn && panel, 'the Direct button or #dept-team-direct is missing from dashboard.html');
+  // RP-1 (#99): the Direct "under construction" note beside the switch.
+  const pauseNote = html.match(/<span[^>]*dept-dir-paused[^>]*data-paused-text="direct"[^>]*>/);
+  assert.ok(btn && panel && pauseNote, 'the Direct button, #dept-team-direct or the Direct pause note is missing from dashboard.html');
   const s5 = read('script-5-dept.html', DASH);
   const tdc = s5.slice(s5.indexOf('function tdcActive_()'), s5.indexOf('function tdcKey_()'));
   const adminOnlyTdc = /USER\.role === 'admin'\s*&& document\.body\.getAttribute\('data-view-as'\) !== 'manager'/.test(tdc);
@@ -1214,6 +1218,7 @@ test('DRL-1: the Direct Calls release switch and the manager surfaces are releas
   const held = {
     'the Direct button keeps data-admin-only': /data-admin-only/.test(btn[0]),
     '#dept-team-direct keeps data-admin-only': /data-admin-only/.test(panel[0]),
+    'the Direct pause note keeps data-admin-only': /data-admin-only/.test(pauseNote[0]),
     'tdcActive_ is admin-only (and off in View-as)': adminOnlyTdc,
     'the agent panel\'s showDirect needs isAdminView_()': /isAdminView_\(\)/.test(sd),
   };

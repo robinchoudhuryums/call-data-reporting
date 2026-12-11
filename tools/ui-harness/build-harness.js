@@ -29,6 +29,10 @@ for (const f of ['chart.umd.js', 'datalabels.min.js', 'html2canvas-pro.min.js'])
 }
 
 const role = process.argv[2] || 'admin';   // admin | manager
+// RP-1 (#99): an optional VARIANT -- `paused` builds index-<role>-paused.html
+// with outbound AND direct reporting paused by an admin (drive-paused.js).
+const variant = process.argv[3] || '';
+if (variant && variant !== 'paused') { console.error('unknown variant: ' + variant); process.exit(1); }
 
 let html = fs.readFileSync(path.join(REPO, 'dashboard.html'), 'utf8');
 
@@ -959,6 +963,10 @@ html = html.replace('<?!= companyHolidaysJson ?>', JSON.stringify([]));
 // #81: the fixture's all-department exception days, as renderDashboard_ injects them.
 html = html.replace('<?!= exceptionDaysJson ?>', JSON.stringify(((P['exception-init'] || {}).days || []).filter(function (d) { return d.active !== false && !(d.depts || []).length; }).map(function (d) { return d.date; })));
 html = html.replace('<?!= uiFlagsJson ?>', JSON.stringify([]));
+// RP-1 (#99): nothing paused, except in the `paused` variant.
+html = html.replace('<?!= reportPausesJson ?>', JSON.stringify(variant === 'paused'
+  ? { keys: ['outbound', 'direct'], note: 'Moving to the new phone system.' }
+  : { keys: [], note: '' }));
 html = html.replace('<?!= answerTargetsJson ?>', JSON.stringify({ global: 80, band: 10 }));
 // R23: the display-standards bundle (per-dept answer targets + amber bands,
 // CSR transfer tiers, the abandon standard) -- mirrors getStandardsBundle_'s
@@ -979,6 +987,6 @@ html = html.replace(/<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/chartjs-plu
 html = html.replace(/<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/html2canvas-pro[^"]*"[^>]*>/, '<script src="vendor/html2canvas-pro.min.js">');
 // Fonts: keep the Google Fonts links (they fail closed to fallbacks offline).
 
-const out = path.join(SITE, 'index-' + role + '.html');
+const out = path.join(SITE, 'index-' + role + (variant ? '-' + variant : '') + '.html');
 fs.writeFileSync(out, html);
 console.log('built ' + out + ' (' + Math.round(html.length / 1024) + ' KB)');

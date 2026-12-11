@@ -4909,8 +4909,9 @@ When something looks wrong, before assuming a code bug, check:
        A clean run clears its window properties.
     4. **Release -- every piece in ONE commit.** Set `DIRECT_VETTING_GATE_` to
        `false`; in `dashboard.html` drop `data-admin-only` (and
-       `style="display:none;"`) from the `data-dir-pick="direct"` button and
-       `#dept-team-direct`; make `tdcActive_` (script-5-dept) admin OR
+       `style="display:none;"`) from the `data-dir-pick="direct"` button,
+       `#dept-team-direct` and the Direct "under construction" note beside the
+       switch (`.dept-dir-paused[data-paused-text="direct"]`, #99); make `tdcActive_` (script-5-dept) admin OR
        manager, View-as included; make the agent panel's `showDirect`
        (script-10-escalations) `!!meta.directSource` (the server decides);
        drop `meta.vetting`. `cross-file-pins.test.js` ("DRL-1: ... released
@@ -4925,3 +4926,33 @@ When something looks wrong, before assuming a code bug, check:
        button, the Team Direct Calls panel and the agent panel's Direct tab
        show for their own department only; another department is refused;
        the Overview tiles carry no direct-line row.
+99. **Pausing outbound / direct call reporting for managers -- "under
+    construction" (RP-1, owner 2026-12-11; dashboard).** Health page →
+    **"Paused for managers (under construction)"**: tick **Outbound call
+    reporting** and / or **Direct call reporting**, optionally type a one-line
+    note (e.g. "Moving to RingCentral -- back in a few weeks."), Save. Stored as
+    `REPORTS_PAUSED` (comma list) + `REPORTS_PAUSED_NOTE`; unset = nothing
+    paused, so the deploy changes nothing. **What a pause does:** for every
+    NON-admin the server refuses the data (every outbound read goes through
+    `outboundResolveRequest_`; the Direct Calls report through
+    `directCallResolveRequest_`; the Overview strips the tiles' outbound row;
+    the agent panel leaves the calls out; the called-back list's callback path
+    stops) and each place a manager would have seen it shows "<report> is under
+    construction. <note or 'It will be back soon.'>": My Department's Outbound
+    and Inbound + outbound buttons hide (the table shows inbound) with the note
+    beside the switch; the Insights Outbound and Callbacks sections; the
+    Overview tile's Outbound row; the agent panel's Outbound tab, its outbound
+    figures and the day strip; the day quick view; for Direct, the Team Direct
+    Calls panel, the Direct button and the agent panel's Direct tab. **Admins
+    keep the real figures**; View-as shows the manager page. Managers pick a
+    change up on their next page load (an already-open tab gets the refusal as
+    its error on its next outbound read). **Direct while HELD (#98):** managers
+    never had it, so a direct pause shows them nothing; it starts to matter once
+    #98 releases -- that release commit also drops `data-admin-only` +
+    `style="display:none;"` from the Direct note beside the switch
+    (`.dept-dir-paused[data-paused-text="direct"]`; cross-file-pins checks it
+    with the rest). Not a vetting gate: a failed property read means nothing
+    paused (the release switches stay the fail-closed gates). Emails are not
+    affected (no digest or alert carries outbound or direct figures; the admin
+    trial's "callers not called back" reason is admin-only). Pinned by
+    `report-pauses.test.js`; walk S75 after turning a pause on or off.

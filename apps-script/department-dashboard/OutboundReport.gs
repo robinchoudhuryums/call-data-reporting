@@ -180,6 +180,11 @@ function outboundResolveRequest_(req) {
   if (OUTBOUND_VETTING_GATE_ && user.role !== 'admin') {
     throw new Error('The Outbound report is admin-only while it is being vetted.');
   }
+  // RP-1 (#99): the admin's "under construction" pause. Every outbound read a
+  // manager can reach comes through this resolver, so one check covers them.
+  if (typeof reportPausedFor_ === 'function' && reportPausedFor_('outbound', user)) {
+    throw new Error(reportPausedMessage_('outbound'));
+  }
 
   const from = String((req && req.from) || '').trim();
   const to   = String((req && req.to)   || '').trim();

@@ -927,6 +927,11 @@ function getAgentDay(req) {
   var insurerOk = isAdmin || !!(scope.user && scope.user.role === 'manager');
   var cap = agentDayFetchCapture_(scope.agentName, scope.date, { insurer: insurerOk });
   out.meta.neonAvailable = cap.available;
+  // RP-1 (#99): outbound reporting paused by an admin -- a non-admin gets no
+  // outbound calls or callback cues (the panel says "under construction").
+  // Dropped HERE, before anything counts them, so no figure below carries them.
+  var obPaused = typeof reportPausedFor_ === 'function' && reportPausedFor_('outbound', scope.user);
+  if (obPaused) { cap.outbound = []; cap.callbackMatches = []; }
   var labelCtx = agentDayLabelContext_(scope, cap, insurerOk);
 
   var inbound = [];
@@ -980,7 +985,10 @@ function getAgentDay(req) {
   // AC-6: the Direct tab -- ADMIN-ONLY while the Direct Calls report is
   // vetted (its own gate); everyone else gets no list and no source.
   // DRL-1: the same release switch as the report (Operator State #98).
-  var directOk = isAdmin || (typeof directVettingGated_ === 'function' && !directVettingGated_());
+  var directReleased = typeof directVettingGated_ === 'function' && !directVettingGated_();
+  // RP-1 (#99): the admin's pause wins over the release for a non-admin.
+  var directPaused = typeof reportPausedFor_ === 'function' && reportPausedFor_('direct', scope.user);
+  var directOk = (isAdmin || directReleased) && !directPaused;
   var dir = directOk ? agentDayDirect_(cap, scope.agentName, scope.date)
     : { rows: [], source: null, captureStart: null, truncated: false };
   out.direct = dir.rows;
@@ -995,6 +1003,8 @@ function getAgentDay(req) {
   out.meta.degradedReason = agentDayDegradedReason_(out.meta, cap.available,
     { inbound: cap.inbound.length, outbound: cap.outbound.length });
   out.meta.outboundCaptured = agentDayOutboundCaptured_(out.meta, scope.date);
+  if (obPaused) { out.meta.outboundCaptured = false; out.meta.outboundPaused = true; }
+  if (directPaused && directReleased) out.meta.directPaused = true;   // released, then paused
   out.reconcile = agentDayReconcile_(out.counts, out.day, out.meta.tier);
   // EXC-2 (#81): the day is shown in full -- this page lists what happened --
   // but a day the reports leave out says so (absent when it is not one).
@@ -1211,7 +1221,11 @@ function getAgentDayStrip(req) {
 
   var dqe = agentDayFetchDalRows_(from, to, { agentName: scope.agentName, missedDetail: false });   // F33
   agentDayNarrow_(dqe, scope, req && req.department, false);   // F29
-  var ob = agentDayFetchOutboundByDay_(scope.agentName, from, to);
+  // RP-1 (#99): paused outbound is not read at all for a non-admin; the strip
+  // shows "outbound –" with the reason in meta.outboundPaused.
+  var obPaused = typeof reportPausedFor_ === 'function' && reportPausedFor_('outbound', scope.user);
+  var ob = obPaused ? { available: false, rows: [] }
+    : agentDayFetchOutboundByDay_(scope.agentName, from, to);
   var folded = agentDayStripDays_(dqe, scope.agentName, ob.rows, {
     outboundAvailable: ob.available, captureStart: AGENT_DAY_OUTBOUND_CAPTURE_START_,
     maxDays: AGENT_DAY_STRIP_MAX_DAYS_,
@@ -1230,6 +1244,7 @@ function getAgentDayStrip(req) {
       from: from, to: to, maxDays: AGENT_DAY_STRIP_MAX_DAYS_,
       totalActiveDays: folded.totalActiveDays, shown: folded.days.length,
       outboundAvailable: ob.available,
+      outboundPaused: obPaused,
       outboundCaptureStart: AGENT_DAY_OUTBOUND_CAPTURE_START_,
       computeMs: new Date().getTime() - t0,
     },

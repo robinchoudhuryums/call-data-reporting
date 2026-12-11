@@ -134,6 +134,16 @@ bite-checking a manager assertion, rebuild the manager site AFTER the mutation.
   on (Step 5a); the coaching gates, Met / Rotated / Dismissed and the held
   manager email (Step 5b); the alert reasons' sentences and Preview rows
   (Step 5c).
+- `drive-paused.js` — (RP-1, Operator State #99) the admin's "under
+  construction" pause, on the two `paused` builds (`build-harness.js <role>
+  paused`: outbound AND direct paused, with a note). Manager: the Overview
+  tiles' Outbound row, the My Department switch (Outbound / Inbound +
+  outbound hidden, the note beside it, the inbound table even with a saved
+  Inbound + outbound view), the Insights Outbound and Callbacks sections, the
+  agent panel's Outbound tab, figures and day strip all show the note, Direct
+  (still held, #98) shows nothing, and no outbound endpoint is called. Admin:
+  nothing reads as paused, the outbound view loads, no note shows anywhere;
+  View-as a manager shows the pause and leaving it removes it.
 - `drive-deptoutbound.js` — (since LB-2, 2026-10-28, the one-line agent
   table: 7 cells on CSR, the group row with its keys, every inbound and
   outbound bar adding up to its counts with the per-day pace under them, the

@@ -55,6 +55,9 @@ const SETUP = [
   ['node', ['gen-phase3.js'], 'escalations + admin-modal fixtures'],
   ['node', ['build-harness.js', 'admin'], 'build admin site'],
   ['node', ['build-harness.js', 'manager'], 'build manager site'],
+  // RP-1 (#99): the same two sites with outbound + direct paused by an admin.
+  ['node', ['build-harness.js', 'admin', 'paused'], 'build admin site (reports paused)'],
+  ['node', ['build-harness.js', 'manager', 'paused'], 'build manager site (reports paused)'],
   // Agent role Phase B: the agent app's site, from a payload built by the REAL
   // getAgentHome (drive-agent.js below is its only rendered check).
   ['node', ['build-agent.js'], 'build agent site (payload from real getAgentHome)'],
@@ -107,6 +110,9 @@ const STAGES = [
   // a browser shows (the wrong table, the inbound panel painting back, the
   // switch leaking to a manager or surviving view-as).
   ['node', ['drive-deptoutbound.js'], 'My Department outbound view (Batch D)'],
+  // RP-1 (#99): an admin's "under construction" pause -- a manager sees the
+  // note in every outbound place and nothing is fetched; the admin is untouched.
+  ['node', ['drive-paused.js'], 'reports paused for managers: under-construction notes (RP-1)'],
   // E5 / ST4 (broad-scan 259): the SEQUENCES before the UX-2 / 6c gates open --
   // dept switch with the brief open, dept switch in the Outbound view, view-as
   // in and out, the Callbacks jump. Every other stage checks one state; the

@@ -347,7 +347,9 @@ test('QV-1: released WITH the day bars; outbound behind obAllowed_; day bars onl
   assert.match(extractFn(S5, 'dqvActive_'), /return dtsBarsActive_\(\);/, 'one gate: the pop-up ships to managers when the bars do');
   assert.match(extractFn(S5, 'dqvOpen_'), /var i = dqvDayIndex_\(st, barIdx\);\s*if \(i < 0\) return;/, 'QV-4: any bar opens a DAY (a week / month bar its first workday)');
   const show = extractFn(S5, 'dqvShow_');
-  assert.match(show, /var showOb = obAllowed_\(\);/, 'the outbound column stays admin-only after the release');
+  // RP-1 (#99): obLive_ = obAllowed_ minus an admin's pause.
+  assert.match(show, /var showOb = obLive_\(\);/, 'the outbound column stays admin-only after the release');
+  assert.match(S5, /function obLive_\(\) \{\s*return obAllowed_\(\) && !\(typeof reportPaused_ === 'function' && reportPaused_\('outbound'\)\);/);
   assert.match(show, /dqvFetchDays_\(\[b\], showOb, false,/, 'QV-2: the open day is ONE request, outbound only where the viewer sees it');
   assert.match(show, /dqvAgentsHtml_\(day\.summary, \(showOb && !e\.outbound\) \? day\.outbound : null, showOb\)/,
     'a failed outbound part leaves the column on dashes');
@@ -373,7 +375,7 @@ test('QV-1b / QV-2: neighbour prefetch -- both neighbours in ONE request, once t
   const pre = extractFn(S5, 'dqvPrefetch_');
   assert.match(pre, /if \(!DQV_\.open \|\| !st \|\| DQV_\.i !== i\) return;/, 'a closed pop-up or a day stepped past prefetches nothing');
   assert.match(pre, /var near = \[st\.bs\[i - 1\], st\.bs\[i \+ 1\]\]\.filter\(Boolean\);/, 'the two neighbours only, never the whole range');
-  assert.match(pre, /if \(near\.length\) dqvFetchDays_\(near, obAllowed_\(\), true,/, 'ONE prefetch request (prefetch: true -> no usage row)');
+  assert.match(pre, /if \(near\.length\) dqvFetchDays_\(near, obLive_\(\), true,/, 'ONE prefetch request (prefetch: true -> no usage row)');
   const fd = extractFn(S5, 'dqvFetchDays_');
   assert.match(fd, /if \(e && e\.done\) \{ setTimeout\(function \(\) \{ ok\(e\.data, b\); \}, 0\); return; \}/, 'a held day replays asynchronously');
   assert.match(fd, /if \(e\) \{ e\.w\.push\(/, 'a day in flight (a prefetch) is joined by the step, never re-sent');

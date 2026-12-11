@@ -72,6 +72,11 @@ function directCallResolveRequest_(req) {
   if (directVettingGated_() && user.role !== 'admin') {
     throw new Error('The Direct Calls report is admin-only while it is being vetted.');
   }
+  // RP-1 (#99): the admin's "under construction" pause (after the release
+  // switch: while that holds, a manager is refused for that reason first).
+  if (typeof reportPausedFor_ === 'function' && reportPausedFor_('direct', user)) {
+    throw new Error(reportPausedMessage_('direct'));
+  }
 
   const from = String((req && req.from) || '').trim();
   const to   = String((req && req.to)   || '').trim();

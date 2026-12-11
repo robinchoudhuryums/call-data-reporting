@@ -2516,7 +2516,11 @@
       html += '<div class="ds-note">No daily totals for this agent on this date.</div>';
     }
     html += group('Outbound', 'calls this agent placed', 'out');
-    if (meta.outboundCaptured) {
+    // RP-1 (#99): paused by an admin (the server sends a manager none; a View-as
+    // preview still receives the admin's data, so the client decides too).
+    if (meta.outboundPaused || (typeof reportPaused_ === 'function' && reportPaused_('outbound'))) {
+      html += reportPausedNoteHtml_('outbound');
+    } else if (meta.outboundCaptured) {
       // SB-1 (owner 2026-10-28): one bar instead of five tiles -- every call
       // placed lands in exactly one of connected / rang out / brief / unknown
       // (AgentDay.gs buckets each unconnected call once), so the parts add up
@@ -2603,7 +2607,9 @@
     }
     const outList = $('ad-outbound-list');
     if (outList) {
-      outList.innerHTML = (data.outbound || []).length
+      outList.innerHTML = (meta.outboundPaused || reportPaused_('outbound'))   // RP-1 (#99)
+        ? reportPausedNoteHtml_('outbound')
+        : (data.outbound || []).length
         ? (data.outbound || []).map(function (c) { return adOutboundCardHtml_(c, meta.date); }).join('')
         : '<div class="ds-note">No outbound calls recorded for this agent on this day.</div>';
     }
@@ -3094,12 +3100,15 @@
     // The agent's roster home the server resolved (its entitlement), so the
     // tint is that dept's standard -- the same one the Answer % column uses.
     const dept = meta.department || (typeof getRequestedDept === 'function' ? getRequestedDept() : '');
+    const stripObPaused = !!meta.outboundPaused || reportPaused_('outbound');
     const boxes = days.map(function (d) {
       const on = d.date === selected;
-      const ob = d.outboundCaptured ? fmtNumber(d.outbound || 0) + ' outbound' : 'outbound –';
+      // RP-1 (#99): paused -> the dash, with the reason in the title.
+      const obOn = d.outboundCaptured && !stripObPaused;
+      const ob = obOn ? fmtNumber(d.outbound || 0) + ' outbound' : 'outbound –';
       return '<button type="button" class="ap-day' + (on ? ' is-on' : '') + (d.exceptionDay ? ' is-exception' : '') + '" data-ap-date="' + escapeHtml(d.date) + '"'
         + ' aria-pressed="' + (on ? 'true' : 'false') + '"'
-        + ' title="' + escapeHtml(d.date) + (d.outboundCaptured ? '' : ' · outbound not captured')
+        + ' title="' + escapeHtml(d.date) + (obOn ? '' : (stripObPaused ? ' · outbound reporting under construction' : ' · outbound not captured'))
         // EXD-1: the reason is admin-typed free text -- escaped like every
         // other string that reaches markup (it sat raw inside this attribute).
         + (d.exceptionDay ? ' · ' + escapeHtml(excMarkText_(d.exceptionDay)) : '') + '">'   // EXC-2 (#81)
@@ -3107,7 +3116,7 @@
         +   apDayRateHtml_(d, dept) + '</span>'
         + '<span class="ap-day-d">' + escapeHtml(apShortDate_(d.date)) + '</span>'
         + '<span class="ap-day-f"><b>' + fmtNumber(d.answered || 0) + '</b> ans · <i>' + fmtNumber(d.missed || 0) + '</i> miss</span>'
-        + '<span class="ap-day-f' + (d.outboundCaptured ? ' ap-day-ob' : '') + '">' + ob + '</span>'
+        + '<span class="ap-day-f' + (obOn ? ' ap-day-ob' : '') + '">' + ob + '</span>'
         + '</button>';
     }).join('');
     const total = Number(meta.totalActiveDays) || days.length;
@@ -3458,7 +3467,12 @@
     const direct = (data && data.direct) || [];
     // AC-6: admins only (the server sends none otherwise). F17: and not inside a
     // View-as preview, where the real admin still receives it.
-    const showDirect = !!meta.directSource && isAdminView_();
+    // RP-1 (#99): a paused family keeps its tab and shows the note in it --
+    // Direct only where the viewer would otherwise have the tab (released, or
+    // the admin's own data inside a preview).
+    const obPaused = !!meta.outboundPaused || reportPaused_('outbound');
+    const dirPaused = reportPaused_('direct') && (!!meta.directPaused || !!meta.directSource);
+    const showDirect = (!!meta.directSource && isAdminView_()) || dirPaused;
     if (tab === 'direct' && !showDirect) tab = 'in';
     const rec = (data && data.reconcile) || {};
     const tier = adTierNote_(meta);
@@ -3469,11 +3483,11 @@
       return '<button type="button" role="tab" class="ap-tab ap-tab--' + key + (on ? ' is-on' : '') + '" data-ap-tab="' + key + '"'
         + ' id="ap-tab-' + key + '" tabindex="' + (on ? '0' : '-1') + '"'
         + ' aria-selected="' + (on ? 'true' : 'false') + '">' + escapeHtml(label)
-        + '<span class="ap-tab-n">' + fmtNumber(n) + '</span></button>';
+        + (n == null ? '' : '<span class="ap-tab-n">' + fmtNumber(n) + '</span>') + '</button>';
     };
     let list;
-    if (tab === 'out') list = apOutboundTableHtml_(outbound, meta.date);
-    else if (tab === 'direct') list = apDirectTableHtml_(direct, meta, AP_.dview);
+    if (tab === 'out') list = obPaused ? reportPausedNoteHtml_('outbound') : apOutboundTableHtml_(outbound, meta.date);
+    else if (tab === 'direct') list = dirPaused ? reportPausedNoteHtml_('direct') : apDirectTableHtml_(direct, meta, AP_.dview);
     else if (tab === 'rings') list = '<div class="ap-rings">' + rings.map(function (t) { return escapeHtml(String(t)); }).join(' · ') + '</div>';
     else list = apInboundTableHtml_(inbound);
     return '<div class="ap-daybar"><span class="ap-daybar-t">' + escapeHtml(apWeekday_(meta.date) + ' ' + (meta.date || '')) + '</span>'
@@ -3487,13 +3501,13 @@
           + inbound.length + ' inbound and ' + outbound.length + ' outbound calls.</p>' : '')
       + '<div class="ap-tabs" role="tablist" aria-label="Calls on this day">'
       +   tabBtn('in', 'Inbound calls', inbound.length)
-      +   tabBtn('out', 'Outbound calls', outbound.length)
-      +   (showDirect ? tabBtn('direct', 'Direct calls', apDirectListRows_(direct).length) : '')
+      +   tabBtn('out', 'Outbound calls', obPaused ? null : outbound.length)
+      +   (showDirect ? tabBtn('direct', 'Direct calls', dirPaused ? null : apDirectListRows_(direct).length) : '')
       +   (showRings ? tabBtn('rings', 'Missed rings', rings.length) : '')
       + '</div>'
       // ADT-2: the Direct tab's summary sits above its list, outside the
       // list's scroll box so it stays in view while the calls scroll.
-      + (tab === 'direct' ? apDirectSummaryHtml_((data && data.directSummary) || null, !!AP_.dsumAll, apDirectListRows_(direct))
+      + (tab === 'direct' && !dirPaused ? apDirectSummaryHtml_((data && data.directSummary) || null, !!AP_.dsumAll, apDirectListRows_(direct))
           + apDirectFilterHtml_(direct, AP_.dview) : '')
       + '<div class="ap-list" role="tabpanel" aria-labelledby="ap-tab-' + tab + '">' + list + '</div>';
   }

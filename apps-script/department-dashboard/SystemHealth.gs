@@ -2043,6 +2043,43 @@ function saveUiFlags(req) {
   }
 }
 
+// -- Report pauses (RP-1 / Operator State #99) ---------------------------------
+// Admin-only editor for REPORTS_PAUSED / REPORTS_PAUSED_NOTE (Config.gs has the
+// rule and the reader). Same discipline as the UI toggles above: assertAdmin_ +
+// registry validation + LockService + a Logger audit line; an empty set deletes
+// the property. Unlike UI_FLAGS this one IS enforced on the server: the report
+// resolvers, the Overview strip and the agent panel read reportPausedFor_.
+
+/** Admin RPC: what is paused, the note, and the registry (key -> label). */
+function getReportPauses() {
+  assertAdmin_();
+  var cur = getReportPauses_();
+  return { keys: cur.keys, note: cur.note, registry: REPORT_PAUSE_KEYS,
+           noteMax: REPORT_PAUSE_NOTE_MAX_ };
+}
+
+/** Admin RPC: replace the paused set and the note. Unknown keys are dropped. */
+function saveReportPauses(req) {
+  assertAdmin_();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10 * 1000);
+  try {
+    var keys = reportPausesSanitize_((req && req.keys) || []);
+    var note = reportPauseNoteSanitize_(req && req.note);
+    var props = PropertiesService.getScriptProperties();
+    if (keys.length) props.setProperty('REPORTS_PAUSED', keys.join(','));
+    else props.deleteProperty('REPORTS_PAUSED');
+    if (note) props.setProperty('REPORTS_PAUSED_NOTE', note);
+    else props.deleteProperty('REPORTS_PAUSED_NOTE');
+    REPORT_PAUSES_MEMO_ = null;   // this execution now reads the new set
+    Logger.log('saveReportPauses: %s set REPORTS_PAUSED=%s note=%s',
+      Session.getActiveUser().getEmail(), keys.join(',') || '(none)', note ? JSON.stringify(note) : '(none)');
+    return { keys: keys, note: note };
+  } finally {
+    try { lock.releaseLock(); } catch (e) { /* best-effort */ }
+  }
+}
+
 // -- Report Usage summary ------------------------------------------------------
 
 var REPORT_USAGE_SUMMARY_DAYS_ = 30;   // aggregation window
