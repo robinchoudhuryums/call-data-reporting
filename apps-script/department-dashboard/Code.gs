@@ -200,6 +200,12 @@ function renderDashboard_(user) {
   let uiFlags = [];
   try { uiFlags = getUiFlags_(); } catch (e) { uiFlags = []; }
   tmpl.uiFlagsJson = JSON.stringify(uiFlags).replace(/</g, '\\u003c');
+  // RP-1 (#99): the admin's report pauses ({ keys, note }); the client decides
+  // per VIEW (reportPaused_: not for an admin, yes inside View-as). The server
+  // enforces it independently on every request. Nothing paused on a failure.
+  let reportPauses = { keys: [], note: '' };
+  try { reportPauses = getReportPauses_(); } catch (e) { /* nothing paused */ }
+  tmpl.reportPausesJson = JSON.stringify(reportPauses).replace(/</g, '\\u003c');
   // Admin-tunable answer-rate standards (ANSWER_TARGETS Script Property,
   // Config.gs registry) so the client's benchmark tints / headline tones /
   // chart baseline agree with the server-side digest verdict. Seed default

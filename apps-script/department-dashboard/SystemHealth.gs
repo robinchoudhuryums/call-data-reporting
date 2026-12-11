@@ -1664,6 +1664,28 @@ function releaseReadinessRows_(s) {
       s.obGated ? 'Release is the one-commit flip in #63 step 4.' : '');
   }
 
+  // 1b. The Direct Calls data (DRL-1, #98): the same shape as the outbound
+  // views -- a code switch, released on a recent clean vetting run.
+  var dc = [];
+  if (!s.neonConfigured) dc.push('Neon is not configured on this project (#18)');
+  var dAge = ageDays(s.dcVettingLast);
+  if (s.dcGated === false) { /* released: the vetting record no longer gates anything */ }
+  else if (!s.dcVettingLast) dc.push('run runDirectVettingCheck (#98) -- no run recorded');
+  else if (!/^ok parity/.test(String(s.dcVettingResult || ''))) {
+    dc.push('the last vetting run (' + day(s.dcVettingLast) + ') read "' + String(s.dcVettingResult || '').slice(0, 80)
+      + '" -- release only on ok parity');
+  } else if (dAge != null && dAge > RELEASE_VETTING_MAX_AGE_DAYS_) {
+    dc.push('the last clean vetting run is ' + dAge + ' days old -- re-run it');
+  }
+  if (s.dcGated == null) {
+    rows.push({ key: 'rel-direct', label: 'Direct Calls data for managers', status: 'muted', value: 'n/a (probe unavailable)', hint: 'Operator State #98.' });
+  } else {
+    row('rel-direct', 'Direct Calls data for managers', !s.dcGated, dc,
+      'ready to release: vetting read ok parity on ' + day(s.dcVettingLast),
+      'released to managers', '#98',
+      s.dcGated ? 'Release is the one-commit flip in #98.' : '');
+  }
+
   // 2. The alert + coaching manager layer (Steps 5a/5b, #77).
   var nt = [];
   if (!s.alertsTriggerInstalled) nt.push('the daily alerts trigger is not installed (#8) -- the layer only changes a running alert');
@@ -1717,6 +1739,9 @@ function healthReleaseRows_(add, ctx) {
       obGated: (typeof OUTBOUND_VETTING_GATE_ === 'undefined') ? null : !!OUTBOUND_VETTING_GATE_,
       vettingLast: props.getProperty('OUTBOUND_VETTING_LAST'),
       vettingResult: props.getProperty('OUTBOUND_VETTING_LAST_RESULT'),
+      dcGated: (typeof directVettingGated_ === 'function') ? directVettingGated_() : null,
+      dcVettingLast: props.getProperty('DIRECT_VETTING_LAST'),
+      dcVettingResult: props.getProperty('DIRECT_VETTING_LAST_RESULT'),
       notifyOn: String(props.getProperty('NOTIFY_MANAGER_EDIT') || '') === 'true',
       alertsTriggerInstalled: !!installed.runDailyAlerts_,
       coachingOn: String(props.getProperty('COACHING_DELIVERY_ENABLED') || '') === 'true',
@@ -2013,6 +2038,43 @@ function saveUiFlags(req) {
     Logger.log('saveUiFlags: %s set UI_FLAGS=%s',
       Session.getActiveUser().getEmail(), clean.join(',') || '(none)');
     return { flags: clean };
+  } finally {
+    try { lock.releaseLock(); } catch (e) { /* best-effort */ }
+  }
+}
+
+// -- Report pauses (RP-1 / Operator State #99) ---------------------------------
+// Admin-only editor for REPORTS_PAUSED / REPORTS_PAUSED_NOTE (Config.gs has the
+// rule and the reader). Same discipline as the UI toggles above: assertAdmin_ +
+// registry validation + LockService + a Logger audit line; an empty set deletes
+// the property. Unlike UI_FLAGS this one IS enforced on the server: the report
+// resolvers, the Overview strip and the agent panel read reportPausedFor_.
+
+/** Admin RPC: what is paused, the note, and the registry (key -> label). */
+function getReportPauses() {
+  assertAdmin_();
+  var cur = getReportPauses_();
+  return { keys: cur.keys, note: cur.note, registry: REPORT_PAUSE_KEYS,
+           noteMax: REPORT_PAUSE_NOTE_MAX_ };
+}
+
+/** Admin RPC: replace the paused set and the note. Unknown keys are dropped. */
+function saveReportPauses(req) {
+  assertAdmin_();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10 * 1000);
+  try {
+    var keys = reportPausesSanitize_((req && req.keys) || []);
+    var note = reportPauseNoteSanitize_(req && req.note);
+    var props = PropertiesService.getScriptProperties();
+    if (keys.length) props.setProperty('REPORTS_PAUSED', keys.join(','));
+    else props.deleteProperty('REPORTS_PAUSED');
+    if (note) props.setProperty('REPORTS_PAUSED_NOTE', note);
+    else props.deleteProperty('REPORTS_PAUSED_NOTE');
+    REPORT_PAUSES_MEMO_ = null;   // this execution now reads the new set
+    Logger.log('saveReportPauses: %s set REPORTS_PAUSED=%s note=%s',
+      Session.getActiveUser().getEmail(), keys.join(',') || '(none)', note ? JSON.stringify(note) : '(none)');
+    return { keys: keys, note: note };
   } finally {
     try { lock.releaseLock(); } catch (e) { /* best-effort */ }
   }

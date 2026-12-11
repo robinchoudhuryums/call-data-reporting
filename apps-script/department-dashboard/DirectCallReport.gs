@@ -68,8 +68,14 @@ function directCallResolveRequest_(req) {
   // TEMPORARY admin-only re-scope while the busy carve-out + answer-rate
   // numbers are vetted against Raw Data. The per-dept manager path below is
   // KEPT intact so restoring manager access is a one-line removal.
-  if (user.role !== 'admin') {
+  // DRL-1: the release switch (DIRECT_VETTING_GATE_, Operator State #98).
+  if (directVettingGated_() && user.role !== 'admin') {
     throw new Error('The Direct Calls report is admin-only while it is being vetted.');
+  }
+  // RP-1 (#99): the admin's "under construction" pause (after the release
+  // switch: while that holds, a manager is refused for that reason first).
+  if (typeof reportPausedFor_ === 'function' && reportPausedFor_('direct', user)) {
+    throw new Error(reportPausedMessage_('direct'));
   }
 
   const from = String((req && req.from) || '').trim();
@@ -1157,4 +1163,412 @@ function runBackfillBeforeAfter() {
     Logger.log('runBackfillBeforeAfter: no dates typed in -- using the windows already stored.');
   }
   return { dqe: compareDqeBeforeAfter_(), direct: compareDirectBeforeAfter_() };
+}
+
+// ── DRL-1: the release switch + the vetting instrument ─────────────────────
+//
+// Owner 2026-12-10: the Direct Calls data goes to managers (their own
+// department) once vetted -- the report payload behind My Department's Direct
+// view and the Team Direct Calls panel, the their-line / main-line split, and
+// the agent panel's per-call Direct tab. The Overview tile's direct-line row
+// is NOT part of it (personalizeOverview_ keeps stripping it, OVD-1).
+//
+// The SERVER gates read this one switch (directCallResolveRequest_ and
+// getAgentDay's per-call list). Releasing is ONE commit: flip it to false AND
+// un-hide the client surfaces (the Direct button, #dept-team-direct,
+// tdcActive_, the agent panel's showDirect) -- cross-file-pins fails on either
+// half alone ("DRL-1: ... released TOGETHER"). Flip it only on a clean
+// runDirectVettingCheck (Operator State #98).
+var DIRECT_VETTING_GATE_ = true;   // HELD -- release per Operator State #98
+
+/** True while the Direct Calls data is admin-only. */
+function directVettingGated_() {
+  return DIRECT_VETTING_GATE_ !== false;
+}
+
+// What runDirectVettingCheck checks, over one window (default: the 14 days
+// ending yesterday; at most DC_BA_MAX_DAYS_):
+//   A. the Direct Call History SHEET (the primary) equals Neon
+//      `direct_call_history` (the mirror the report reads), every figure of
+//      every (date, department, agent) row;
+//   B. Neon `direct_call_history` equals a RECOUNT from the per-call rows in
+//      Neon `direct_calls` (in-window calls, grouped the way the build counts
+//      them) -- the per-call list the agent panel shows must add up to the
+//      totals the report shows;
+//   C. the REPORT itself (computeDirectCallReport_, live Neon, exception days
+//      included like the stored rows) equals the stored totals, and its
+//      their-line / main-line split adds up to its outside-call figures;
+//   D. the busy carve-out is consistent per call: a ring counted "missed
+//      while free" never names a call the person was busy with. Samples of
+//      busy / free / answered rings are logged with their call ids, to check
+//      by eye against Raw Data or the agent panel's Direct tab.
+// Read-only (no data writes, no caches); stamps DIRECT_VETTING_LAST /
+// _LAST_RESULT for the Health page's Release readiness row. Verdicts: 'ok
+// parity ...' (release on this only), 'MISMATCH ...', 'INCONCLUSIVE ...' (no
+// calls, or dates without per-call rows -- never a pass), 'FAILED ...'.
+var DC_VET_SAMPLE_DEFAULT_ = 6;
+var DC_VET_LINES_MAX_ = 20;
+// Talk is summed per call, rounded per call in `direct_calls`: allow half a
+// second per counted call before calling a talk difference a mismatch.
+var DC_VET_TALK_COUNT_ = {
+  ibIntTalkSec: 'ibIntAnswered', ibExtTalkSec: 'ibExtAnswered',
+  obIntTalkSec: 'obIntTotal', obExtTalkSec: 'obExtTotal',
+};
+
+/** PURE. (date|dept|agent) -> summed figures. Duplicate keys are summed. */
+function dcVetIndex_(rows) {
+  var idx = {};
+  (rows || []).forEach(function (r) {
+    var k = r.date + '|' + r.dept + '|' + r.agent;
+    var o = idx[k];
+    if (!o) { o = idx[k] = {}; DC_BA_FIELDS_.forEach(function (f) { o[f] = 0; }); }
+    DC_BA_FIELDS_.forEach(function (f) { o[f] += Number(r[f]) || 0; });
+  });
+  return idx;
+}
+
+/**
+ * PURE. Every (row, figure) where two indexes disagree. A row missing on one
+ * side counts as zeros there (a row with no calls is never written). `onlyDate`
+ * (optional) limits the comparison to those dates.
+ */
+function dcVetDiff_(a, b, aName, bName, onlyDate) {
+  var keys = {};
+  Object.keys(a).forEach(function (k) { keys[k] = true; });
+  Object.keys(b).forEach(function (k) { keys[k] = true; });
+  var out = [];
+  Object.keys(keys).sort().forEach(function (k) {
+    if (onlyDate && !onlyDate[k.split('|')[0]]) return;
+    var x = a[k] || {}, y = b[k] || {};
+    DC_BA_FIELDS_.forEach(function (f) {
+      var xv = Number(x[f]) || 0, yv = Number(y[f]) || 0;
+      if (xv === yv) return;
+      var cf = DC_VET_TALK_COUNT_[f];
+      if (cf && Math.abs(xv - yv) <= Math.max(Number(x[cf]) || 0, Number(y[cf]) || 0) * 0.5 + 0.5) return;
+      out.push(k.replace(/\|/g, ' / ') + ': ' + f + ' ' + aName + '=' + xv + ' ' + bName + '=' + yv);
+    });
+  });
+  return out;
+}
+
+/** PURE. The report-level totals of a set of stored rows (the report's own sums). */
+function dcVetKpisFromRows_(rows) {
+  var k = { ibAnswered: 0, ibMissedFree: 0, ibMissedBusy: 0, ibTalkSec: 0,
+            ibExtAnswered: 0, ibExtMissedFree: 0, ibExtMissedBusy: 0,
+            obIntTotal: 0, obExtTotal: 0, obIntConnected: 0, obExtConnected: 0 };
+  (rows || []).forEach(function (r) {
+    k.ibAnswered += (Number(r.ibIntAnswered) || 0) + (Number(r.ibExtAnswered) || 0);
+    k.ibMissedFree += (Number(r.ibIntMissedFree) || 0) + (Number(r.ibExtMissedFree) || 0);
+    k.ibMissedBusy += (Number(r.ibIntMissedBusy) || 0) + (Number(r.ibExtMissedBusy) || 0);
+    k.ibTalkSec += (Number(r.ibIntTalkSec) || 0) + (Number(r.ibExtTalkSec) || 0);
+    k.ibExtAnswered += Number(r.ibExtAnswered) || 0;
+    k.ibExtMissedFree += Number(r.ibExtMissedFree) || 0;
+    k.ibExtMissedBusy += Number(r.ibExtMissedBusy) || 0;
+    k.obIntTotal += Number(r.obIntTotal) || 0;
+    k.obExtTotal += Number(r.obExtTotal) || 0;
+    k.obIntConnected += Number(r.obIntConnected) || 0;
+    k.obExtConnected += Number(r.obExtConnected) || 0;
+  });
+  return k;
+}
+
+/**
+ * PURE. The verdict from everything the run collected:
+ *   { label, sheetRows, neonRows, recountRows, perCallDates (iso -> true),
+ *     report: { kpis, to } | null, freeWithBusy, busyNoWith }
+ * Returns { result, legs: { sheetNeon, neonRecount, report, via }, missingPerCall, totals }.
+ */
+function dcVettingVerdict_(x) {
+  var label = x.label || '';
+  var neon = dcVetIndex_(x.neonRows);
+  var totals = dcVetKpisFromRows_(x.neonRows);
+  var calls = totals.ibAnswered + totals.ibMissedFree + totals.ibMissedBusy + totals.obIntTotal + totals.obExtTotal;
+  var legs = { sheetNeon: [], neonRecount: [], report: [], via: [] };
+  legs.sheetNeon = dcVetDiff_(dcVetIndex_(x.sheetRows), neon, 'sheet', 'neon');
+
+  // B: only dates that HAVE per-call rows can be recounted; a date with calls
+  // and no per-call rows is listed, never silently passed.
+  var perCall = x.perCallDates || {};
+  var missingPerCall = {};
+  (x.neonRows || []).forEach(function (r) {
+    var n = 0;
+    DC_BA_FIELDS_.forEach(function (f) { if (!/TalkSec$/.test(f)) n += Number(r[f]) || 0; });
+    if (n > 0 && !perCall[r.date]) missingPerCall[r.date] = true;
+  });
+  legs.neonRecount = dcVetDiff_(neon, dcVetIndex_(x.recountRows), 'neon', 'per-call', perCall);
+
+  // C: the report path, over the window the report actually covered.
+  if (x.report && x.report.kpis) {
+    var rTo = x.report.to || null;
+    var expect = dcVetKpisFromRows_((x.neonRows || []).filter(function (r) { return !rTo || r.date <= rTo; }));
+    var rk = x.report.kpis;
+    var sp = rk.split || {};
+    var side = function (f, k) { return Number(sp[f] && sp[f][k]) || 0; };
+    var got = {
+      ibAnswered: rk.ibAnswered, ibMissedFree: rk.ibMissedFree, ibMissedBusy: rk.ibMissedBusy, ibTalkSec: rk.ibTalkSec,
+      ibExtAnswered: side('ibAnswered', 'ext'), ibExtMissedFree: side('ibMissedFree', 'ext'),
+      ibExtMissedBusy: side('ibMissedBusy', 'ext'),
+      obIntTotal: side('obTotal', 'int'), obExtTotal: side('obTotal', 'ext'),
+      obIntConnected: side('obConnected', 'int'), obExtConnected: side('obConnected', 'ext'),
+    };
+    Object.keys(expect).forEach(function (f) {
+      if ((Number(got[f]) || 0) !== expect[f]) legs.report.push('report ' + f + '=' + (Number(got[f]) || 0) + ' stored=' + expect[f]);
+    });
+    if (rk.via) {
+      [['answered', 'ibExtAnswered'], ['missedFree', 'ibExtMissedFree'], ['missedBusy', 'ibExtMissedBusy']].forEach(function (p) {
+        var s = 0;
+        DIRECT_VIA_CLASSES_.forEach(function (c) { s += Number(rk.via[c] && rk.via[c][p[0]]) || 0; });
+        if (s !== got[p[1]]) legs.via.push('split ' + p[0] + ' ' + s + ' vs outside ' + p[0] + ' ' + got[p[1]]);
+      });
+    } else {
+      legs.via.push('the their-line / main-line split could not be read');
+    }
+  } else {
+    legs.report.push('no report payload');
+  }
+  if (Number(x.freeWithBusy) > 0) {
+    legs.neonRecount.push(x.freeWithBusy + ' ring(s) counted missed while FREE name a call the person was busy with');
+  }
+
+  var out = { legs: legs, missingPerCall: Object.keys(missingPerCall).sort(), totals: totals, calls: calls };
+  var bad = [];
+  if (legs.sheetNeon.length) bad.push('sheet vs Neon ' + legs.sheetNeon.length);
+  if (legs.neonRecount.length) bad.push('Neon vs per-call recount ' + legs.neonRecount.length);
+  if (legs.report.length) bad.push('report vs stored ' + legs.report.length);
+  if (legs.via.length && rkViaReadable_(x)) bad.push('split vs outside calls ' + legs.via.length);
+  if (calls === 0) {
+    out.result = 'INCONCLUSIVE (no direct calls in range -- widen DIRECT_VETTING_FROM/_TO; never release on this) ' + label;
+  } else if (bad.length) {
+    out.result = 'MISMATCH ' + bad.join('; ') + ' (' + label + ') -- do NOT release; the log lists each difference.';
+  } else if (!rkViaReadable_(x)) {
+    out.result = 'INCONCLUSIVE (the their-line / main-line split could not be read -- check Neon, re-run) ' + label;
+  } else if (out.missingPerCall.length) {
+    out.result = 'INCONCLUSIVE (no per-call rows for ' + out.missingPerCall.length + ' date(s) with calls: '
+      + out.missingPerCall.slice(0, 5).join(', ') + (out.missingPerCall.length > 5 ? ', ...' : '')
+      + ' -- re-import them (Operator State #56) or narrow the window) ' + label;
+  } else {
+    out.result = 'ok parity: ' + Object.keys(neon).length + ' agent-days, sheet = Neon = per-call recount = report; '
+      + 'answered ' + totals.ibAnswered + ', missed while free ' + totals.ibMissedFree
+      + ', missed while busy ' + totals.ibMissedBusy + ', calls out ' + (totals.obIntTotal + totals.obExtTotal) + ' ' + label;
+  }
+  return out;
+}
+
+/** PURE helper of dcVettingVerdict_: did the report carry a readable split? */
+function rkViaReadable_(x) {
+  return !!(x && x.report && x.report.kpis && x.report.kpis.via);
+}
+
+/** Recount + per-call dates + busy checks from `direct_calls`, ONE query. Null on failure. */
+function dcVetPerCall_(conn, from, to, dept) {
+  var deptPred = dept ? ' AND c.department = ' + directCallSqlLit_(dept) : '';
+  var dr = "c.call_date BETWEEN '" + from + "'::date AND '" + to + "'::date" + deptPred;
+  var cnt = function (dir, side, outcome) {
+    return "sum(CASE WHEN c.direction = '" + dir + "' AND c.side = '" + side + "'"
+      + (outcome ? " AND c.outcome = '" + outcome + "'" : '') + ' THEN 1 ELSE 0 END)';
+  };
+  var talk = function (dir, side, outcome) {
+    return "sum(CASE WHEN c.direction = '" + dir + "' AND c.side = '" + side + "'"
+      + (outcome ? " AND c.outcome = '" + outcome + "'" : '') + ' THEN COALESCE(c.talk_sec, 0) ELSE 0 END)';
+  };
+  var sel = [];
+  ['int', 'ext'].forEach(function (s) {
+    sel.push(cnt('in', s, 'answered') + ' AS ib_' + s + '_answered');
+    sel.push(cnt('in', s, 'missed_free') + ' AS ib_' + s + '_missed_free');
+    sel.push(cnt('in', s, 'missed_busy') + ' AS ib_' + s + '_missed_busy');
+    sel.push(talk('in', s, 'answered') + ' AS ib_' + s + '_talk_sec');
+    sel.push(cnt('out', s, null) + ' AS ob_' + s + '_total');
+    sel.push(cnt('out', s, 'connected') + ' AS ob_' + s + '_connected');
+    sel.push(talk('out', s, null) + ' AS ob_' + s + '_talk_sec');
+  });
+  var sql = "SELECT json_build_object("
+    + "'rows', (SELECT COALESCE(json_agg(t), '[]') FROM (SELECT c.call_date::text AS date, c.department AS dept, "
+    +   'c.agent_name AS agent, ' + sel.join(', ') + ' FROM direct_calls c WHERE c.in_window AND ' + dr
+    +   ' GROUP BY 1, 2, 3) t), '
+    + "'dates', (SELECT COALESCE(json_agg(DISTINCT c.call_date::text), '[]') FROM direct_calls c WHERE " + dr + "), "
+    + "'freeWithBusy', (SELECT count(*) FROM direct_calls c WHERE c.in_window AND c.direction = 'in' "
+    +   "AND c.outcome = 'missed_free' AND COALESCE(to_jsonb(c)->>'busy_with', '') <> '' AND " + dr + "), "
+    + "'busyNoWith', (SELECT count(*) FROM direct_calls c WHERE c.in_window AND c.direction = 'in' "
+    +   "AND c.outcome = 'missed_busy' AND COALESCE(to_jsonb(c)->>'busy_with', '') = '' AND " + dr + ')'
+    + ')::text AS j';
+  try {
+    var stmt = conn.createStatement();
+    try { stmt.setQueryTimeout(60); } catch (eT) { /* best-effort bound */ }
+    var rs = stmt.executeQuery(sql);
+    var j = rs.next() ? rs.getString('j') : null;
+    if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct-vetting');
+    rs.close(); stmt.close();
+    if (!j) return null;
+    var o = JSON.parse(j);
+    var map = {
+      ib_int_answered: 'ibIntAnswered', ib_int_missed_free: 'ibIntMissedFree', ib_int_missed_busy: 'ibIntMissedBusy',
+      ib_int_talk_sec: 'ibIntTalkSec', ib_ext_answered: 'ibExtAnswered', ib_ext_missed_free: 'ibExtMissedFree',
+      ib_ext_missed_busy: 'ibExtMissedBusy', ib_ext_talk_sec: 'ibExtTalkSec', ob_int_total: 'obIntTotal',
+      ob_int_connected: 'obIntConnected', ob_int_talk_sec: 'obIntTalkSec', ob_ext_total: 'obExtTotal',
+      ob_ext_connected: 'obExtConnected', ob_ext_talk_sec: 'obExtTalkSec',
+    };
+    var dates = {};
+    (o.dates || []).forEach(function (d) { dates[String(d)] = true; });
+    return {
+      rows: (o.rows || []).map(function (r) {
+        var out = { date: String(r.date || ''), dept: String(r.dept || '').trim(), agent: String(r.agent || '').trim() };
+        Object.keys(map).forEach(function (k) { out[map[k]] = Number(r[k]) || 0; });
+        return out;
+      }),
+      dates: dates,
+      freeWithBusy: Number(o.freeWithBusy) || 0,
+      busyNoWith: Number(o.busyNoWith) || 0,
+    };
+  } catch (e) {
+    Logger.log('dcVetPerCall_: the per-call read failed: ' + (e && e.message ? e.message : e));
+    return null;
+  }
+}
+
+/** Sample rings to check by eye: call ids, never a caller's number or hash. */
+function dcVetSamples_(conn, from, to, dept, n) {
+  var deptPred = dept ? ' AND c.department = ' + directCallSqlLit_(dept) : '';
+  var one = function (outcome) {
+    return "(SELECT COALESCE(json_agg(t), '[]') FROM (SELECT c.call_date::text AS date, c.call_id AS id, "
+      + 'c.agent_name AS agent, c.department AS dept, c.side, c.call_start AS start, c.ring_sec AS ring, '
+      + "c.talk_sec AS talk, to_jsonb(c)->>'busy_with' AS busy_with FROM direct_calls c WHERE c.in_window "
+      + "AND c.direction = 'in' AND c.outcome = '" + outcome + "' AND c.call_date BETWEEN '" + from + "'::date AND '"
+      + to + "'::date" + deptPred + ' ORDER BY c.call_date DESC, c.call_start DESC NULLS LAST LIMIT ' + n + ') t)';
+  };
+  try {
+    var stmt = conn.createStatement();
+    var rs = stmt.executeQuery("SELECT json_build_object('busy', " + one('missed_busy') + ", 'free', "
+      + one('missed_free') + ", 'answered', " + one('answered') + ')::text AS j');
+    var j = rs.next() ? rs.getString('j') : null;
+    if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct-vetting');
+    rs.close(); stmt.close();
+    return j ? JSON.parse(j) : null;
+  } catch (e) {
+    Logger.log('dcVetSamples_: the sample read failed: ' + (e && e.message ? e.message : e));
+    return null;
+  }
+}
+
+/**
+ * Editor-run (admin, read-only). Set DIRECT_VETTING_FROM / _TO (optional;
+ * default the 14 days ending yesterday), DIRECT_VETTING_DEPT ('' = every
+ * department), DIRECT_VETTING_SAMPLE (default 6), run, read the Execution log.
+ * Release ONLY on 'ok parity' (Operator State #98). A clean run clears its
+ * window properties; any other verdict keeps them for the re-run.
+ */
+function runDirectVettingCheck() {
+  assertAdmin_();
+  var out;
+  try { out = directVettingCheckRun_(); }
+  catch (e) { releaseRecordOutcome_('DIRECT_VETTING_LAST', 'DIRECT_VETTING_LAST_RESULT', 'ERROR: ' + ((e && e.message) ? e.message : String(e))); throw e; }
+  releaseRecordOutcome_('DIRECT_VETTING_LAST', 'DIRECT_VETTING_LAST_RESULT', (out && out.result) || 'no verdict');
+  return out;
+}
+
+function directVettingCheckRun_() {
+  assertAdmin_();
+  var props = PropertiesService.getScriptProperties();
+  var msDay = 24 * 3600 * 1000;
+  var iso = function (d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); };
+  var to = String(props.getProperty('DIRECT_VETTING_TO') || iso(new Date(Date.now() - msDay))).trim();
+  var from = String(props.getProperty('DIRECT_VETTING_FROM')
+    || iso(new Date(new Date(to + 'T12:00:00Z').getTime() - 13 * msDay))).trim();
+  if (!isIsoDate_(from) || !isIsoDate_(to) || from > to) {
+    throw new Error('DIRECT_VETTING_FROM/_TO must be YYYY-MM-DD with from <= to (got ' + from + ' .. ' + to + ').');
+  }
+  var span = Math.round((Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10))
+    - Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10))) / msDay) + 1;
+  if (span > DC_BA_MAX_DAYS_) {
+    throw new Error('The window is ' + span + ' days; this check takes at most ' + DC_BA_MAX_DAYS_ + ' per run.');
+  }
+  var dept = String(props.getProperty('DIRECT_VETTING_DEPT') || '').trim();
+  if (dept && getAllDepartments_().indexOf(dept) === -1) throw new Error('Unknown department: ' + dept);
+  var sampleN = Math.max(1, Math.min(25, Number(props.getProperty('DIRECT_VETTING_SAMPLE')) || DC_VET_SAMPLE_DEFAULT_));
+  var label = from + '..' + to + (dept ? (' dept=' + dept) : ' (all departments)');
+  var mine = function (r) { return !dept || r.dept === dept; };
+  logPlain_('=== runDirectVettingCheck %s ===', label);
+
+  var sheet = directCallSheetRows_(from, to);
+  if (!sheet) return logStatusReturn_({ result: 'FAILED (the Direct Call History sheet is missing or empty) ' + label });
+  var neonRows = dcNeonHistoryRows_(from, to);
+  if (!neonRows) return logStatusReturn_({ result: 'FAILED (Neon unreachable -- direct_call_history could not be read) ' + label });
+
+  // C first: the report path on LIVE Neon, exception days included (the
+  // stored rows hold them), never a sheet-served payload.
+  var report;
+  var hadInclude = (typeof exceptionIncludeOn_ === 'function') ? exceptionIncludeOn_() : false;
+  try {
+    if (typeof EXCEPTION_INCLUDE_MEMO_ !== 'undefined') EXCEPTION_INCLUDE_MEMO_ = true;
+    DIRECT_VIA_READ_FAILED_ = false;
+    report = computeDirectCallReport_({ from: from, to: to, dept: dept, companyView: !dept, user: { role: 'admin' } });
+  } finally {
+    if (typeof EXCEPTION_INCLUDE_MEMO_ !== 'undefined') EXCEPTION_INCLUDE_MEMO_ = hadInclude;
+  }
+  if (!report || !report.meta || report.meta.available === false) {
+    return logStatusReturn_({ result: 'FAILED (the report could not be computed -- Neon unreachable?) ' + label });
+  }
+  if (report.meta.fallbackSource) {
+    return logStatusReturn_({ result: 'FAILED (the report was served from the ' + report.meta.fallbackSource
+      + ' copy -- Neon unreachable; vetting compares the live Neon report, re-run when it is back) ' + label });
+  }
+
+  var conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
+  if (!conn) return logStatusReturn_({ result: 'FAILED (Neon unreachable for the per-call leg) ' + label });
+  var perCall, samples;
+  try {
+    perCall = dcVetPerCall_(conn, from, to, dept);
+    samples = perCall ? dcVetSamples_(conn, from, to, dept, sampleN) : null;
+  } finally {
+    try { conn.close(); } catch (ce) {}
+  }
+  if (!perCall) return logStatusReturn_({ result: 'FAILED (direct_calls could not be read) ' + label });
+
+  var v = dcVettingVerdict_({
+    label: label,
+    sheetRows: sheet.rows.filter(mine),
+    neonRows: neonRows.filter(mine),
+    recountRows: perCall.rows,
+    perCallDates: perCall.dates,
+    report: { kpis: report.kpis, to: report.meta.to || to },
+    freeWithBusy: perCall.freeWithBusy,
+    busyNoWith: perCall.busyNoWith,
+  });
+
+  logPlain_('rows: sheet %s | Neon %s | per-call recount %s | dates with per-call rows %s',
+    sheet.rows.filter(mine).length, neonRows.filter(mine).length, perCall.rows.length, Object.keys(perCall.dates).length);
+  if (report.meta.to && report.meta.to < to) logPlain_('the report covers %s..%s (the last date with data)', from, report.meta.to);
+  [['A. sheet vs Neon', v.legs.sheetNeon], ['B. Neon vs per-call recount', v.legs.neonRecount],
+   ['C. report vs stored totals', v.legs.report], ['C. their-line / main-line split', v.legs.via]].forEach(function (p) {
+    if (!p[1].length) { logPlain_('%s: match', p[0]); return; }
+    logPlain_('%s: %s difference(s)', p[0], p[1].length);
+    p[1].slice(0, DC_VET_LINES_MAX_).forEach(function (l) { logPlain_('   %s', l); });
+    if (p[1].length > DC_VET_LINES_MAX_) logPlain_('   ... and %s more', p[1].length - DC_VET_LINES_MAX_);
+  });
+  if (v.missingPerCall.length) logPlain_('dates with calls but no per-call rows: %s', v.missingPerCall.join(', '));
+  if (perCall.busyNoWith) {
+    logPlain_('note: %s busy ring(s) carry no "busy with" (written before that was recorded) -- counted, '
+      + 'just not named in the agent panel', perCall.busyNoWith);
+  }
+  if (report.kpis && report.kpis.via) {
+    var u = report.kpis.via.unsplit || {};
+    logPlain_('split: %s outside call(s) have no dial-in recorded (shown as "unsplit")',
+      (Number(u.answered) || 0) + (Number(u.missedFree) || 0) + (Number(u.missedBusy) || 0));
+  }
+  if (samples) {
+    [['missed while BUSY', samples.busy], ['missed while free', samples.free], ['answered', samples.answered]].forEach(function (p) {
+      (p[1] || []).forEach(function (s) {
+        logPlain_('sample %s: %s %s %s (%s) %s ring %ss talk %ss%s -- call %s', p[0], s.date, s.start || '(no time)',
+          s.agent, s.dept, s.side === 'ext' ? 'outside' : 'colleague', Number(s.ring) || 0, Number(s.talk) || 0,
+          s.busy_with ? ' busy with ' + s.busy_with : '', s.id);
+      });
+    });
+    logPlain_('Check a few samples by eye: the call id against Raw Data (or the agent panel Direct tab), '
+      + 'and for a busy ring that the person really was on another call at that time.');
+  }
+  logPlain_('=== %s ===', v.result);
+  if (/^ok parity/.test(v.result)) {
+    clearToolParamsAfterCleanRun_(['DIRECT_VETTING_FROM', 'DIRECT_VETTING_TO', 'DIRECT_VETTING_DEPT', 'DIRECT_VETTING_SAMPLE'],
+      'runDirectVettingCheck');
+  }
+  return logStatusReturn_({ result: v.result, legs: v.legs, missingPerCall: v.missingPerCall, totals: v.totals });
 }

@@ -2165,8 +2165,10 @@
       var cbw = (typeof insCbWindow_ === 'function') ? insCbWindow_() : null;
       var cb = (typeof INS_CB_ !== 'undefined')
         ? insBriefCallbackFor_(INS_CB_, cbw ? [cbw.department, cbw.from, cbw.to].join('|') + excPageKey_() : null) : null;   // F20
+      var obPaused = typeof reportPaused_ === 'function' && reportPaused_('outbound');   // RP-1
       rows.push({ key: 'callbacks', tier: 'grey',
-        text: cb ? 'Callbacks: ' + insCbHeadText_(cb) : 'Callbacks for abandoned callers' });
+        text: obPaused ? 'Callbacks: under construction'
+          : (cb ? 'Callbacks: ' + insCbHeadText_(cb) : 'Callbacks for abandoned callers') });
     }
     var ranked = insBriefRank_(rows);
     var look = insBriefLookCount_(ranked, hasCalls ? topTier : 'grey');   // F23
@@ -2966,12 +2968,28 @@
     if (fold) fold.style.display = 'none';
   }
 
+  // RP-1 (#99): outbound paused by an admin -- the section stays, says so, and
+  // fetches nothing (the server would refuse a manager anyway).
+  function insObPaused_() {
+    var fold = $('ins-ob-fold');
+    if (fold) fold.style.display = '';
+    INS_OB_.key = null; INS_OB_.cur = null; INS_OB_.prior = null; ++INS_OB_.seq;
+    var head = $('ins-ob-fold-head');
+    if (head) head.textContent = 'under construction';
+    var kp = $('ins-ob-kpis');
+    if (kp) kp.innerHTML = reportPausedNoteHtml_('outbound');
+    var nt = $('ins-ob-note');
+    if (nt) nt.style.display = 'none';
+    insBriefRowFromHead_('outbound');
+  }
+
   function insObSync_() {
     var meta = (typeof obSectionWindow_ === 'function') ? obSectionWindow_() : null;
     // Step 3 (owner 2026-10-16): the section no longer follows the outbound
     // COLUMNS toggle -- it is the brief's own Outbound row. obAllowed_ keeps it
     // admin-only until 6c and hidden in View-as.
     var allowed = (typeof obAllowed_ === 'function') && obAllowed_();
+    if (allowed && typeof reportPaused_ === 'function' && reportPaused_('outbound')) { insObPaused_(); return; }   // RP-1
     if (!allowed || !meta) { insObHide_(); return; }
     var key = [meta.department, meta.from, meta.to, meta.priorFrom || '', meta.priorTo || ''].join('|');
     var fold = $('ins-ob-fold');
@@ -3167,6 +3185,17 @@
     var allowed = (typeof obAllowed_ === 'function') && obAllowed_();
     if (!w || !allowed) { fold.style.display = 'none'; clearTimeout(INS_CB_PREFETCH_T_); return; }
     fold.style.display = '';
+    // RP-1 (#99): outbound paused by an admin -- a note, no fetch, no preload.
+    if (typeof reportPaused_ === 'function' && reportPaused_('outbound')) {
+      clearTimeout(INS_CB_PREFETCH_T_);
+      INS_CB_.key = null; INS_CB_.data = null; INS_CB_.error = null; INS_CB_.loadingKey = null;
+      INS_CB_.seq++; INS_CB_.uncSeq++; INS_CB_.cbkSeq++;
+      var pc = $('ins-cb-content'); if (pc) pc.style.display = 'none';
+      var ph = $('ins-cb-fold-head'); if (ph) ph.textContent = 'under construction';
+      insCbState_(reportPausedText_('outbound'));
+      insBriefRowFromHead_('callbacks');
+      return;
+    }
     var key = [w.department, w.from, w.to].join('|') + excPageKey_();   // FO-261-9
     var head = $('ins-cb-fold-head');
     if (key !== INS_CB_.key) {

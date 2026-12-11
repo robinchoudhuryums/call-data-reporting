@@ -1107,10 +1107,11 @@ is re-imported (Operator State #56), so a window spanning the deploy mixes the
 two -- which is what **D0** (`diagnoseDirectCallCounting`, Operator State #80)
 sizes: an opt-in diagnose pass inside `computeDirectCallMetrics` (never a
 copied rule set) counting, per day, what D2 counts differently. **D3:** the same endpoint feeds My Department's Team Direct
-Calls card (client-ui-conventions). **TEMPORARILY admin-only while the carve-out
-numbers are vetted** (the Inbound-report model: latent per-dept manager
-path; release = a one-line gate removal in `directCallResolveRequest_` +
-un-hiding the `data-admin-only` tab). **Neon-down degrades to the SHEET
+Calls card (client-ui-conventions). **Admin-only until released** behind
+`DIRECT_VETTING_GATE_` (DRL-1, owner 2026-12-10): the report's resolver and
+the agent panel's per-call list both read it; vet with `runDirectVettingCheck`
+and release in ONE commit with the My Department surfaces -- the runbook and
+the release scope (the Overview tile row is not in it) are Operator State #98. **Neon-down degrades to the SHEET
 (DC-1)** -- `Direct Call History` is the PRIMARY (Neon is the mirror), so
 `directCallSheetFallback_` re-derives the SAME payload from it via the
 shared `directCallShapePayload_` shaper (source parity pinned by

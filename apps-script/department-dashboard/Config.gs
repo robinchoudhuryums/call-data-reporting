@@ -877,6 +877,80 @@ const UI_FLAG_SURFACES = Object.freeze({
 });
 
 /**
+ * RP-1 (Operator State #99): admin PAUSE switches for a whole report family.
+ * Unlike UI_FLAGS (which hides a surface for EVERYONE, presentation only), a
+ * paused family is withheld from every NON-ADMIN viewer at the SERVER -- the
+ * report resolvers refuse, the Overview strip drops the field, the agent panel
+ * leaves the list out -- and every place a manager would have seen it shows an
+ * "under construction" note instead (client: reportPaused_, script-2-chrome).
+ * Admins keep seeing the real data, so the reports can be rebuilt (a phone-
+ * system move) while managers are told plainly that the section is not ready.
+ *
+ * Stored in two Script Properties, managed from the Health page's "Paused for
+ * managers" editor (getReportPauses / saveReportPauses, SystemHealth.gs):
+ *   REPORTS_PAUSED       comma list of keys below; unset = nothing paused
+ *   REPORTS_PAUSED_NOTE  optional sentence shown after "... is under construction."
+ * A read failure FAILS OPEN (nothing paused): this is a courtesy switch over
+ * data that has already been released, not an access-control gate -- the
+ * release gates (OUTBOUND_VETTING_GATE_, DIRECT_VETTING_GATE_) stay the
+ * fail-closed ones. Viewers pick a change up on their next page load; the
+ * server refuses from the next request. Unknown keys are dropped.
+ */
+const REPORT_PAUSE_KEYS = Object.freeze({
+  outbound: 'Outbound call reporting',
+  direct:   'Direct call reporting',
+});
+var REPORT_PAUSE_NOTE_MAX_ = 200;
+// Per-execution memo (the harness restores every *MEMO* global per call).
+var REPORT_PAUSES_MEMO_ = null;
+
+/** Pure: comma-list/array -> deduped, registry-valid pause keys. */
+function reportPausesSanitize_(raw) {
+  var toks = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(',');
+  var out = [], seen = {};
+  for (var i = 0; i < toks.length; i++) {
+    var k = String(toks[i] || '').trim().toLowerCase();
+    if (k && Object.prototype.hasOwnProperty.call(REPORT_PAUSE_KEYS, k) && !seen[k]) {
+      seen[k] = true; out.push(k);
+    }
+  }
+  return out;
+}
+
+/** Pure: the optional note -- one line of plain text, capped. */
+function reportPauseNoteSanitize_(raw) {
+  var s = String(raw == null ? '' : raw).replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return s.length > REPORT_PAUSE_NOTE_MAX_ ? s.slice(0, REPORT_PAUSE_NOTE_MAX_).trim() : s;
+}
+
+/** { keys, note } as stored. Never throws; a failed read is "nothing paused". */
+function getReportPauses_() {
+  if (REPORT_PAUSES_MEMO_) return REPORT_PAUSES_MEMO_;
+  var res = { keys: [], note: '' };
+  try {
+    var props = PropertiesService.getScriptProperties();
+    res = { keys: reportPausesSanitize_(props.getProperty('REPORTS_PAUSED')),
+            note: reportPauseNoteSanitize_(props.getProperty('REPORTS_PAUSED_NOTE')) };
+  } catch (e) { res = { keys: [], note: '' }; }
+  REPORT_PAUSES_MEMO_ = res;
+  return res;
+}
+
+/** True when `key` is paused AND this viewer is not an admin. */
+function reportPausedFor_(key, user) {
+  if (!user || user.role === 'admin') return false;
+  return getReportPauses_().keys.indexOf(key) !== -1;
+}
+
+/** The sentence a refused request carries (the client has its own copy). */
+function reportPausedMessage_(key) {
+  var note = getReportPauses_().note;
+  return (REPORT_PAUSE_KEYS[key] || 'This report') + ' is under construction. '
+    + (note || 'It will be back soon.');
+}
+
+/**
  * Answer-rate standards (admin-tunable DISPLAY thresholds).
  *
  * The company answer-% target drives the display/tone layer only --
@@ -1028,6 +1102,7 @@ var PROP_REGISTRY_ = Object.freeze({
     DQE_READ_SOURCE: 'operator', QCD_READ_SOURCE: 'operator', CONFIG_SOURCE: 'operator',
     QUEUE_SPLIT_SCOPE: 'operator', AGENT_ROLE_ENABLED: 'operator',
     LOGIN_NOTIFY_ENABLED: 'operator', UI_FLAGS: 'operator',
+    REPORTS_PAUSED: 'operator', REPORTS_PAUSED_NOTE: 'operator',   // RP-1, #99
     COMPANY_HOLIDAYS: 'operator', EMAIL_ALIASES: 'operator', DIAL_IN_LABELS: 'operator',
     AGENT_EMAIL_DOMAINS: 'operator', EMAIL_BCC: 'operator', ACCESS_WELCOME_EMAIL: 'operator',
     ANSWER_TARGETS: 'operator', DEPT_ANSWER_TARGETS: 'operator', TRANSFER_TIERS: 'operator',
@@ -1078,6 +1153,7 @@ var PROP_REGISTRY_ = Object.freeze({
     BRIEF_PROBE_FROM: 'tool', BRIEF_PROBE_TO: 'tool',   // UX-2: probeBriefThresholds window
     COACHING_DELIVERY_LAST: 'engine', COACHING_DELIVERY_LAST_RESULT: 'engine', COACHING_DELIVERY_STARTED: 'engine',   // SF-4
     OUTBOUND_VETTING_LAST: 'engine', OUTBOUND_VETTING_LAST_RESULT: 'engine',   // ST4: the vetting verdict, read by Release readiness
+    DIRECT_VETTING_LAST: 'engine', DIRECT_VETTING_LAST_RESULT: 'engine',       // DRL-1: runDirectVettingCheck's verdict, read by Release readiness
     CALLBACK_PROBE_LAST: 'engine', CALLBACK_PROBE_LAST_RESULT: 'engine',       // ST4: the number-lookup probe's verdict
     COACHING_NOTIFY_PENDING: 'engine',
     COMPANY_HOLIDAYS_SHEET_COPY: 'engine',   // ENG-8: last-good Company Holidays ranges (sheet-read failure fallback)
@@ -1118,6 +1194,8 @@ var PROP_REGISTRY_ = Object.freeze({
     INBOUND_QCD_PARITY_DEPT: 'tool',
     OUTBOUND_VETTING_FROM: 'tool', OUTBOUND_VETTING_TO: 'tool',
     OUTBOUND_VETTING_DEPT: 'tool', OUTBOUND_VETTING_SAMPLE: 'tool',
+    DIRECT_VETTING_FROM: 'tool', DIRECT_VETTING_TO: 'tool',                  // DRL-1: runDirectVettingCheck's window (self-clearing)
+    DIRECT_VETTING_DEPT: 'tool', DIRECT_VETTING_SAMPLE: 'tool',
     OUTBOUND_PROBE_FROM: 'tool', OUTBOUND_PROBE_TO: 'tool',
     OUTBOUND_MIX_AGENTS: 'tool',   // probeOutboundCallMix: which agents (unset = the top diallers)
     OUTBOUND_SOURCE_FROM: 'tool', OUTBOUND_SOURCE_TO: 'tool',   // Batch C: probeOutboundSourceAgreement window

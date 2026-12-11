@@ -2091,7 +2091,10 @@ function personalizeOverview_(blob, user) {
     delete out.unmappedQcd;
     // Batch E2: the tiles' outbound line is admin-only while the Outbound
     // report is (6c). FAIL CLOSED: OutboundReport.gs absent = still gated.
-    if (typeof OUTBOUND_VETTING_GATE_ === 'undefined' || OUTBOUND_VETTING_GATE_) {
+    // RP-1 (#99): and while the admin has outbound reporting paused -- the
+    // tile then shows its "under construction" row (script-3-overview).
+    if (typeof OUTBOUND_VETTING_GATE_ === 'undefined' || OUTBOUND_VETTING_GATE_
+        || (typeof reportPausedFor_ === 'function' && reportPausedFor_('outbound', user))) {
       delete out.outboundCoverageStart;
       if (Array.isArray(out.depts)) out.depts.forEach(function (d) { if (d) delete d.outbound; });
       delete out.outboundPriorWindows;   // Batch F1

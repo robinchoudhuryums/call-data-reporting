@@ -424,7 +424,7 @@ test('F16 / F17: isAdminView_ is the admin who is NOT previewing a manager, and 
   // F17: the raw call-id chip and the agent panel's Direct tab.
   const s5 = src('script-5-dept.html');
   assert.match(between(s5, /function parentIdBadge\(/, /\n  \}\n/), /if \(!isAdminView_\(\)\) \{\s*return pathBtn/);
-  assert.match(src('script-10-escalations.html'), /const showDirect = !!meta\.directSource && isAdminView_\(\);/);
+  assert.match(src('script-10-escalations.html'), /const showDirect = \(!!meta\.directSource && isAdminView_\(\)\) \|\| dirPaused;/);
 });
 
 test('F18: an open agent panel re-opens when its row now belongs to another department', function () {

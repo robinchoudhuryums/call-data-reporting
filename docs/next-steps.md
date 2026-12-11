@@ -49,7 +49,9 @@ batch, items are independent unless marked.
 **What is open (2026-12-08).** Every owner plan and scan batch in the table
 is implemented (cycle 261 included and deployed). **6c, the Outbound release to
 managers, shipped 2026-12-02** on a clean `ok parity` (Operator State #63; walk
-S46 after its deploy); the callback worklist's manager entry point is a later,
+S46 after its deploy); **the Direct Calls data is next (DRL-1, owner
+2026-12-10): the switch and `runDirectVettingCheck` are built, the release is
+one commit on a clean run (Operator State #98)**; the callback worklist's manager entry point is a later,
 separate commit (#95, owner option (a)). Two things are not done: **Batch 5**,
 ending the timezone split (gated, design spike first); and **Phase 3**,
 deferred until Batch 5 has held. Cycle 261's FO-261-13 (the queue report's

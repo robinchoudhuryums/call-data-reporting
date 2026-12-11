@@ -160,6 +160,8 @@
         vaCol.style.display = (escAllDept || (escInit_.departments || []).length > 1) ? '' : 'none';
       }
     }
+    // RP-1 (#99): what is paused depends on whether this is a preview.
+    if (typeof reportPausesApply_ === 'function') reportPausesApply_();
     // F21 (broad-scan 2026-10-14): the Insights trend's admin-only point
     // shading is decided at DRAW time, and a preview of the dept already on
     // screen re-renders nothing (insSyncToDeptWindow_ sees the same dept and
@@ -1088,6 +1090,12 @@
       + (rang ? '<div class="ov-dept-dl-words">' + words + (lag ? ' · through ' + escapeHtml(isoDateShort_(through)) : '') + '</div>' : '');
   }
   function ovBuildObRow_(dept) {
+    // RP-1 (#99): outbound paused by an admin -- the server strips the field for
+    // a manager (and a View-as preview), so the tile says why the row is gone.
+    if (typeof reportPaused_ === 'function' && reportPaused_('outbound')) {
+      return '<div class="ov-dept-tile-row ov-dept-ob" title="' + escapeHtml(reportPausedText_('outbound')) + '">'
+        + '<span class="ov-dir-pill">Outbound</span><span class="ov-dept-ob-none">under construction</span></div>';
+    }
     var ob = dept && dept.outbound && dept.outbound[ovCardPeriod];
     if (!ob) return '';
     var since = (ob.partial && ovLastData && ovLastData.outboundCoverageStart)

@@ -514,7 +514,9 @@ function getOutboundCallJourney_(callId, date, dept, user) {
       // OUTBOUND_VETTING_GATE_ stands, callback data is admin-only everywhere.
       // Neon-only on purpose: the called-back list itself is Neon-only, so the
       // sheet fallback keeps refusing (fail closed).
-      if (!entitled && typeof OUTBOUND_VETTING_GATE_ !== 'undefined' && !OUTBOUND_VETTING_GATE_) {
+      // RP-1 (#99): not while the admin has outbound reporting paused.
+      if (!entitled && typeof OUTBOUND_VETTING_GATE_ !== 'undefined' && !OUTBOUND_VETTING_GATE_
+          && !(typeof reportPausedFor_ === 'function' && reportPausedFor_('outbound', user))) {
         entitled = outboundJourneyCallbackEntitled_(conn, callId, date, dept, deptQueues2);
       }
       if (!entitled) {

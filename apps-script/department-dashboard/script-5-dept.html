@@ -4405,7 +4405,7 @@
     note.textContent = b.excluded
       ? 'An exception day (' + (b.excluded.reason || 'left out of the figures') + '): the page leaves it out; shown here with its own figures.' : '';
     $('day-qv-cards').innerHTML = dqvCardsHtml_(st, i);
-    var showOb = obAllowed_();
+    var showOb = obLive_();   // RP-1: a paused view fetches no outbound
     var agentsEl = $('day-qv-agents'), missedEl = $('day-qv-missed');
     // QV-3: a day already held (prefetched) paints at once, so no busy state
     // flickers in for one frame; anything else shows its loading state now.
@@ -4426,7 +4426,8 @@
       var e = day.errors || {};
       // An outbound part that failed leaves the column on dashes, as before.
       dqvPaint_(agentsEl, e.summary ? errNote('the agents', e.summary)
-        : dqvAgentsHtml_(day.summary, (showOb && !e.outbound) ? day.outbound : null, showOb));
+        : dqvAgentsHtml_(day.summary, (showOb && !e.outbound) ? day.outbound : null, showOb)
+          + (obPausedView_() ? reportPausedNoteHtml_('outbound') : ''));
       dqvPaint_(missedEl, e.missed ? errNote('missed calls', e.missed) : dqvMissedHtml_(day.missed, iso));
       dqvPrefetch_(i);   // QV-1b: once this day has landed, load the days either side
     }, function (err) {
@@ -4449,7 +4450,7 @@
     var st = dqvModel_();
     if (!DQV_.open || !st || DQV_.i !== i) return;
     var near = [st.bs[i - 1], st.bs[i + 1]].filter(Boolean);
-    if (near.length) dqvFetchDays_(near, obAllowed_(), true, function () {}, null);
+    if (near.length) dqvFetchDays_(near, obLive_(), true, function () {}, null);
   }
 
   /**
@@ -4540,7 +4541,8 @@
     var box = row.querySelector('.dqv-ad');
     apPreDay_(agent, iso, dept, function (data) {
       if (tok !== DQV_.seq || DQV_.agentKey !== myKey) return;
-      box.innerHTML = dqvAgentDayHtml_(data, obAllowed_());
+      box.innerHTML = dqvAgentDayHtml_(data, obLive_())
+        + (obPausedView_() ? reportPausedNoteHtml_('outbound') : '');   // RP-1
       box.removeAttribute('aria-busy');
     }, function (err) {
       if (tok !== DQV_.seq || DQV_.agentKey !== myKey) return;
@@ -5233,11 +5235,23 @@
     if (!sw) return false;
     try { return getComputedStyle(sw).display !== 'none'; } catch (e) { return false; }
   }
+  // RP-1 (#99): outbound released to this viewer but PAUSED by an admin -- the
+  // views fall back to inbound and each outbound section shows its note.
+  function obPausedView_() {
+    return obAllowed_() && typeof reportPaused_ === 'function' && reportPaused_('outbound');
+  }
+  // Outbound may actually be FETCHED for this view (released and not paused).
+  function obLive_() {
+    return obAllowed_() && !(typeof reportPaused_ === 'function' && reportPaused_('outbound'));
+  }
   function obEffectiveDir_() {
     if (!obAllowed_()) return 'in';
     // DV-1: the Direct view needs the Direct Calls report, admin-only on its own
     // vetting -- a viewer who cannot read it gets the default view instead.
-    return (obDir_ === 'direct' && !tdcActive_()) ? 'both' : obDir_;
+    var d = (obDir_ === 'direct' && !tdcActive_()) ? 'both' : obDir_;
+    // RP-1 (#99): a paused view is never picked (its buttons are hidden too).
+    if ((d === 'out' || d === 'both') && obPausedView_()) d = 'in';
+    return d;
   }
   // UX-1 (broad-scan 2026-10-12 Batch 3b): the window the Outbound summary and
   // Callbacks sections under the outbound table read -- the PAGE's own loaded
@@ -5426,7 +5440,9 @@
                pending: false, pageFailed: false, last: null };
   function tdcActive_() {
     return typeof USER !== 'undefined' && !!USER && USER.role === 'admin'
-      && document.body.getAttribute('data-view-as') !== 'manager';
+      && document.body.getAttribute('data-view-as') !== 'manager'
+      // RP-1 (#99): paused -> no fetch; the card shows its static note (styles.html).
+      && !(typeof reportPaused_ === 'function' && reportPaused_('direct'));
   }
   function tdcKey_() {
     var m = state.meta || {};

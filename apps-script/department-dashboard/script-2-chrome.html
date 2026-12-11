@@ -29,6 +29,42 @@
     return typeof USER !== 'undefined' && !!USER && USER.role === 'admin'
       && !(typeof viewAsDept_ !== 'undefined' && viewAsDept_);
   }
+  // RP-1 (Operator State #99): report families an admin has PAUSED for
+  // managers (window.__REPORTS_PAUSED__ = { keys, note }). Paused for THIS VIEW
+  // means: not an admin, or an admin inside a View-as preview -- so the preview
+  // shows what a manager sees. The server refuses the data to non-admins on its
+  // own (reportPausedFor_, Config.gs); this only decides what the page shows,
+  // which is an "under construction" note where the figures would have been.
+  var REPORT_PAUSE_LABEL_ = { outbound: 'Outbound call reporting', direct: 'Direct call reporting' };
+  function reportPaused_(key) {
+    try {
+      var p = window.__REPORTS_PAUSED__ || {};
+      return (p.keys || []).indexOf(key) !== -1 && !isAdminView_();
+    } catch (e) { return false; }
+  }
+  function reportPausedText_(key) {
+    var p = window.__REPORTS_PAUSED__ || {};
+    return (REPORT_PAUSE_LABEL_[key] || 'This report') + ' is under construction. '
+      + (p.note || 'It will be back soon.');
+  }
+  function reportPausedNoteHtml_(key) {
+    return '<div class="ds-note report-paused" data-paused="' + escapeHtml(key) + '">'
+      + escapeHtml(reportPausedText_(key)) + '</div>';
+  }
+  // Stamps body[data-reports-paused] (styles.html hides the paused view
+  // buttons and shows the static notes) and fills every [data-paused-text]
+  // note. Run at boot and on every View-as enter / exit (applyViewAs_).
+  function reportPausesApply_() {
+    try {
+      var on = Object.keys(REPORT_PAUSE_LABEL_).filter(reportPaused_);
+      if (on.length) document.body.setAttribute('data-reports-paused', on.join(' '));
+      else document.body.removeAttribute('data-reports-paused');
+      Array.prototype.forEach.call(document.querySelectorAll('[data-paused-text]'), function (el) {
+        el.textContent = reportPausedText_(el.getAttribute('data-paused-text'));
+      });
+    } catch (e) { /* a courtesy switch -- never block boot */ }
+  }
+  reportPausesApply_();
   // Tier C: who gets the header dept SELECTOR. Admins + all-dept managers pick
   // any dept; a MULTI-dept manager (>1 assigned dept, allDepts false) picks
   // among their assigned subset. A single-dept manager has no selector (their

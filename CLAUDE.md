@@ -233,7 +233,7 @@ npm run ci:ui                # gen payloads -> build admin+manager -> assert
 # CI=true, where absence FAILS (F-9: a workflow refactor that loses the
 # install step must not turn the gate silently green); chromium-path.js
 # globs the Playwright browser revision, so CHROMIUM_PATH is rarely needed.
-# SEVENTEEN ASSERTING drivers gate it, eighteen runs (drive-smoke as two role
+# EIGHTEEN ASSERTING drivers gate it, nineteen runs (drive-smoke as two role
 # shards, SPEED-2) (`tools/ui-harness/ci.mjs`; one line each
 # in tools/ui-harness/README.md "Asserting drivers" -- the per-driver list
 # lives there, not here; SPEED-1: they run 4 at a time, UI_HARNESS_JOBS). Two pins ride on them: `cross-file-pins.test.js`
@@ -2119,6 +2119,8 @@ items for anything it flags or doesn't cover.)
 95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's phone number can be shown, one call per click, logged to `Callback Number Log` first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release
 96. The build ledger (ST3) -- the `Build Ledger` tab cdr-import writes per rebuilt date + output; the Health `rule-register` row names dates still on an older import rule; re-import them (#56); a new non-retroactive rule bumps `BUILD_LEDGER_RULES_VERSION_` + `IMPORT_RULE_CHANGES_`
 97. `diagnoseQueueSplitTalk` (F41-0, cdr-import, read-only): how much of the per-queue split's talk would move if it followed the answering queue; runs the held Call_Legs tabs through the build's own probe mode -- F41 CLOSED 2026-12-02: 0 of 3,773 calls would move, the earliest-queue rule stays
+98. Direct Calls data for managers (DRL-1) -- HELD behind `DIRECT_VETTING_GATE_`; run `runDirectVettingCheck` (dashboard, read-only) and release only on `ok parity`, in ONE commit with the My Department surfaces (cross-file-pins); the Overview tile row stays admin-only
+99. Pausing outbound / direct call reporting for managers (RP-1) -- Health → "Paused for managers": managers see "under construction" where the data was and the server refuses it; admins keep the figures; unset = nothing paused
 
 ## Cycle Workflow Config
 
@@ -2318,6 +2320,7 @@ S71 | Links and reloads keep what the user asked for: a digest link loads once, 
 S72 | Paper, a phone, dark mode and a screen reader: print with a modal open, modals at phone width, tier words, named charts (NPS) | Subsystem: Department Dashboard
 S73 | Partial days: an admin marks a part day, the per-day pace changes and says why, nothing else moves (P7) | Subsystem: Department Dashboard
 S74 | Callback worklist: one caller's number at a time, logged first, gone when the window closes (P11) | Subsystem: Department Dashboard
+S75 | Outbound / direct reporting paused for managers: "under construction" in place of the data (RP-1) | Subsystem: Department Dashboard
 
 ### Frozen Subsystems
 - DQE Report Legacy — manager-facing reports in `apps-script/dqe-report/`. Frozen because migration to Department Dashboard is complete: Individual Report, Performance Report, Compare Ranges, Missed Calls Report, and Low Answer Rate Alerts all live in the dashboard. Replacement: Department Dashboard. Awaiting decommission of the legacy spreadsheet. Unfreeze only if a bug is found in legacy that affects production decisions before the spreadsheet is retired.

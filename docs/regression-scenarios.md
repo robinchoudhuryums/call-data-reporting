@@ -830,3 +830,15 @@ S74 | Callback worklist: one caller's number at a time, logged first, gone when 
     - In the console as the admin, ask for a call that is NOT on the list (any other call id): refused as "not on the callback worklist", and the log sheet records "refused: not on the worklist".
   Expected: as described; a number appears only in the one cell, only after a click, and only for a listed caller; the log sheet holds every lookup and never a number; nothing about the worklist is emailed or exported.
 
+S75 | Outbound / direct reporting paused for managers: "under construction" in place of the data (RP-1) | Subsystem: Department Dashboard
+  Steps:
+    - As the ADMIN, Admin ▾ → Health → "Paused for managers (under construction)". Tick Outbound call reporting, type a note (e.g. "Moving to RingCentral."), Save. The status says 1 report paused.
+    - Reload as the admin: My Department, the Overview and the agent panel still show outbound figures as before.
+    - View as a manager (header View-as, any department), then as a real test manager: on My Department the direction switch shows Inbound only, with "Outbound call reporting is under construction. Moving to RingCentral." beside it, and the table is the inbound table; the Team Outbound panel is not shown.
+    - Open the Insights region: the Outbound and Callbacks sections read "under construction" in their heads and show the note inside; the brief's two rows say "under construction".
+    - Overview: every tile's Outbound row reads "under construction" (hover shows the note).
+    - Click an agent row: the panel's Outbound tab has no count and shows the note; the Outbound figures block shows the note; the day strip reads "outbound –" with "outbound reporting under construction" on hover. Open a day bar's quick view: the agent table has no outbound column and the note sits under it.
+    - As the manager, in the console: `google.script.run.withFailureHandler(function (e) { console.log(e.message); }).getDeptOutboundSummary({ from: '<yesterday>', to: '<yesterday>' })` is refused with the same sentence.
+    - Back as the admin, untick it and Save; a manager's reload shows outbound again exactly as before.
+    - Once Direct is released (#98): repeat with Direct call reporting -- the Direct button hides, the Team Direct Calls panel and the agent panel's Direct tab show the note, and getDirectCallReport refuses a manager with it.
+  Expected: as described; admins never lose the figures; a manager never sees a paused family's numbers, only the note; nothing else on the page changes.

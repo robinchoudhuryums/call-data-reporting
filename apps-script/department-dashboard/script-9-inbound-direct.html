@@ -2757,6 +2757,8 @@
   function obDlSync_(prefix, req, opts) {
     const fold = $(prefix + '-fold');
     if (!fold || !req) return;
+    // RP-1 (#99): outbound paused for this view -- the server would refuse it.
+    if (typeof reportPaused_ === 'function' && reportPaused_('outbound')) return;
     const v = obDlView_(prefix);
     const key = (req.department || '') + '|' + req.from + '|' + req.to + excPageKey_();   // FO-261-9
     const prefetchMs = (opts && opts.prefetchMs) || 0;
@@ -3456,6 +3458,35 @@
     wireBackup('health-backup-install',   'installNeonBackupTrigger',   'Installing…');
     wireBackup('health-backup-uninstall', 'uninstallNeonBackupTrigger', 'Uninstalling…');
     wireBackup('health-backup-now',       'runNeonBackupNow',           'Backing up… (can take a minute)');
+    // RP-1 (#99): the "Paused for managers" editor.
+    const pauseSave = $('health-pause-save');
+    const pauseSec = $('health-pause-section');
+    if (pauseSec) pauseSec.addEventListener('change', function () { healthPauseDirty_ = true; });
+    if (pauseSec) pauseSec.addEventListener('input', function () { healthPauseDirty_ = true; });
+    if (pauseSave) pauseSave.addEventListener('click', function () {
+      const list = $('health-pause-list');
+      if (!list) return;
+      const keys = Array.prototype.slice.call(list.querySelectorAll('input[type=checkbox]:checked'))
+        .map(function (cb) { return cb.getAttribute('data-pause'); });
+      const noteEl = $('health-pause-note');
+      const st = $('health-pause-status');
+      if (st) st.textContent = 'Saving…';
+      pauseSave.disabled = true;
+      google.script.run
+        .withSuccessHandler(function (resp) {
+          pauseSave.disabled = false;
+          healthPauseDirty_ = false;
+          const n = (resp && resp.keys) ? resp.keys.length : 0;
+          if (noteEl && resp) noteEl.value = resp.note || '';
+          if (st) st.textContent = 'Saved — ' + (n ? n + ' report' + (n === 1 ? '' : 's') + ' paused for managers'
+            : 'nothing paused') + '. Managers pick this up on their next page load.';
+        })
+        .withFailureHandler(function (err) {
+          pauseSave.disabled = false;
+          if (st) st.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+        })
+        .saveReportPauses({ keys: keys, note: noteEl ? noteEl.value : '' });
+    });
     // R7 (G-3): UI surface toggles editor.
     const uiSave = $('health-uiflags-save');
     // B3/CL-15: a tick the admin has not saved yet survives a Health reload.
@@ -3497,6 +3528,51 @@
   // silently; it now says so (a server with no registry still hides it).
   var healthUiFlagsSeq_ = 0;
   var healthUiFlagsDirty_ = false;
+  // RP-1 (#99): the pause editor, loaded the same way (token + unsaved-kept).
+  var healthPauseSeq_ = 0;
+  var healthPauseDirty_ = false;
+  function healthLoadPauses_() {
+    const list = $('health-pause-list');
+    const section = $('health-pause-section');
+    if (!list || !section) return;
+    const tok = ++healthPauseSeq_;
+    const st = $('health-pause-status');
+    const save = $('health-pause-save');
+    google.script.run
+      .withSuccessHandler(function (resp) {
+        if (tok !== healthPauseSeq_) return;
+        if (!resp || !resp.registry) { section.style.display = 'none'; return; }
+        section.style.display = '';
+        if (save) save.disabled = false;
+        if (healthPauseDirty_ && list.querySelector('input[type=checkbox]')) {
+          if (st) st.textContent = 'Unsaved changes kept — Save to apply them.';
+          return;
+        }
+        const keys = resp.keys || [];
+        list.innerHTML = Object.keys(resp.registry).map(function (k) {
+          const on = keys.indexOf(k) !== -1;
+          return '<label class="health-uiflag-row"><input type="checkbox" data-pause="' + escapeHtml(k) + '"'
+            + (on ? ' checked' : '') + '> ' + escapeHtml(resp.registry[k])
+            + (on ? ' — <strong>paused</strong>' : '') + '</label>';
+        }).join('');
+        const noteEl = $('health-pause-note');
+        if (noteEl) noteEl.value = resp.note || '';
+      })
+      .withFailureHandler(function (err) {
+        if (tok !== healthPauseSeq_) return;
+        section.style.display = '';
+        if (healthPauseDirty_ && list.querySelector('input[type=checkbox]')) {
+          if (st) st.textContent = 'Couldn’t re-read the saved pauses ('
+            + (err && err.message ? err.message : String(err)) + '); your unsaved changes are kept.';
+          return;
+        }
+        if (save) save.disabled = true;
+        list.innerHTML = '<div class="ds-note">Couldn’t load the report pauses: '
+          + escapeHtml(err && err.message ? err.message : String(err))
+          + ' — press Refresh to try again.</div>';
+      })
+      .getReportPauses();
+  }
   function healthLoadUiFlags_() {
     const list = $('health-uiflags-list');
     const section = $('health-uiflags-section');
@@ -3582,6 +3658,7 @@
     reportSetStatus_('health-status', 'loading', 'Checking…');
     if ($('health-table')) $('health-table').style.display = 'none';
     healthLoadUiFlags_();   // R7 (G-3): the toggle editor loads alongside
+    healthLoadPauses_();    // RP-1 (#99)
     google.script.run
       .withSuccessHandler(function (data) {
         if (tok !== healthLoadSeq_) return;

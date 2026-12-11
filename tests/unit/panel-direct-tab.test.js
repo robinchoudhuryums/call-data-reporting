@@ -85,7 +85,7 @@ test('P2: the Direct tab says Direction, counts its own rows, and shows admins t
   assert.match(S10, /var AP_DIRECT_COLS_ = \[\['time', 'Time'\], \['way', 'Direction'\], /);
   assert.doesNotMatch(S10, /<th>Way<\/th>/);
   assert.doesNotMatch(S10, /'Called them'/, 'the ambiguous wording is gone');
-  assert.match(S10, /tabBtn\('direct', 'Direct calls', apDirectListRows_\(direct\)\.length\)/);
+  assert.match(S10, /tabBtn\('direct', 'Direct calls', dirPaused \? null : apDirectListRows_\(direct\)\.length\)/);
   assert.match(S10, /parentIdBadge\(c\.callId, '', '', \{ neutral: true \}\)/, 'no date: a direct call has no path drill');
   assert.match(S10, /<th>Colleague<\/th><th>Outgoing<\/th><th>Incoming<\/th>/);
   // The headline counts colleagues; the outside-number calls are one line.

@@ -1182,6 +1182,24 @@
   .health-uiflags-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 10px; }
   .health-uiflag-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
   .health-uiflag-key { color: var(--muted); font-size: 11px; }
+  /* RP-1 (#99): "under construction" -- a report family an admin paused for
+     managers. The static notes show only for a paused family; the paused view
+     buttons and the Team Direct Calls card's body hide (!important beats the
+     render paths' inline display, the UI_FLAGS pattern above). */
+  body .report-paused-note { display: none; }   /* `body` outranks .ds-note's own display */
+  body[data-reports-paused~="outbound"] .report-paused-note[data-paused-text="outbound"],
+  body[data-reports-paused~="direct"] .report-paused-note[data-paused-text="direct"] { display: block; }
+  body[data-reports-paused~="outbound"] .dept-dir-paused[data-paused-text="outbound"],
+  body[data-reports-paused~="direct"] .dept-dir-paused[data-paused-text="direct"] { display: inline-block; }
+  .dept-dir-paused { font-size: 12px; color: var(--muted); margin-left: 8px; }
+  .report-paused { font-style: normal; }
+  body[data-reports-paused~="outbound"] #dept-dir-switch [data-dir-pick="out"],
+  body[data-reports-paused~="outbound"] #dept-dir-switch [data-dir-pick="both"],
+  body[data-reports-paused~="direct"] #dept-dir-switch [data-dir-pick="direct"],
+  body[data-reports-paused~="direct"] #dept-team-direct > :not(.dept-qcd-header):not(.report-paused-note) { display: none !important; }
+  /* RP-1 (#99): the pause editor's note field. */
+  .health-pause-note-row { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; margin: 0 0 10px; }
+  .health-pause-note-row input { max-width: 520px; }
 
   /* ---- R9-1: sticky controls strips (replaced the R7 M-5/I-2 banner) ----
      The REAL controls are the sticky element now: the My Department
