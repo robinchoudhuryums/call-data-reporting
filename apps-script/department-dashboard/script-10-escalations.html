@@ -3465,14 +3465,14 @@
     const showRings = rings.length > 0 && meta.tier !== 'full';
     if (tab === 'rings' && !showRings) tab = 'in';
     const direct = (data && data.direct) || [];
-    // AC-6: admins only (the server sends none otherwise). F17: and not inside a
-    // View-as preview, where the real admin still receives it.
+    // AC-6 / DRL-1 (released, Operator State #98): the server sends the list
+    // to a viewer it may reach (admin, or a manager for their own departments).
     // RP-1 (#99): a paused family keeps its tab and shows the note in it --
     // Direct only where the viewer would otherwise have the tab (released, or
     // the admin's own data inside a preview).
     const obPaused = !!meta.outboundPaused || reportPaused_('outbound');
     const dirPaused = reportPaused_('direct') && (!!meta.directPaused || !!meta.directSource);
-    const showDirect = (!!meta.directSource && isAdminView_()) || dirPaused;
+    const showDirect = !!meta.directSource || dirPaused;
     if (tab === 'direct' && !showDirect) tab = 'in';
     const rec = (data && data.reconcile) || {};
     const tier = adTierNote_(meta);

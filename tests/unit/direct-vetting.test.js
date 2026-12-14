@@ -227,20 +227,21 @@ test('DRL-1: the check is admin-only and records nothing for a refused caller', 
 });
 
 // ── the release switch ──────────────────────────────────────────────────────
-test('DRL-1: the switch is HELD -- a manager is refused; flipped, the same manager is pinned to their own department', function () {
+test('DRL-1: the switch is RELEASED -- a manager is pinned to their own department; held again, refused', function () {
   installAdmin();
   h.state.userEmail = 'manager@x.com';
   const REQ = { from: '2026-06-01', to: '2026-06-07', department: 'Sales' };
-  assert.equal(h.ctx.DIRECT_VETTING_GATE_, true, 'held until Operator State #98 is walked');
-  assert.throws(function () { h.call('getDirectCallReport', REQ); }, /admin-only while it is being vetted/);
+  assert.equal(h.ctx.DIRECT_VETTING_GATE_, false, 'released 2026-12-14 on a clean ok parity (Operator State #98)');
   try {
-    h.ctx.DIRECT_VETTING_GATE_ = false;
     assert.throws(function () { h.call('getDirectCallReport', REQ); }, /Not authorized for this department/);
     h.ctx.getDashboardNeonConn_ = function () { return null; };   // unavailable is fine: the gate is what is tested
     const out = J(h.call('getDirectCallReport', { from: '2026-06-01', to: '2026-06-07' }));
     assert.equal(out.meta.department, 'CSR');
-  } finally {
+    // The switch still works if the data has to be pulled back.
     h.ctx.DIRECT_VETTING_GATE_ = true;
+    assert.throws(function () { h.call('getDirectCallReport', REQ); }, /admin-only while it is being vetted/);
+  } finally {
+    h.ctx.DIRECT_VETTING_GATE_ = false;
     delete h.ctx.getDashboardNeonConn_;
   }
 });

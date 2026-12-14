@@ -112,15 +112,15 @@ test('AC-6: the dashboard list -- the capture from its first date, the outside c
   assert.equal(d.rows.length, 0);
 });
 
-test('AC-6: admin-only, the hash is never selected, and the client tab shows only when the server sent a source', function () {
+test('AC-6: the switch gates the list, the hash is never selected, and the client tab shows only when the server sent a source', function () {
   const gs = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'AgentDay.gs'), 'utf8');
-  // DRL-1: admin-only until the Direct Calls release switch flips (Operator State #98).
+  // DRL-1: the Direct Calls release switch decides who besides an admin gets the list (released, #98).
   assert.match(gs, /var directReleased = typeof directVettingGated_ === 'function' && !directVettingGated_\(\);[\s\S]{0,300}?var directOk = \(isAdmin \|\| directReleased\) && !directPaused;/);
   assert.match(gs, /var dir = directOk \? agentDayDirect_\(cap, scope\.agentName, scope\.date\)\s*: \{ rows: \[\], source: null/);
   const sel = gs.slice(gs.indexOf('FROM direct_calls WHERE') - 400, gs.indexOf('FROM direct_calls WHERE'));
   assert.ok(!/other_hash/.test(sel), 'the outside party\'s hash never leaves the database');
   const cl = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-10-escalations.html'), 'utf8');
-  assert.match(cl, /const showDirect = \(!!meta\.directSource && isAdminView_\(\)\) \|\| dirPaused;/);   // F17: hidden in a View-as preview too
+  assert.match(cl, /const showDirect = !!meta\.directSource \|\| dirPaused;/);   // DRL-1: the server decides; View-as follows
   // P2 (owner 2026-11-13): the tab counts the rows its list shows -- a call
   // placed to an outside number is on the Outbound tab, not this one.
   assert.match(cl, /\(showDirect \? tabBtn\('direct', 'Direct calls', dirPaused \? null : apDirectListRows_\(direct\)\.length\) : ''\)/);

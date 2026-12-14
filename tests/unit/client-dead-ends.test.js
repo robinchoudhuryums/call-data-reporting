@@ -421,10 +421,12 @@ test('F16 / F17: isAdminView_ is the admin who is NOT previewing a manager, and 
   // F16: the include switch.
   const s1 = src('script-1-core.html');
   assert.match(between(s1, /function excIncludeOn_\(/, /\n  \}\n/), /return EXC_INCLUDE_ === true && isAdminView_\(\);/);
-  // F17: the raw call-id chip and the agent panel's Direct tab.
+  // F17: the raw call-id chip. (The agent panel's Direct tab left this list at
+  // DRL-1's release, Operator State #98: managers see it, so a View-as preview
+  // shows it too and the server alone decides -- `!!meta.directSource`.)
   const s5 = src('script-5-dept.html');
   assert.match(between(s5, /function parentIdBadge\(/, /\n  \}\n/), /if \(!isAdminView_\(\)\) \{\s*return pathBtn/);
-  assert.match(src('script-10-escalations.html'), /const showDirect = \(!!meta\.directSource && isAdminView_\(\)\) \|\| dirPaused;/);
+  assert.match(src('script-10-escalations.html'), /const showDirect = !!meta\.directSource \|\| dirPaused;/);
 });
 
 test('F18: an open agent panel re-opens when its row now belongs to another department', function () {

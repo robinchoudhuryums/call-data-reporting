@@ -4868,8 +4868,12 @@ When something looks wrong, before assuming a code bug, check:
 
 
 98. **Direct Calls data for managers -- the RELEASE runbook (DRL-1, owner
-    2026-12-10; dashboard).** **HELD** behind `DIRECT_VETTING_GATE_`
-    (DirectCallReport.gs), the same shape as the outbound release (#63).
+    2026-12-10; dashboard).** **RELEASED 2026-12-14** on a clean `ok parity`
+    (1549 agent-days, 2026-11-30..2026-12-10): `DIRECT_VETTING_GATE_`
+    (DirectCallReport.gs) is `false`, the same shape as the outbound release
+    (#63). The steps below stay as the record, and as the runbook should the
+    switch ever be set back to `true` (that re-holds both server gates; the
+    release pieces in step 4 would have to be reverted with it).
     **Scope (owner):** a manager, for their own department(s), gets the
     Direct Calls data on My Department -- the direction switch's **Direct**
     button and the agent table's Direct view, the **Team Direct Calls** panel,
@@ -4957,12 +4961,11 @@ When something looks wrong, before assuming a code bug, check:
     Calls panel, the Direct button and the agent panel's Direct tab. **Admins
     keep the real figures**; View-as shows the manager page. Managers pick a
     change up on their next page load (an already-open tab gets the refusal as
-    its error on its next outbound read). **Direct while HELD (#98):** managers
-    never had it, so a direct pause shows them nothing; it starts to matter once
-    #98 releases -- that release commit also drops `data-admin-only` +
-    `style="display:none;"` from the Direct note beside the switch
-    (`.dept-dir-paused[data-paused-text="direct"]`; cross-file-pins checks it
-    with the rest). Not a vetting gate: a failed property read means nothing
+    its error on its next outbound read). **Direct since the #98 release
+    (2026-12-14):** a direct pause now shows managers the note beside the
+    switch (`.dept-dir-paused[data-paused-text="direct"]`, no longer
+    admin-only; cross-file-pins checks it with the rest) and the Team Direct
+    Calls panel's note, and the server refuses the data. Not a vetting gate: a failed property read means nothing
     paused (the release switches stay the fail-closed gates). Emails are not
     affected (no digest or alert carries outbound or direct figures; the admin
     trial's "callers not called back" reason is admin-only). Pinned by

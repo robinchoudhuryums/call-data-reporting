@@ -8,8 +8,10 @@
  *     the My Department switch (Outbound / Inbound + outbound hidden, note
  *     beside it, inbound table), the Insights Outbound and Callbacks
  *     sections, the Overview tiles' Outbound row, the agent panel's Outbound
- *     tab -- and NO outbound endpoint is called. Direct is still HELD (#98),
- *     so a manager sees no direct note at all.
+ *     tab -- and NO outbound endpoint is called. Direct is RELEASED (#98,
+ *     DRL-1) and paused: its button hides, its note shows beside the switch,
+ *     the Team Direct Calls panel shows its note, and getDirectCallReport is
+ *     never called.
  *   - ADMIN: untouched -- the outbound view still fetches and renders, and no
  *     note shows anywhere.
  *
@@ -87,6 +89,9 @@ const shown = (sel) => {
         dnote: !!dnote && getComputedStyle(dnote).display !== 'none',
         inTable: vis('#agents-in-wrap'), obTable: vis('#agents-ob-wrap'), tob: vis('#dept-team-outbound'),
         tdc: vis('#dept-team-direct'),
+        tdcNote: (function () { const n = document.querySelector('#dept-team-direct .report-paused-note[data-paused-text="direct"]');
+          return !!n && getComputedStyle(n).display !== 'none'; })(),
+        dcCalls: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDirectCallReport').length,
         obHead: (document.getElementById('ins-ob-fold-head') || {}).textContent || '',
         obFold: vis('#ins-ob-fold'),
         obBody: ((document.getElementById('ins-ob-kpis') || {}).textContent || '').trim(),
@@ -101,8 +106,9 @@ const shown = (sel) => {
       JSON.stringify({ sw: st.sw, in: st.in, out: st.out, both: st.both, direct: st.direct, note: st.note }));
     record('manager: the table is the inbound table even though the saved view was Inbound + outbound',
       st.inTable && !st.obTable && !st.tob, JSON.stringify({ inT: st.inTable, obT: st.obTable, tob: st.tob }));
-    record('manager: Direct is still held (#98), so no direct note and no Team Direct Calls panel',
-      !st.dnote && !st.tdc, JSON.stringify({ dnote: st.dnote, tdc: st.tdc }));
+    record('manager: Direct is released (#98) and paused -- no Direct button, its note beside the switch, the Team Direct Calls panel shows only its note, no direct-call request',
+      !st.direct && st.dnote && st.tdc && st.tdcNote && st.dcCalls === 0,
+      JSON.stringify({ direct: st.direct, dnote: st.dnote, tdc: st.tdc, tdcNote: st.tdcNote, calls: st.dcCalls }));
     record('manager: the Insights Outbound section stays and says it is under construction',
       st.obFold && st.obHead === 'under construction' && st.obBody === NOTE, JSON.stringify({ head: st.obHead, body: st.obBody }));
     record('manager: the Insights Callbacks section stays and says it is under construction',

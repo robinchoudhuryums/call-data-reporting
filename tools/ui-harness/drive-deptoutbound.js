@@ -64,8 +64,8 @@ async function openDept(page, meta) {
       obShown: getComputedStyle(document.getElementById('agents-ob-wrap')).display !== 'none',
       called: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDeptOutboundSummary').length,
     }));
-    record('manager (6c released): the direction switch shows, its Direct button stays admin-only',
-      st.sw !== 'none' && !st.directBtn, JSON.stringify({ sw: st.sw, direct: st.directBtn }));
+    record('manager (6c + DRL-1 released): the direction switch shows, with its Direct button',
+      st.sw !== 'none' && st.directBtn, JSON.stringify({ sw: st.sw, direct: st.directBtn }));
     // P7 (#94): a manager sees the attendance beside the per-day figure of an
     // agent with partial days -- the mark, never the reason.
     {
@@ -187,8 +187,12 @@ async function openDept(page, meta) {
 
     const tdcM = await page.evaluate(() => { const el = document.getElementById('dept-team-direct');
       return { shown: !!el && getComputedStyle(el).display !== 'none',
-               called: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDirectCallReport').length }; });
-    record('manager: no Team Direct Calls card and no direct-call request (D3, admin-only)', !tdcM.shown && tdcM.called === 0, JSON.stringify(tdcM));
+               called: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDirectCallReport').length,
+               keys: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDirectCallReport')
+                 .map((c) => [(c.args[0] || {}).department, (c.args[0] || {}).from, (c.args[0] || {}).to].join('|')) }; });
+    // TDC-1: ONE request per department + window (a window the page moved to is a new one).
+    record('manager (DRL-1 released): the Team Direct Calls card shows, with one direct-call request per department + window',
+      tdcM.shown && tdcM.called >= 1 && new Set(tdcM.keys).size === tdcM.called, JSON.stringify(tdcM));
     record('manager (6c released): a stored "Inbound + outbound" preference shows the outbound columns and fetches them',
       !st.inShown && st.obShown && st.called > 0, JSON.stringify(st));
     // 6c released: the stored preference opened the outbound columns; the
