@@ -32,7 +32,8 @@ test('C2-1 / C2-4: Insights and IR validation refusals go through ONE refuse hel
   assert.ok(/launcherHideLoading_\('ins-launcher-loading'\)/.test(between(ins, /function insRefuse_\(/, /\n  function /)),
     'the refuse helper clears the launcher loader (the "Refreshing… forever" dead end)');
   assert.ok(!/\{ insSetFormError\(/.test(run), 'no early-return in runInsReport sets the form error directly -- each routes through insRefuse_ (the clear + the RPC failure handler may still call it)');
-  assert.ok((run.match(/insRefuse_\(/g) || []).length >= 5, 'no-dept, both date checks, prior.error and the mixed-dept refusal all route through it');
+  // (CA-1: no mixed-dept refusal any more -- Insights takes no agent pick.)
+  assert.ok((run.match(/insRefuse_\(/g) || []).length >= 4, 'no-dept, both date checks and prior.error all route through it');
 
   const ir = src('script-6-ir.html');
   const irRun = between(ir, /function runIrReport\(/, /\n  function (?!runIrReport)/);
@@ -41,6 +42,26 @@ test('C2-1 / C2-4: Insights and IR validation refusals go through ONE refuse hel
   assert.ok((irRun.match(/irRefuse_\(/g) || []).length >= 5, 'dates, agents, mixed-dept and prior.error refusals all route through it');
   assert.ok(/hideIrDrillLoading_\(\);/.test(between(ir, /function irRefuse_\(/, /\n  function (?!irRefuse_)/)),
     'the refuse helper clears the drill loader unconditionally (C2-4)');
+});
+
+// CA-1 (owner, 2026-12-14): Insights always covers the whole department. The
+// "Comparison & agents" popover is retired for an inline Compare to select;
+// no run reads the hidden roster list, no saved prefs or shared link carry a
+// selection back, and the control is wired into the brief's tools line.
+test('CA-1: Insights always runs the whole department; Compare to replaces the popover', function () {
+  const ins = src('script-8-insights.html'), nav = src('script-4-nav.html'), html = src('dashboard.html');
+  const run = between(ins, /function runInsReport\(/, /\n  function (?!runInsReport)/);
+  assert.ok(/const agents = \[\];/.test(run), 'every run is agent-free');
+  assert.ok(!/irGetCheckedAgents_\(|subqPickerScope_\(/.test(run), 'the hidden roster list is never read for a run');
+  const save = between(ins, /function insSavePrefs_\(/, /\n  function /);
+  assert.ok(!/\bagents:/.test(save), 'prefs no longer save a selection');
+  const restore = between(ins, /function insRestorePrefs_\(/, /\n  function |\n<\/script>/);
+  assert.ok(!/prefs\.agents/.test(restore), 'an old saved selection is not restored');
+  assert.ok(/'\/report\/insights': shareDatesProvider_\([\s\S]*?function \(\) \{\}\)/.test(nav), 'a shared link\'s agent list is ignored');
+  assert.ok(!/id="ins-edit-popover"|id="ins-edit-selection-btn"/.test(html), 'the popover and its button are gone');
+  assert.ok(/id="ins-compare-select"/.test(html) && /<label class="ins-compare-ctl" for="ins-compare-select">/.test(html), 'the labelled Compare to select is there');
+  assert.ok(/INS_BRIEF_TOOL_IDS_ = \['ins-subhead', 'ins-compare-tools'\]/.test(ins), 'it moves onto the brief tools line');
+  assert.ok(/insSyncCompareCtl_\(\);\s+\/\/ CA-1/.test(ins), 'each render re-states the comparison in force on the control');
 });
 
 test('C2-2: the IR edit popover applies the checked agents and refuses a mixed-dept pick', function () {
@@ -245,7 +266,7 @@ test('C1-18: the chart-tips dialog traps focus and restores the modal\'s trap on
 test('C2-12: the Views menu has the shared key wiring; Escape closes an open edit popover before the modal', function () {
   const s8 = src('script-8-insights.html');
   assert.ok(/wireMenuKeys_\(viewsBtn, viewsMenu, setViewsOpen\)/.test(s8), 'Views menu');
-  assert.ok(/insCloseEditPopover_\(\);\s*\n\s*if \(editBtn\) editBtn\.focus\(\);/.test(s8), 'Insights popover Escape returns focus');
+  // (CA-1: the Insights edit popover is retired -- nothing there to Escape.)
   const s6 = src('script-6-ir.html');
   const kd = between(s6, /function onKeyDown\(e\) \{/, /\n    \}\n/);
   assert.ok(/ir-edit-popover/.test(kd) && /irCloseEditPopover_\(\)/.test(kd) && /closeModal\(\)/.test(kd),
@@ -471,4 +492,17 @@ test('F25: the "queues with no calls" fold starts closed for a new department or
   assert.match(s8, /function insRenderQueueHealth_\(qh, scopeKey\)/);
   assert.match(s8, /if \(scopeKey != null && tbody\._insQhFoldScope !== scopeKey\) \{\s*tbody\.classList\.remove\('is-empty-open'\);\s*tbody\._insQhFoldScope = scopeKey;/);
   assert.match(s8, /insRenderQueueHealth_\(data\.queueHealth,\s*\(data\.meta && data\.meta\.department \|\| ''\) \+ '\|' \+ \(data\.meta && data\.meta\.from \|\| ''\) \+ '\|' \+ \(data\.meta && data\.meta\.to \|\| ''\)\);/);
+});
+
+
+// DK-1 (2026-12-14): dark mode sets `color-scheme: dark`, which already draws
+// Chromium's date-picker icon light. An invert() filter on the icon flips it
+// back to near-black on the dark paper (measured: darkest pixel 3.7/255 with
+// it, brightest 255 without). The icon rule may soften it, never invert it.
+test('DK-1: the dark-mode date-picker icon is not inverted (color-scheme already lightens it)', function () {
+  const css = require('fs').readFileSync(require('path').join(__dirname, '../../apps-script/department-dashboard/styles.html'), 'utf8');
+  assert.match(css, /body\[data-mode="dark"\]\s*\{[^}]*color-scheme:\s*dark/, 'dark mode keeps color-scheme: dark');
+  const rules = css.match(/[^{}]*::-webkit-calendar-picker-indicator\s*\{[^}]*\}/g) || [];
+  assert.ok(rules.length >= 1, 'the icon rule exists');
+  rules.forEach(function (r) { assert.doesNotMatch(r, /invert\(/, r.trim()); });
 });

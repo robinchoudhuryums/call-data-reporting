@@ -103,11 +103,21 @@ const vis = (sel) => { const el = document.querySelector(sel); return !!el && ge
 
   // Insights (the region generates with the page).
   await page.waitForTimeout(2500);
+  // RG-1: while the brief shows, the Insights region's own header -- its
+  // exception note included -- is hidden; the page's note (above the agent
+  // table, the same window) says it for the brief's sections. Without the
+  // brief, Insights carries its own note.
   const ins = await page.evaluate(() => {
-    const el = document.querySelector('#insights-results > .exc-note');
-    return { shown: !!el && getComputedStyle(el).display !== 'none', text: el ? el.textContent : '' };
+    const brief = document.getElementById('ins-brief');
+    const briefOn = !!brief && getComputedStyle(brief).display !== 'none';
+    const el = document.querySelector(briefOn ? '#dept-exc-note' : '#insights-results > .exc-note');
+    const own = document.querySelector('#insights-results > .exc-note');
+    return { briefOn: briefOn, shown: !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0,
+      text: el ? el.textContent : '', ownShown: !!own && own.getClientRects().length > 0 };
   });
-  record('Insights says the day is left out', ins.shown && /8x8 outage/.test(ins.text), ins.text);
+  record(ins.briefOn ? 'Insights (brief): the page note says the day is left out, the region copy is hidden'
+                     : 'Insights says the day is left out',
+    ins.shown && /8x8 outage/.test(ins.text) && (!ins.briefOn || !ins.ownShown), JSON.stringify(ins));
 
   // The admin's switch: re-asks WITH the flag; the note says INCLUDED; back out.
   await page.evaluate(() => { window.__HARNESS__.calls = []; });

@@ -323,21 +323,15 @@ function record(name, pass, detail) {
       c0.split(' ').every((x) => x === '--') && c1.split(' ').filter((x) => x === 'AP').length === 1
         && c1.split(' ').every((x) => x === 'AP' || x === '--'), JSON.stringify({ before: c0, after: c1 }));
 
-    // F75: the Insights "Comparison & agents" popover takes focus and gives it back.
-    const editShown = await page.evaluate(() => { const e = document.getElementById('ins-edit-selection-btn');
-      if (e) e.scrollIntoView({ block: 'center' }); return !!e && e.getClientRects().length > 0; });
-    if (editShown) {
-      await page.focus('#ins-edit-selection-btn'); await page.keyboard.press('Enter'); await page.waitForTimeout(500);
-      const inPop = await page.evaluate(() => { const p = document.getElementById('ins-edit-popover'); const a = document.activeElement;
-        return { open: p.style.display !== 'none', inside: p.contains(a), isClose: a.id === 'ins-edit-popover-close', tag: a.tagName }; });
-      record('F75: opening the popover moves focus into it (not onto its Close button)', inPop.open && inPop.inside && !inPop.isClose, JSON.stringify(inPop));
-      await page.focus('#ins-edit-popover-close'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
-      const afterClose = await page.evaluate(() => ({ open: document.getElementById('ins-edit-popover').style.display !== 'none', active: document.activeElement.id }));
-      record('F75: its Close button returns focus to the button that opened it',
-        !afterClose.open && afterClose.active === 'ins-edit-selection-btn', JSON.stringify(afterClose));
-    } else {
-      record('F75: the Insights edit button is on the page', false, '#ins-edit-selection-btn not visible');
-    }
+    // CA-1: the Insights "Comparison & agents" popover (F75's Insights case)
+    // is retired for the inline Compare to select -- a plain, labelled control
+    // that Tab reaches; IR's popover keeps the F75 contract (keyboard-focus).
+    const cmp = await page.evaluate(() => { const e = document.getElementById('ins-compare-select');
+      if (e) e.scrollIntoView({ block: 'center' });
+      const lab = e && document.querySelector('label[for="ins-compare-select"]');
+      return { shown: !!e && e.getClientRects().length > 0, label: lab ? lab.textContent.trim() : '', tab: e ? e.tabIndex : null }; });
+    record('CA-1: the Insights Compare to control is a labelled, keyboard-reachable select',
+      cmp.shown && cmp.label === 'Compare to' && cmp.tab >= 0, JSON.stringify(cmp));
 
     // F79: no label on the page explains itself to a mouse only -- bar the two
     // per-agent-card chips, which repeat on every card (UD-4) and whose

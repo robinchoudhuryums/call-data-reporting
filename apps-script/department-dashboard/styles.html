@@ -179,11 +179,11 @@
     --dir-out:      #b39be6;
     --dir-out-soft: #2a2140;
   }
-  /* Native calendar-picker icon: by default the WebKit/Chromium
-     SVG is black, which disappears against the dark paper. Invert
-     it for dark mode so the icon stays legible. */
+  /* Native calendar-picker icon. DK-1 (2026-12-14): no filter here --
+     `color-scheme: dark` above already draws Chromium's icon light, and the
+     old inverting filter flipped it back to near-black on the dark paper.
+     Only a softer opacity is kept (client-dead-ends.test.js pins it). */
   body[data-mode="dark"] input[type="date"]::-webkit-calendar-picker-indicator {
-    filter: invert(1);
     opacity: 0.85;
   }
   @supports (color: oklch(50% 0.1 240)) {
@@ -1052,6 +1052,19 @@
      only while the brief is on screen (admins; managers and View-as once it is
      released), so the class alone decides -- no role or View-as guard. */
   #insights-results.ins-has-brief #ins-headline { display: none !important; }
+  /* RG-1 (owner 2026-12-14): the region's own header while the brief shows.
+     The compare context and the Comparison & agents button moved onto the
+     brief's tools line (insBriefMountTools_); the rest is redundant there. */
+  .ins-region.ins-region--brief { margin: 0; }
+  .ins-region--brief > .ins-region-summary,
+  .ins-region--brief #insights-results > .ir-results-header,
+  .ins-region--brief #insights-results > #ins-team-insights,
+  .ins-region--brief #insights-results > .ds-zone,
+  .ins-region--brief #insights-results > .exc-note,
+  .ins-region--brief .modal-open-tab-btn { display: none !important; }
+  .ins-brief-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px; }
+  .ins-brief-tools > #ins-subhead { flex: 1 1 320px; margin: 0; }
+  .ins-brief-tools > #ins-compare-tools { margin-left: 0; }
   .ins-brief { margin: 0 0 14px; }
   .ins-brief-top { font-size: 15px; font-weight: 600; margin: 0 0 8px; color: var(--ink); }
   .ins-brief-top .ins-brief-top-tier { display: inline-flex; align-items: center; justify-content: center;
@@ -1421,13 +1434,6 @@
   .ins-cal-out { border: none; background: none; }
   .ins-cal-none { color: var(--muted); background: var(--paper-card); opacity: 0.6; }
 
-  /* D2: Advanced options inside the edit popover. */
-  .ins-edit-advanced { margin: 8px 0 4px; }
-  .ins-edit-advanced > summary {
-    cursor: pointer; font-weight: 600; font-size: 13px; padding: 4px 0;
-    user-select: none;
-  }
-  .ins-edit-adv-hint { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
   .ir-edit-popover-links { margin: 6px 0 2px; font-size: 12.5px; }
   .ir-edit-popover-links .sep { color: var(--muted); margin: 0 4px; }
   .ans-nums .ans-rate { margin-left: auto; color: var(--muted); font-weight: 500; }
@@ -3081,11 +3087,16 @@
   }
   .ir-results-header-left { flex: 1; min-width: 0; }
   .ir-results-title-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
-  /* R16e (owner): the "Comparison & agents" trigger sits inline with the title
-     + date pill (the action group beside it is empty since R16c/R16e). A
-     baseline-aligned flex row would sit the button on the 20px title's
-     baseline, so it centers itself and takes a small step left. */
-  .ins-edit-inline-btn { align-self: center; margin-left: 4px; }
+  /* CA-1 (owner): the inline "Compare to" control (the retired "Comparison &
+     agents" popover's one surviving choice) sits with the title + date pill,
+     centred on the row like the button it replaced; "Custom range…" opens
+     its two date inputs + Apply beside it. */
+  .ins-compare-tools { align-self: center; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 4px; }
+  .ins-compare-ctl { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .ins-compare-select { font-size: 13px; }
+  .ins-compare-custom { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .ins-compare-custom[hidden] { display: none; }
+  .ins-compare-to { font-size: 12.5px; color: var(--muted); }
   .ir-results-title {
     font-family: var(--display);
     font-size: 20px;

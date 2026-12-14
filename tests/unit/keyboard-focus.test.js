@@ -132,7 +132,7 @@ test('F71: no modal\'s closeModal hands focus straight to its opener any more', 
 // ── F75: a popover takes focus and gives it back ────────────────────────────
 
 test('F75: closing a popover returns focus to its opener only while focus is still inside it', function () {
-  const opener = el('button', { id: 'ins-edit-selection-btn', closest: function () { return null; } });
+  const opener = el('button', { id: 'ir-edit-selection-btn', closest: function () { return null; } });
   const sb = focusSandbox({ triggers: {}, byId: {} });
   const pop = el('div');
   const inside = el('button'); inside.parentElement = pop;
@@ -159,14 +159,12 @@ test('F75: closing a popover returns focus to its opener only while focus is sti
   ACTIVE.el = null;
 });
 
-test('F75: both edit popovers open and close through the shared helpers', function () {
-  const ins = src('script-8-insights.html'), ir = src('script-6-ir.html');
-  assert.match(extractFn(ins, 'insOpenEditPopover_'), /popoverFocusIn_\(pop, search\);/);
-  assert.match(extractFn(ins, 'insCloseEditPopover_'), /popoverClose_\(\$\('ins-edit-popover'\), \$\('ins-edit-selection-btn'\)\);/);
+test('F75: the IR edit popover opens and closes through the shared helpers', function () {
+  const ir = src('script-6-ir.html');
+  // (CA-1: the Insights "Comparison & agents" popover is retired -- its one
+  // surviving choice is the inline Compare to select, a plain control.)
   assert.match(extractFn(ir, 'irOpenEditPopover_'), /popoverFocusIn_\(pop, search\);/);
   assert.match(extractFn(ir, 'irCloseEditPopover_'), /popoverClose_\(\$\('ir-edit-popover'\), \$\('ir-edit-selection-btn'\)\);/);
-  // The old open focused the search box even when it sat in a closed fold (a no-op).
-  assert.ok(!/search\.focus\(\)/.test(extractFn(ins, 'insOpenEditPopover_')));
   // Focus-in prefers the asked control only when Tab could reach it, and skips the Close button.
   const fin = extractFn(core, 'popoverFocusIn_');
   assert.match(fin, /var els = focusablesIn_\(pop\);/);

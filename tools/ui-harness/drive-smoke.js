@@ -1018,14 +1018,17 @@ const ROLES = ROLE_ARG ? [ROLE_ARG] : ALL_ROLES;
         record(role + ': totals caption survives as a tooltip',
           !!title && /roster only/i.test(title), 'title=' + title);
       }
-      // 2. Views is hidden for everyone; the edit trigger moved into the
-      //    title line (and must still be reachable there).
+      // 2. Views is hidden for everyone; the Compare to control (CA-1) sits
+      //    in the title line (and must still be reachable there).
       const viewsShown = await page.locator('#ins-views-btn').isVisible().catch(() => false);
       record(role + ': Insights Views button is hidden', !viewsShown, 'visible=' + viewsShown);
-      const editInTitle = await page.locator('.ir-results-title-line #ins-edit-selection-btn').count();
-      const editShown = await page.locator('#ins-edit-selection-btn').isVisible().catch(() => false);
-      record(role + ': "Comparison & agents" sits in the Insights title line',
-        editInTitle === 1 && editShown, 'inTitleLine=' + editInTitle + ' visible=' + editShown);
+      //    RG-1: while the brief shows, it moves onto the brief's tools line.
+      const briefOn = await page.locator('#ins-brief').isVisible().catch(() => false);
+      const editHost = briefOn ? '#ins-brief .ins-brief-tools' : '.ir-results-title-line';
+      const editInTitle = await page.locator(editHost + ' #ins-compare-select').count();
+      const editShown = await page.locator('#ins-compare-select').isVisible().catch(() => false);
+      record(role + ': "Compare to" sits in the ' + (briefOn ? 'brief tools line' : 'Insights title line'),
+        editInTitle === 1 && editShown, 'host=' + editHost + ' count=' + editInTitle + ' visible=' + editShown);
       // 3. Queue health: Avg answer + Longest wait are CARDS now, and the
       //    muted secondary strip they came from is empty for the dept total.
       const qhOn = await page.evaluate(() => { const f = document.getElementById('ins-qh-fold'); return !!f && f.style.display !== 'none'; });

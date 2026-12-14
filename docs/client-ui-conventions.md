@@ -342,22 +342,21 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
   branch restores the buttons, and ANY close (Back / X / Escape) reveals
   the intact page -- instant, no re-generate (the server cache
   `insights:v32` already makes a fresh re-generate fast too).
-  **Insights in-results edit popover:** the Insights results header carries
-  the same editing line + `change` popover IR has (`#ins-edit-popover`;
-  `insOpenEditPopover_` / `insApplyEditPopover_`), so dates / comparison /
-  agent selection can change without a round-trip through the setup form.
-  Two Insights-specific semantics: Apply allows an EMPTY selection (=
-  whole-department agent-free run, INV-45 -- "Select none (whole
-  department)" is a feature, Apply is never disabled; the popover
-  pre-checks the REQUESTED agents via `insLastRequestedAgents_`, not the
-  server-resolved `meta.agents`, so an agent-free run stays agent-free),
-  and the compare control defaults to a `keep` sentinel that re-resolves
-  through the MAIN form's compare mode. Since the setup-form retirement
-  the popover can also EXPRESS a custom prior (Compare=custom reveals
-  Prior from/to inputs, prefilled from the last-used custom window) --
-  it's the only editing surface now. Apply syncs the popover back into
-  the HIDDEN setup form (still the state store the launcher / share-state
-  / prefs read), then reuses `runInsReport()` (SWR + D1b + stale-guard).
+  **Insights Compare to control (CA-1, owner 2026-12-14; it RETIRED the
+  in-results "Comparison & agents" popover):** Insights always covers the
+  WHOLE department -- every `runInsReport` sends `agents: []` (the INV-45
+  agent-free run) and never reads the hidden roster list; narrowing to chosen
+  agents is the Individual Report's job. Prefs no longer save `agents` (an old
+  blob's is ignored and dropped on the next save), and a shared link's agent
+  list is ignored (its `SHARE_STATE_` callback is a no-op). The popover's one
+  surviving choice is the inline `#ins-compare-select` in `#ins-compare-tools`
+  (Previous period / Same period last year / Custom range…): a preset reruns
+  at once; Custom opens `#ins-compare-custom` (two dates + Apply) and runs only
+  on Apply. It edits the HIDDEN form's `#ins-compare-mode` / `#ins-prior-*`
+  (still the state store `insResolvePriorRange_`, prefs and share-state read)
+  and every render re-states the comparison in force (`insSyncCompareCtl_`),
+  so a saved custom range is always on screen. Pinned by client-dead-ends
+  "CA-1" and `drive-brief-release.js`.
   The popover expands DIRECTLY beneath its button, above the headline
   banner -- `reportHeadline_`'s insertion-anchor loop skips
   `.ir-edit-popover` siblings (like `status`/`ir-loader`/`empty-state`)
@@ -469,10 +468,8 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
   here: the **C3 chart trap itself is timeless** -- never render-then-hide
   a chart (`insDrawTrendChart_` gives up after 30 hidden frames); build on
   expand instead. Companion D2/D3 pieces STILL LIVE: the edit
-  popover's compare/prior/agent controls live behind an **Advanced
-  options** `<details>` (`#ins-edit-advanced`, field IDs unchanged;
-  auto-opens when the current report uses a custom prior or a partial
-  agent selection); a first-run intro card
+  popover's **Advanced options** fold is gone with the popover (CA-1); a
+  first-run intro card
   (`#ins-intro-card`, localStorage `cdr.ins.intro.v1` -- since R7/I-3 it
   shows ONCE, period: the first render auto-marks it seen, no click
   required; the dismiss button still hides it immediately); the #6 all-clear
@@ -1864,11 +1861,10 @@ behind the removed button.
   controls row is the page's single date authority) and DELETED in M4 with
   its wiring (`insInitHeaderDates_`/`insSyncHeaderDates_`) and CSS. The
   canonical `#ins-from/#ins-to` inputs survive in the hidden fallback form
-  (what deep links / saved views / the popover / `insSyncToDeptWindow_`
-  write); `insApplyWindow_` (prior-window validation → picker regroup →
-  prefs → runInsReport) survives as the shared re-run tail. The Edit
-  popover is "Comparison & agents" (its date row hidden, not removed — the
-  apply flow still round-trips those inputs). The prefs blob no longer
+  (what deep links / saved views / `insSyncToDeptWindow_` write);
+  `insApplyWindow_` (prior-window validation → picker regroup → prefs →
+  runInsReport) survives as the shared re-run tail. The "Comparison &
+  agents" popover is RETIRED for the inline Compare to control (CA-1). The prefs blob no longer
   saves/restores `preset/from/to` (saved VIEWS keep their own dates).
   **R17g finishes the thought:** the results-header date chip
   (`#ins-results-date`) is HIDDEN whenever the report covers the page
@@ -2018,8 +2014,8 @@ behind the removed button.
   subtotal-vs-total shortfall reads as a bug), so `drive-smoke.js` asserts the
   label is bare AND the tooltip survives. (2) The Insights **Views** menu is
   hidden for everyone (markup + wiring inert, the Round-16 removal convention)
-  and **"Comparison & agents"** moved into the results title line
-  (`.ins-edit-inline-btn`, same id, same popover wiring). (3) The heatmap
+  and **"Comparison & agents"** moved into the results title line (since
+  CA-1 that slot holds the inline Compare to control). (3) The heatmap
   **cell drill renders BELOW** the heatmap/share row in `#ins-heat-detail`,
   its two lenses side by side ≥900px: a host that sets `data-heat-detail`
   opts out of the shared renderer's in-panel `.ds-heatmap-detail` and writes
@@ -3162,7 +3158,19 @@ stay pinned by INV-39, INV-53 and INV-06.
   region is open OR the brief shows it (`insReportLive_`)**: the page ensure
   (`deptInsightsEnsureLive_`), the window sync (`insSyncToDeptWindow_`) and
   the dept Refresh re-run all read it, so a collapsed region at the bottom can
-  never freeze the brief on an old window (it did, 2026-10-21). **Exports put
+  never freeze the brief on an old window (it did, 2026-10-21). **RG-1 (owner
+  2026-12-14): while the brief shows, the region's own header is gone.** The
+  two things in it with no other home -- `#ins-subhead` (the compare /
+  "Showing" lines) and `#ins-compare-tools` (the Compare to control, CA-1) --
+  are MOVED onto the brief's `.ins-brief-tools` line (`insBriefMountTools_`,
+  the same placeholder mount, key `_tools`), so their ids and listeners are
+  unchanged; the rest (the region `<summary>`, the results header, the Team
+  insights callout, the empty Team zone label, the region's exception note --
+  the page's `#dept-exc-note` names the day for the same window) is hidden by
+  CSS under `#dept-insights-region.ins-region--brief` (`insBriefRegionSync_`).
+  The image export takes that class off its clone, so it still captures the
+  whole report. drive-brief-release pins the layout and the popover's
+  focus return. **Exports put
   the brief's sections back home:** Copy image moves them to their
   `[data-ins-home]` placeholders inside the html2canvas CLONE
   (`insBriefHomeIn_`, the live page untouched) and snapshots their canvases
@@ -3287,7 +3295,7 @@ stay pinned by INV-39, INV-53 and INV-06.
   an agent-free whole-dept run (INV-45) over the dept controls' window (the
   page's single date authority -- `insSyncToDeptWindow_` converges the open
   region on date/dept changes; date prefs are gone) -- and editing is the
-  dept controls + the "Comparison & agents" popover. The form survives
+  dept controls + the inline Compare to control (CA-1). The form survives
   HIDDEN as the failure / empty-roster fallback only (`insShowForm`) --
   see docs/insights-merge-plan.md.
   Overview auto-refreshes silently every 5 minutes while active and VISIBLE

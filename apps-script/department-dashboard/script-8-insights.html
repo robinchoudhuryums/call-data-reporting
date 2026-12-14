@@ -264,7 +264,7 @@
       // Owner decision: no setup-form step. First OPEN AUTO-GENERATES --
       // an agent-free whole-department run (INV-45) over the seeded window
       // -- and every later change goes through the dept controls or the
-      // "Comparison & agents" popover. The form survives HIDDEN as the
+      // Compare to control (CA-1). The form survives HIDDEN as the
       // failure / empty-roster fallback surface only (insShowForm).
       insAutoRunPending_ = true;
       launcherShowLoading_('ins-launcher-loading', 'insights-form', 'insights-results',
@@ -274,9 +274,8 @@
       // which put TWO sequential Apps Script round trips on the critical
       // path -- getInsightsReportInit (roster + its own DQE scan via
       // computeActiveAgentsInRange_) and only then getInsightsReport. An
-      // agent-free run needs NOTHING from the roster: the empty picker
-      // yields agents=[] (irGetCheckedAgents_ -> [], subqPickerScope_ ->
-      // {dept:null}) and the server defaults to the whole roster (INV-45).
+      // agent-free run needs NOTHING from the roster: every run sends
+      // agents=[] (CA-1) and the server defaults to the whole roster (INV-45).
       // The picker fills in whenever its fetch lands.
       //
       // Deferred one tick ON PURPOSE, so every SYNCHRONOUS post-entry
@@ -491,35 +490,12 @@
       insScheduleActiveRefetch_(); insSavePrefs_();
     });
 
-    const selAll = $('ins-select-all'), selNone = $('ins-select-none');
-    if (selAll)  selAll.addEventListener('click',  function (e) { e.preventDefault(); insToggleAgents(true);  });
-    if (selNone) selNone.addEventListener('click', function (e) { e.preventDefault(); insToggleAgents(false); });
-    const search = $('ins-agent-search');
-    if (search) search.addEventListener('input', function () { irFilterAgentList_($('ins-agent-list'), search.value); });
+    // CA-1: the form's agent picker controls (select all / none, search)
+    // are gone -- Insights always covers the whole department.
 
-    // Edit-selection popover wiring (results header; IR's pattern).
-    const editBtn = $('ins-edit-selection-btn');
-    if (editBtn) editBtn.addEventListener('click', insOpenEditPopover_);
-    // Custom-prior row: shown only for Compare=custom; prefilled from the
-    // main form's prior fields (which hold the last-used custom window).
-    const editCmp = $('ins-edit-compare-mode');
-    if (editCmp) editCmp.addEventListener('change', function () {
-      const row = $('ins-edit-prior-row');
-      const isCustom = editCmp.value === 'custom';
-      if (row) row.style.display = isCustom ? '' : 'none';
-      if (isCustom) {
-        if ($('ins-edit-prior-from') && !$('ins-edit-prior-from').value) {
-          $('ins-edit-prior-from').value = $('ins-prior-from') ? $('ins-prior-from').value : '';
-        }
-        if ($('ins-edit-prior-to') && !$('ins-edit-prior-to').value) {
-          $('ins-edit-prior-to').value = $('ins-prior-to') ? $('ins-prior-to').value : '';
-        }
-      }
-    });
-    const editClose = $('ins-edit-popover-close');
-    if (editClose) editClose.addEventListener('click', insCloseEditPopover_);
-    const editApply = $('ins-edit-apply-btn');
-    if (editApply) editApply.addEventListener('click', insApplyEditPopover_);
+    // CA-1: the inline "Compare to" control (the retired "Comparison &
+    // agents" popover's one surviving choice).
+    insWireCompareCtl_();
     // (M4: insInitHeaderDates_ is RETIRED with the #ins-hdr-controls row --
     // the dept controls are the date authority since M2.)
     // (N1: the Insights-side lens switcher is removed with its dept-side
@@ -543,33 +519,6 @@
     // (M4: the #5-Option-A hover-prefetch on the two ex-hand-off buttons is
     // RETIRED -- since M3 those buttons SCROLL on the same page, so there is
     // no jump to warm; the summary they'd prefetch is already rendered.)
-    const editSelAll  = $('ins-edit-select-all');
-    const editSelNone = $('ins-edit-select-none');
-    if (editSelAll)  editSelAll.addEventListener('click',  function (e) { e.preventDefault(); insTogglePopoverAgents_(true);  });
-    if (editSelNone) editSelNone.addEventListener('click', function (e) { e.preventDefault(); insTogglePopoverAgents_(false); });
-    const editSearch = $('ins-edit-search');
-    if (editSearch) editSearch.addEventListener('input', function () {
-      irFilterAgentList_($('ins-edit-list'), editSearch.value);
-    });
-    // Close on click outside the popover.
-    document.addEventListener('click', function (e) {
-      const pop = $('ins-edit-popover');
-      if (!pop || pop.style.display === 'none') return;
-      if (pop.contains(e.target)) return;
-      if (e.target === editBtn) return;
-      insCloseEditPopover_();
-    });
-    // C2-12: Escape closes the open popover (a role=dialog with no other
-    // keyboard exit) and hands focus back to the button that opened it.
-    document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape') return;
-      const pop = $('ins-edit-popover');
-      if (!pop || pop.style.display === 'none') return;
-      e.preventDefault();
-      insCloseEditPopover_();
-      if (editBtn) editBtn.focus();
-    });
-
     const genBtn = $('ins-generate-btn');
     if (genBtn) genBtn.addEventListener('click', runInsReport);
 
@@ -1263,30 +1212,29 @@
     // offer the queue-only floater group in the picker, so it can't be picked
     // into a report that would then drop it. IR/PR/CR still surface floaters.
     list.innerHTML = irBuildAgentListHtml_(insLastRoster.agents, insLastRoster.activeAgents, [], insLastRoster.subQueueGroups || []);
-    list.style.display = '';
+    // CA-1: a populated list stays HIDDEN -- runs never read it (always the
+    // whole department); only the empty-roster message above is shown.
+    list.style.display = 'none';
     if (insListChangeHandler_) list.removeEventListener('change', insListChangeHandler_);
     insListChangeHandler_ = function () { insUpdateGenerate(); insSavePrefs_(); };
     list.addEventListener('change', insListChangeHandler_);
     if (insPendingAgentSelection_) { irApplyCheckedAgents_(list, insPendingAgentSelection_); insPendingAgentSelection_ = null; }
     insUpdateGenerate();
     // Overview question-launcher flow: the picker render is the race-free
-    // point to select the whole active roster and run. One-shot.
+    // point to run (CA-1: the whole department, like every run). One-shot.
     if (insLauncherAutoRun_) {
       insLauncherAutoRun_ = false;
       insAutoRunPending_ = false;   // the launcher run covers first-entry too
-      insToggleAgents(true);
       if (!$('ins-generate-btn').disabled) runInsReport();
       else insShowForm();   // empty roster: surface the picker's message, not an eternal pane
     } else if (insAutoRunPending_) {
-      // First-entry auto-run (form retired): respect any prefs-restored
-      // agent selection (applied via insPendingAgentSelection_ above);
-      // nothing checked = the agent-free whole-department run (INV-45).
+      // First-entry auto-run (form retired): the agent-free
+      // whole-department run (INV-45; CA-1 -- every run is).
       insAutoRunPending_ = false;
       if (!$('ins-generate-btn').disabled) runInsReport();
       else insShowForm();
     }
   }
-  function insToggleAgents(on) { selectAllActiveAgents_($('ins-agent-list'), on); insUpdateGenerate(); insSavePrefs_(); }
   function insUpdateGenerate() {
     // Agent-free run: Generate is enabled whenever the roster has any agent
     // (checked or not) -- leaving everything unchecked runs the whole
@@ -1332,49 +1280,65 @@
     el.title = tooltip;
   }
 
-  function insOpenEditPopover_() {
-    const pop = $('ins-edit-popover');
-    const list = $('ins-edit-list');
-    if (!pop || !list) return;
-    const meta = (insLastData && insLastData.meta) || {};
-    if ($('ins-edit-from')) $('ins-edit-from').value = meta.from || ($('ins-from') ? $('ins-from').value : '');
-    if ($('ins-edit-to'))   $('ins-edit-to').value   = meta.to   || ($('ins-to')   ? $('ins-to').value   : '');
-    if ($('ins-edit-compare-mode')) $('ins-edit-compare-mode').value = 'keep';
-    if ($('ins-edit-prior-row')) $('ins-edit-prior-row').style.display = 'none';   // re-shown on Compare=custom
-    // Roster-only list (no floater group), same as the main Insights picker.
-    list.innerHTML = irBuildAgentListHtml_(insLastRoster.agents || [], insLastRoster.activeAgents, [], insLastRoster.subQueueGroups || []);
-    // Pre-check the REQUESTED selection -- an agent-free run pre-checks
-    // nothing, so an untouched Apply preserves the whole-department run.
-    irApplyCheckedAgents_(list, insLastRequestedAgents_ || []);
-    // D2: the compare / prior / agent controls live behind Advanced options
-    // now. Auto-open it when the CURRENT report already uses them -- a custom
-    // prior window or a partial agent selection must stay visible, never
-    // silently folded away.
-    const adv = $('ins-edit-advanced');
-    if (adv) {
-      const partialAgents = !!(insLastRequestedAgents_ && insLastRequestedAgents_.length);
-      const customPrior = (insLastData && insLastData.meta
-        && insLastData.meta.comparisonMode === 'custom');
-      adv.open = partialAgents || !!customPrior;
+  // CA-1 (owner, 2026-12-14): the inline "Compare to" control. It edits
+  // the hidden form's #ins-compare-mode / #ins-prior-from / #ins-prior-to
+  // (insResolvePriorRange_ + prefs read those), so every path that resolves
+  // the comparison is unchanged. A preset reruns at once; "Custom range…"
+  // opens the two date inputs and waits for Apply. The control always shows
+  // the comparison in force -- a saved custom range is on screen, never a
+  // setting the user has to open a dialog to discover.
+  function insSyncCompareCtl_() {
+    const sel = $('ins-compare-select'), mode = $('ins-compare-mode');
+    if (!sel || !mode) return;
+    sel.value = mode.value || 'prevPeriod';
+    const custom = sel.value === 'custom';
+    const row = $('ins-compare-custom');
+    if (row) row.hidden = !custom;
+    if (custom) {
+      if ($('ins-compare-prior-from')) $('ins-compare-prior-from').value = $('ins-prior-from') ? $('ins-prior-from').value : '';
+      if ($('ins-compare-prior-to'))   $('ins-compare-prior-to').value   = $('ins-prior-to')   ? $('ins-prior-to').value   : '';
     }
-    pop.style.display = '';
-    const search = $('ins-edit-search');
-    if (search) search.value = '';
-    // F75: take focus on open. The search box sits in the Advanced fold,
-    // which is usually closed -- focusing it there was a no-op that left
-    // focus on the opener behind the popover.
-    popoverFocusIn_(pop, search);
-    irFilterAgentList_(list, '');
   }
-
-  // F75: every close (the x, Apply, a click outside, Escape) gives focus back
-  // to the button that opened it, unless focus has already gone elsewhere.
-  function insCloseEditPopover_() {
-    popoverClose_($('ins-edit-popover'), $('ins-edit-selection-btn'));
+  // Commit a comparison: write it into the hidden form, save prefs, rerun.
+  function insApplyCompare_(mode, priorFrom, priorTo) {
+    if (mode === 'custom') {
+      if (!priorFrom || !priorTo) { insSetResultsStatus_('error', 'Pick a start and end date to compare against.'); return; }
+      if (priorFrom > priorTo)    { insSetResultsStatus_('error', 'The comparison start must be on or before its end.'); return; }
+      if ($('ins-prior-from')) $('ins-prior-from').value = priorFrom;
+      if ($('ins-prior-to'))   $('ins-prior-to').value   = priorTo;
+    }
+    const cm = $('ins-compare-mode');
+    if (cm) { cm.value = mode; cm.dispatchEvent(new Event('change')); }   // hint + prefs (insInitCompareMode_)
+    insSavePrefs_();
+    const from = $('ins-from') ? $('ins-from').value : '', to = $('ins-to') ? $('ins-to').value : '';
+    const prior = insResolvePriorRange_(from, to);
+    if (prior && prior.error) { insSetResultsStatus_('error', prior.error); return; }
+    insSetResultsStatus_('loading', 'Refreshing report…');
+    runInsReport();
   }
-
-  function insTogglePopoverAgents_(checked) {
-    selectAllActiveAgents_($('ins-edit-list'), checked);
+  function insWireCompareCtl_() {
+    const sel = $('ins-compare-select');
+    if (!sel) return;
+    sel.addEventListener('change', function () {
+      if (sel.value !== 'custom') { $('ins-compare-custom').hidden = true; insApplyCompare_(sel.value); return; }
+      // Custom: open the inputs (prefilled with the last custom range) and
+      // wait for Apply -- a half-typed range must not fire a run.
+      const row = $('ins-compare-custom');
+      row.hidden = false;
+      const pf = $('ins-compare-prior-from'), pt = $('ins-compare-prior-to');
+      if (pf && !pf.value) pf.value = $('ins-prior-from') ? $('ins-prior-from').value : '';
+      if (pt && !pt.value) pt.value = $('ins-prior-to')   ? $('ins-prior-to').value   : '';
+      if (pf) pf.focus();
+    });
+    const apply = $('ins-compare-apply');
+    if (apply) apply.addEventListener('click', function () {
+      insApplyCompare_('custom', ($('ins-compare-prior-from') || {}).value || '', ($('ins-compare-prior-to') || {}).value || '');
+    });
+    ['ins-compare-prior-from', 'ins-compare-prior-to'].forEach(function (id) {
+      const el = $(id);
+      if (el) el.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); apply.click(); } });
+    });
+    insSyncCompareCtl_();
   }
 
   // (M4: insSyncHeaderDates_ / insInitHeaderDates_ and the #ins-hdr-controls
@@ -1382,7 +1346,7 @@
   // since M2, and the mirrored header inputs mirrored nothing a user could
   // see. The canonical #ins-from/#ins-to inputs live on in the hidden
   // fallback form; insApplyWindow_ below remains the shared re-run tail for
-  // insSyncToDeptWindow_ and the popover.)
+  // insSyncToDeptWindow_.)
 
   // Apply a { from, to } window to the report -- the shared validated tail
   // (prior-window check, picker regroup, prefs, runInsReport).
@@ -1402,58 +1366,12 @@
     runInsReport();
   }
 
-  function insApplyEditPopover_() {
-    const from = $('ins-edit-from') ? $('ins-edit-from').value : '';
-    const to   = $('ins-edit-to')   ? $('ins-edit-to').value   : '';
-    if (!from || !to) { insSetResultsStatus_('error', 'Pick a start and end date.'); return; }
-    if (from > to)    { insSetResultsStatus_('error', 'Start date must be on or before end date.'); return; }
-    const newAgents = irGetCheckedAgents_($('ins-edit-list'));   // empty = whole department
-    const popMode = $('ins-edit-compare-mode') ? $('ins-edit-compare-mode').value : 'keep';
-
-    // Custom prior range (owner note: with the setup-form step retired,
-    // the popover must be able to EXPRESS a custom prior, not just keep
-    // one): validate + stage the prior dates before the form sync below.
-    if (popMode === 'custom') {
-      const pf = $('ins-edit-prior-from') ? $('ins-edit-prior-from').value : '';
-      const pt = $('ins-edit-prior-to')   ? $('ins-edit-prior-to').value   : '';
-      if (!pf || !pt) { insSetResultsStatus_('error', 'Pick prior start and end dates.'); return; }
-      if (pf > pt)    { insSetResultsStatus_('error', 'Prior start must be on or before prior end.'); return; }
-      if ($('ins-prior-from')) $('ins-prior-from').value = pf;
-      if ($('ins-prior-to'))   $('ins-prior-to').value   = pt;
-    }
-
-    // Sync the popover state back into the (hidden) setup form so re-open /
-    // saved prefs all agree, then reuse runInsReport end-to-end (it brings
-    // the SWR paint, D1b keep-last-good, and the stale-response guard).
-    if ($('ins-from')) $('ins-from').value = from;
-    if ($('ins-to'))   $('ins-to').value   = to;
-    if ($('ins-preset')) $('ins-preset').value = 'custom';
-    if (popMode !== 'keep' && $('ins-compare-mode')) {
-      $('ins-compare-mode').value = popMode;
-      $('ins-compare-mode').dispatchEvent(new Event('change'));   // custom-input visibility + hint
-    }
-    irApplyCheckedAgents_($('ins-agent-list'), newAgents);
-    insScheduleActiveRefetch_();   // re-group the main picker for the new range
-    insSavePrefs_();
-
-    // Validate the (possibly kept-custom) comparison BEFORE firing: the
-    // setup form is hidden here, so its error line would be invisible.
-    const prior = insResolvePriorRange_(from, to);
-    if (prior && prior.error) { insSetResultsStatus_('error', prior.error); return; }
-
-    insCloseEditPopover_();
-    insSetResultsStatus_('loading', 'Refreshing report…');
-    runInsReport();
-  }
-
   function runInsReport() {
     const dept = getRequestedDept(); if (!dept) { insRefuse_('No department selected.'); return; }
     // R30: clamp HERE, the single chokepoint every Insights entry path funnels
-    // through -- typed dates, the "Comparison & agents" popover, the presets
-    // and the trend drill all end up reading ins-from/ins-to right below.
-    // insApplyWindow_ and insApplyEditPopover_ are two separate paths that
-    // each write these inputs and call this, so clamping at either one alone
-    // would leave the other uncorrected. Insights is DQE-backed, so it clamps
+    // through -- the dept window sync, the Compare to control, the presets
+    // and the trend drill all end up reading ins-from/ins-to right below,
+    // so clamping in any one of them alone would leave the others uncorrected. Insights is DQE-backed, so it clamps
     // to latestDqeIso_.
     const insClampNote = clampInputsToLatest_('ins-from', 'ins-to', latestDqeIso_);
     // Insights renders INLINE on My Department (the M1/N1 merge), so the
@@ -1466,28 +1384,20 @@
     const from = $('ins-from').value, to = $('ins-to').value;
     if (!from || !to) { insRefuse_('Pick a start and end date.'); return; }
     if (from > to) { insRefuse_('Start date must be on or before end date.'); return; }
-    const agents = irGetCheckedAgents_($('ins-agent-list'));
-    // Agent-free run: an empty selection is allowed -- the server defaults to
-    // the full department roster (the QCD-replacement queue / dept view).
+    // CA-1 (owner, 2026-12-14): Insights ALWAYS covers the whole department
+    // -- the agent-free run (the server defaults to the full roster and drops
+    // idle agents). Narrowing to chosen agents is the Individual Report's job;
+    // the hidden roster list is read for nothing here, so no saved, shared or
+    // leftover selection can silently shape the team figures.
+    const agents = [];
     // Resolve the comparison window. prevPeriod -> null (server's
     // INV-28 auto-adjacent default); yoy/custom -> explicit dates.
     const prior = insResolvePriorRange_(from, to);
     if (prior && prior.error) { insRefuse_(prior.error); return; }
-    // Sub-queue Phase 2: same one-dept-per-run rule as the Individual Report.
-    // Insights' team rollup + per-agent-vs-team comparisons are all per-dept
-    // (INV-25/27), so a selection spanning depts is refused, and a selection
-    // confined to a sub-queue group runs against THAT department.
-    const __sq = subqPickerScope_($('ins-agent-list'));
-    if (__sq.mixed) {
-      insRefuse_('Pick agents from one department at a time — the team '
-        + 'rollup is per-department, so a mixed selection would compare agents '
-        + 'against the wrong team. Open "Comparison & agents" and narrow the pick.');
-      return;
-    }
-    const reportDept = __sq.dept || dept;
+    const reportDept = dept;
     insSetFormError('');
     insLastHeaderDept_ = dept;   // M3: the header dept this run fired under
-    insLastRequestedAgents_ = agents.slice();   // edit popover reads the REQUESTED form
+    insLastRequestedAgents_ = agents.slice();   // the "Showing:" line reads the REQUESTED form
     const req = { department: reportDept, from: from, to: to, agents: agents };
     if (prior) { req.priorFrom = prior.from; req.priorTo = prior.to; }
     const gen = $('ins-generate-btn');
@@ -2154,6 +2064,7 @@
       insTrendScope = insTrendScopePref_;   // MD3: the scope the viewer chose, not the Team row's
       box.style.display = 'none'; box.innerHTML = '';
       if (res) res.classList.remove('ins-has-brief');
+      insBriefRegionSync_(false);   // RG-1
       return;
     }
     var ts = data.teamStats || {};
@@ -2196,6 +2107,7 @@
       + insBriefTierIconHtml_(topTier) + '</span>' + escapeHtml(top)
       + (targetNote ? ' <span class="ins-brief-default" title="' + escapeHtml(insBriefTargetNoteTitle_(isAdminView_())) + '">'
           + escapeHtml(targetNote) + '</span>' : '') + '</p>'
+      + '<div class="ins-brief-tools" data-brief-tools></div>'   // RG-1: insBriefMountTools_ fills it
       + '<ul class="ins-brief-list">' + ranked.map(function (r) {
         var t = INS_BRIEF_TARGET_[r.key] || {};
         var slotId = 'ins-brief-slot-' + r.key;
@@ -2210,6 +2122,8 @@
     box.setAttribute('data-brief-dept', dept || '');   // which dept these rows are (insBriefLoading_)
     if (res) res.classList.add('ins-has-brief');
     insBriefMountAll_();
+    insBriefMountTools_();   // RG-1
+    insBriefRegionSync_(true);
     if (!box.__briefWired) {
       box.__briefWired = true;
       box.addEventListener('click', function (e) {
@@ -2284,6 +2198,43 @@
       });
     });
   }
+  // The placeholder marks an element's own home the first time it moves.
+  function insBriefMarkHome_(el) {
+    if (!document.querySelector('[data-ins-home="' + el.id + '"]') && el.parentNode) {
+      var ph = document.createElement('span');
+      ph.hidden = true;
+      ph.setAttribute('data-ins-home', el.id);
+      el.parentNode.insertBefore(ph, el);
+    }
+  }
+  // RG-1 (owner 2026-12-14): with the brief showing, the Insights region's
+  // own header is redundant. The two things in it with no other home -- the
+  // compare / "Showing" context (#ins-subhead) and the Compare to control
+  // (#ins-compare-tools, CA-1) -- move onto the brief's tools line, the same
+  // placeholder way as the sections (same ids and listeners), and go home
+  // with them in insBriefUnmountAll_. The rest of the header (the region
+  // toggle, the second title, the Team insights callout, the empty Team
+  // label, the repeated exception note) is hidden by CSS while the region
+  // carries .ins-region--brief; the image export takes that class off its
+  // clone, so it still captures the whole report.
+  var INS_BRIEF_TOOL_IDS_ = ['ins-subhead', 'ins-compare-tools'];
+  function insBriefMountTools_() {
+    var box = $('ins-brief');
+    var tools = box && box.querySelector('[data-brief-tools]');
+    if (!tools) return;
+    INS_BRIEF_TOOL_IDS_.forEach(function (id) {
+      var el = $(id);
+      if (!el || insBriefMounted_(el)) return;
+      insBriefMarkHome_(el);
+      tools.appendChild(el);
+      el.classList.add('ins-brief-mounted');
+      (INS_BRIEF_MOUNTED_._tools = INS_BRIEF_MOUNTED_._tools || []).push(el.id);
+    });
+  }
+  function insBriefRegionSync_(on) {
+    var reg = $('dept-insights-region');
+    if (reg) reg.classList.toggle('ins-region--brief', !!on);
+  }
   function insBriefMountAll_() {
     var box = $('ins-brief');
     if (!box) return;
@@ -2294,13 +2245,7 @@
       t.ids.forEach(function (id) {
         var el = $(id);
         if (!el || insBriefMounted_(el)) return;
-        // The placeholder marks the section's own home the first time it moves.
-        if (!document.querySelector('[data-ins-home="' + el.id + '"]') && el.parentNode) {
-          var ph = document.createElement('span');
-          ph.hidden = true;
-          ph.setAttribute('data-ins-home', el.id);
-          el.parentNode.insertBefore(ph, el);
-        }
+        insBriefMarkHome_(el);
         slot.appendChild(el);
         el.classList.add('ins-brief-mounted');
         (INS_BRIEF_MOUNTED_[key] = INS_BRIEF_MOUNTED_[key] || []).push(el.id);
@@ -2466,7 +2411,7 @@
       card.style.display = done ? 'none' : '';
       if (!done) { try { localStorage.setItem('cdr.ins.intro.v1', 'done'); } catch (e2) {} }
     })();
-    insCloseEditPopover_();
+    insSyncCompareCtl_();   // CA-1: the control states the comparison in force
     // I1: belt-and-suspenders -- ensure the launcher's auto-generate loading
     // pane is hidden whenever a report renders. Its ~120px skeleton, if left
     // visible, reads as a large blank band above the results.
@@ -6334,6 +6279,9 @@
         scale: 2, useCORS: true, backgroundColor: (THEME.paper || '#f6f7f9'),
         onclone: function (clonedDoc) {
           insBriefHomeIn_(clonedDoc);
+          // RG-1: the export is the whole report, header included.
+          const reg = clonedDoc.getElementById('dept-insights-region');
+          if (reg) reg.classList.remove('ins-region--brief');
           const btns = clonedDoc.querySelector('#insights-results .ir-action-buttons');
           if (btns) btns.style.display = 'none';
           const metricRow = clonedDoc.getElementById('ins-trend-metric-row');
@@ -6721,7 +6669,9 @@
         // (Round-16: the D1 density field is GONE -- fold open-state lives in
         // its own cdr.ins.folds key; an old saved density still seeds the
         // folds once via insFoldsLoad_'s migration.)
-        agents: irGetCheckedAgents_($('ins-agent-list')),
+        // (CA-1: `agents` is no longer saved -- Insights always covers the
+        // whole department; an old blob's selection is ignored on restore
+        // and dropped by the next save.)
       }));
     } catch (e) { /* ignore */ }
   }
@@ -6827,7 +6777,6 @@
       insTrendScope = carried.scope;
       insTrendScopePref_ = carried.scope;
       insTrendAgentMetric = carried.metric;
-      if (Array.isArray(prefs.agents) && prefs.agents.length) insPendingAgentSelection_ = prefs.agents;
     } catch (e) { /* ignore */ }
   }
 
