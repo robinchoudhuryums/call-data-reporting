@@ -2524,8 +2524,9 @@ nothing to navigate.
 
 ## Moved from CLAUDE.md (DX-6, broad-scan 2026-10-01)
 
-These seven bullets were Key Design Decisions in CLAUDE.md. They moved here
-VERBATIM when CLAUDE.md passed 90% of its size cap, because each describes how
+These nine bullets were Key Design Decisions in CLAUDE.md. They moved here
+VERBATIM when CLAUDE.md passed 90% of its size cap (the last two -- the
+multi-page architecture and View-as-Manager -- in the 2026-12-14 sync), because each describes how
 a client surface is built (the F8 rule) -- they are still LIVE TRUTH. CLAUDE.md
 keeps a one-line index bullet pointing here; the server-side rules they mention
 stay pinned by INV-39, INV-53 and INV-06.
@@ -3261,6 +3262,75 @@ stay pinned by INV-39, INV-53 and INV-06.
   button before acting (the F-42 focus-trap discipline). Add a topic = a nav
   `.help-link[data-topic=KEY]` + a `<section id="help-topic-KEY">`; all
   static markup in `dashboard.html`, no server endpoint.
+
+- **Multi-page architecture: Overview + My Department + Escalations.**
+  The dashboard is one HTML doc with top-level `<section>` pages toggled
+  by `body[data-page="overview|dept|escalations"]` (the `.page`
+  CSS shows only the active one). **Overview is the default landing** for
+  every page load; **My Department** is the per-dept agent table;
+  **Escalations** (`#/escalations`) is an interactive worklist; **Insights**
+  (`#/report/insights`) is an open-inline REGION at the bottom of My
+  Department (`#dept-insights-region`, M1 merge + N1 -- renders and
+  GENERATES with the dept page via `deptInsightsEnsureLive_`, never on the
+  Overview landing; `setPage('insights')` maps there; since R17b it sits
+  INSIDE `.dept-layout`'s main column so the two sticky side panels (Queue
+  Call Data + Team Rings Data) ride the whole page;
+  see docs/insights-merge-plan.md). `setPage(name)` swaps the page, the header kicker/title, and triggers
+  that page's load (Overview -> `ovLoad_`; Escalations ->
+  `escEnsureInit_`+`escLoad_`). Modals (Help,
+  Settings, Individual, Alerts, Orphan Fix, Dept Config) overlay any page;
+  there is no standalone Missed Calls modal -- **the My Department page's
+  inline missed section IS the Missed Calls report.**
+  **Insights has no setup-form step:** it generates WITH the dept page --
+  an agent-free whole-dept run (INV-45) over the dept controls' window (the
+  page's single date authority -- `insSyncToDeptWindow_` converges the open
+  region on date/dept changes; date prefs are gone) -- and editing is the
+  dept controls + the "Comparison & agents" popover. The form survives
+  HIDDEN as the failure / empty-roster fallback only (`insShowForm`) --
+  see docs/insights-merge-plan.md.
+  Overview auto-refreshes silently every 5 minutes while active and VISIBLE
+  (a hidden tab parks the tick and refreshes on return, B3/CL-3), re-fetching
+  from the server cache. **A dept-TILE click SOLOS that dept's line on the
+  30-day trend chart; it does NOT navigate** --
+  `chartSpotlightTogglePin_(ovChartInstance, dept, additive)`, the same pin-set
+  model the chart legend uses (Shift/Cmd/Ctrl-click ADDS to the pinned set; a
+  plain click on the lone pinned tile releases it). Pinned tiles carry
+  `.ov-tile-soloed`, synced by `ovSyncTilePins_` **guarded to
+  `chart === ovChartInstance`** so the QCD chart that reuses these helpers
+  isn't cross-contaminated. Navigation to My Department is via a chart POINT
+  click (`ovHandlePointClick_` -> `ovRouteToDept_(dept, iso)`; admins, or a
+  manager on their own dept's line) or the dept-selector dropdown.
+  **`refresh()` only writes the header title when `data-page === 'dept'`**
+  so it can't clobber the Overview / Escalations / Insights titles.
+- **View-as-Manager (admin preview).** Admins get a "View as"
+  control in the header (`initViewAs_`, built only for admins; it
+  carries NO `data-admin-only` so it stays visible to switch back).
+  Selecting a dept enters a manager preview: `getCompanyOverview(req)`
+  honors `req.viewAsDept` — when the caller is an admin and the dept
+  is real, it personalizes the payload as a SYNTHETIC manager of that
+  dept (reusing `personalizeOverview_`, so `companyAggregate` /
+  `pipelineFreshness` / `orphanNag` / `unmappedQcd` are genuinely
+  stripped and `viewerRole='manager'`). SAFE — admins are entitled to
+  all data, so this only HIDES; non-admin callers + unknown depts are
+  ignored (no escalation). Client-side, `body[data-view-as="manager"]`
+  drives a single CSS rule that hides every `[data-admin-only]`
+  surface (nav tabs, buttons, the three Overview banners), pins +
+  disables the dept selector, and tints the control warn so the admin
+  knows they're previewing. Since R9-5 the ESCALATIONS page is scoped
+  too: `escLoad_` pins the request dept to `viewAsDept_` and hides the
+  dept filter while previewing (exiting view-as restores the filter +
+  reloads) -- real managers were always pinned SERVER-side in
+  `getEscalations`, so this closes the admin-preview parity gap only. The per-viewer Overview SWR cache
+  (`cdr.ov.cache.v1`) is BYPASSED while previewing so a manager
+  payload never lands under the admin's cache key. No INV-30 bump —
+  personalization is post-cache (same as the existing per-viewer
+  strip). It's a VISUAL preview: report endpoints still authorize the
+  real admin (entitled), so the admin isn't locked out of clicking
+  through; the point is to see the manager's layout/content. **Admin-only DETAIL
+  inside a shared view** (the exception-day include switch, a raw call-id chip,
+  the agent panel's Direct tab) gates on `isAdminView_()` (script-2-chrome: admin
+  AND not previewing), never on `USER.role` -- or the preview shows what no
+  manager sees (VP-1/VP-2; `client-dead-ends.test.js`).
 
 ## Moved from CLAUDE.md (docs sync, 2026-11-11)
 

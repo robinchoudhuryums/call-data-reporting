@@ -39,6 +39,13 @@ undetected until the manager page was rebuilt). `ci.mjs` always rebuilds both,
 so the gate itself is not affected -- this is the hand-run trap. When
 bite-checking a manager assertion, rebuild the manager site AFTER the mutation.
 
+**A new asserting driver's console check must ignore NETWORK resource errors**
+(`/favicon|Failed to load resource|ERR_FILE_NOT_FOUND/i`, as every existing
+driver does): the page loads Google Fonts, and a machine that cannot reach it
+logs `net::ERR_CONNECTION_REFUSED`, which is not a page defect. A driver that
+skipped the filter failed the owner's local deploy gate (HN-1, PR #442).
+Prose only for now -- FO-261-27 tracks a pin.
+
 ### Asserting drivers (pass/fail — these gate CI)
 - `drive-smoke.js [admin|manager]` — (SPEED-2: the gate runs it as two
   shards, one per role, side by side; with no argument it checks both)
