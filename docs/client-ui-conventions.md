@@ -2562,7 +2562,8 @@ stay pinned by INV-39, INV-53 and INV-06.
   samples up to 3 queue names busiest-first, and its Open button clicks
   `#dept-config-btn`. Its `unmappedQcd` payload field is admin-only and
   stripped by `personalizeOverview_` (since `companyOverview` v28).
-- **The agent table's four views (DV-1, owner 2026-11-02; admin trial).**
+- **The agent table's four views (DV-1, owner 2026-11-02; the Direct view
+  released to managers 2026-12-14, DRL-1 / Operator State #98).**
   `#dept-dir-switch` is a segmented group again (`[data-dir-pick]` buttons,
   `aria-pressed`): **Inbound** (the classic table), **Outbound** (the outbound
   table without the inbound columns or Transfer % -- `obViewRender_` with
@@ -2686,7 +2687,8 @@ stay pinned by INV-39, INV-53 and INV-06.
   scrolls rather than the two overlapping). Rows open the inline agent panel
   (`apTbody_` follows the visible table). The choice persists in
   `cdr.dept.direction`. Rendered-gated by `drive-deptoutbound.js`.
-- **Team Direct Calls, the side card (D3, owner 2026-10-21; admin trial).**
+- **Team Direct Calls, the side card (D3, owner 2026-10-21; released to
+  managers 2026-12-14, DRL-1 / Operator State #98).**
   **TDC-1 (owner 2026-11-02): a panel like Team Rings / Team Outbound, no longer
   a collapsed fold** -- it loads with the page (`tdcSync_` -> `tdcFetch_`, once
   per dept + window), shows a skeleton while loading (`#tdc-loading`,

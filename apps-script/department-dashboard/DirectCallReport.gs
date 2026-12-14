@@ -55,7 +55,7 @@ const DIRECT_CALL_MAX_RANGE_DAYS = 366;
 /**
  * Shared request gate: resolves the caller, validates from/to, resolves dept
  * scope. Returns { from, to, dept, companyView, user }. Mirrors
- * inboundResolveRequest_ (incl. the temporary admin-only vetting gate).
+ * inboundResolveRequest_ (incl. the DRL-1 release switch).
  */
 function directCallResolveRequest_(req) {
   const email = Session.getActiveUser().getEmail();
@@ -65,10 +65,10 @@ function directCallResolveRequest_(req) {
   // neither 'none' nor 'manager', so a denylist let it fall through to the
   // admin-style dept branch below the moment the vetting gate is released.
   assertManagerOrAdmin_(user);
-  // TEMPORARY admin-only re-scope while the busy carve-out + answer-rate
-  // numbers are vetted against Raw Data. The per-dept manager path below is
-  // KEPT intact so restoring manager access is a one-line removal.
-  // DRL-1: the release switch (DIRECT_VETTING_GATE_, Operator State #98).
+  // DRL-1: the release switch (DIRECT_VETTING_GATE_, Operator State #98),
+  // RELEASED 2026-12-14 on a clean ok parity. Set back to true, it re-holds
+  // the report to admins; the per-dept manager path below is what managers
+  // now reach.
   if (directVettingGated_() && user.role !== 'admin') {
     throw new Error('The Direct Calls report is admin-only while it is being vetted.');
   }
@@ -208,7 +208,7 @@ function emptyDirectCallReport_(scope) {
   return {
     meta: {
       from: scope.from, to: scope.to, department: scope.dept || '',
-      companyView: scope.companyView, available: true, vetting: true,
+      companyView: scope.companyView, available: true,
       cacheHit: false, computeMs: 0,
     },
     kpis: {
@@ -478,7 +478,7 @@ function directCallShapePayload_(scope, obj) {
   return {
     meta: {
       from: scope.from, to: scope.to, department: scope.dept || '',
-      companyView: scope.companyView, available: true, vetting: true,
+      companyView: scope.companyView, available: true,
       coverageStart: obj.coverageStart || null,   // R12-26b
       cacheHit: false, computeMs: 0,
       // EXC-2 (#81): the days left out (absent when none). A company view
@@ -1191,7 +1191,7 @@ function runBackfillBeforeAfter() {
 // tdcActive_, the agent panel's showDirect) -- cross-file-pins fails on either
 // half alone ("DRL-1: ... released TOGETHER"). Flip it only on a clean
 // runDirectVettingCheck (Operator State #98).
-var DIRECT_VETTING_GATE_ = true;   // HELD -- release per Operator State #98
+var DIRECT_VETTING_GATE_ = false;  // RELEASED 2026-12-14 on a clean ok parity (Operator State #98)
 
 /** True while the Direct Calls data is admin-only. */
 function directVettingGated_() {

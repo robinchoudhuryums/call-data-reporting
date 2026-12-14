@@ -82,12 +82,13 @@ test('RP-1: paused, every outbound read refuses a manager with the note; an admi
 test('RP-1: direct -- the release switch speaks first; released and paused, a manager gets the note', function () {
   install({ REPORTS_PAUSED: 'direct' });
   h.state.userEmail = 'manager@x.com';
-  assert.throws(function () { h.call('getDirectCallReport', REQ); }, /admin-only while it is being vetted/);
+  // Released (DRL-1, #98) and paused: the note.
+  assert.throws(function () { h.call('getDirectCallReport', REQ); }, /Direct call reporting is under construction/);
   try {
-    h.ctx.DIRECT_VETTING_GATE_ = false;
-    assert.throws(function () { h.call('getDirectCallReport', REQ); }, /Direct call reporting is under construction/);
+    h.ctx.DIRECT_VETTING_GATE_ = true;   // held again, the switch speaks first
+    assert.throws(function () { h.call('getDirectCallReport', REQ); }, /admin-only while it is being vetted/);
   } finally {
-    h.ctx.DIRECT_VETTING_GATE_ = true;
+    h.ctx.DIRECT_VETTING_GATE_ = false;
   }
 });
 

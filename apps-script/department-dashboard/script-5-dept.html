@@ -5439,8 +5439,10 @@
   var TDC_ = { key: null, data: null, error: null, loading: false, seq: 0, wired: false,
                pending: false, pageFailed: false, last: null };
   function tdcActive_() {
-    return typeof USER !== 'undefined' && !!USER && USER.role === 'admin'
-      && document.body.getAttribute('data-view-as') !== 'manager'
+    // DRL-1 released (Operator State #98): admins and managers, View-as
+    // included -- the server decides what each viewer may read.
+    return typeof USER !== 'undefined' && !!USER
+      && (USER.role === 'admin' || USER.role === 'manager')
       // RP-1 (#99): paused -> no fetch; the card shows its static note (styles.html).
       && !(typeof reportPaused_ === 'function' && reportPaused_('direct'));
   }

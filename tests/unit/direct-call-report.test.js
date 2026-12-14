@@ -2,7 +2,8 @@
 
 // DirectCallReport.gs (dashboard) -- the Neon-backed per-agent direct-call
 // report. The SQL aggregation runs in Neon, so the unit-testable surface is:
-// (1) the auth gate (admin-only while vetted; manager rejected), (2) the
+// (1) the auth gate (released 2026-12-14, DRL-1: a manager reads their own
+// department, another is refused), (2) the
 // derived-rate shaping (inbound answer rate EXCLUDES the busy carve-out; ATT
 // = talk/answered), and (3) the unavailable/empty fallbacks. A fake JDBC conn
 // serves the json_build_object payload the read SQL would return.
@@ -104,10 +105,15 @@ test('A-1: the agent role is refused by the allowlist, not the vetting message',
   delete h.state.props.AGENT_ROLE_ENABLED;
 });
 
-test('admin-only while vetted: a manager is rejected', function () {
+test('DRL-1 released: a manager reads their own department and is refused another', function () {
   installAdmin();
-  h.state.userEmail = 'manager@x.com';   // not an admin
-  assert.throws(function () { h.call('getDirectCallReport', REQ); }, /admin-only/);
+  h.state.userEmail = 'manager@x.com';   // a CSR manager, not an admin
+  const out = h.call('getDirectCallReport', REQ);
+  assert.equal(out.meta.department, 'CSR', 'a blank department resolves to their own');
+  assert.equal(out.meta.available, true);
+  assert.throws(function () {
+    h.call('getDirectCallReport', Object.assign({}, REQ, { department: 'Sales' }));
+  }, /Not authorized for this department/);
 });
 
 test('validation: from must be on or before to', function () {
