@@ -782,10 +782,26 @@ test('R43: the budget stops the loop on a dept boundary and marks the payload pa
           [dcRow('Alpha', 'A_Q_Alpha'), dcRow('Beta', 'A_Q_Beta')],
           [qcdRow('2026-06-10', 'A_Q_Alpha', 80, 70, 10, 1),
            qcdRow('2026-06-10', 'A_Q_Beta', 40, 35, 5, 0)]);
-  // Budget of 1ms: the first dept starts (the check is BEFORE each dept and
-  // t0 is set at entry, so dept 1 always runs), every later dept is skipped.
+  // Budget of 1ms: the first dept starts (BG-1: it always does), every later
+  // dept is skipped. The parent-map read before the loop is made SLOW on
+  // purpose (BG-1): on a slow machine the setup alone used up the 1ms, the
+  // first dept was skipped too, and this test failed there while passing on
+  // fast ones -- now every machine takes the slow path.
   h.state.props.QCD_ALLDEPT_BUDGET_MS = '1';
-  const data = h.call('computeQcdAllDepartments_', '2026-06-10', '2026-06-10');
+  const realParentMap = h.ctx.getOverviewParentMap_;
+  h.ctx.getOverviewParentMap_ = function () {
+    const until = Date.now() + 5; while (Date.now() < until) { /* spin */ }
+    return realParentMap ? realParentMap() : {};
+  };
+  let data;
+  try {
+    data = h.call('computeQcdAllDepartments_', '2026-06-10', '2026-06-10');
+  } finally {
+    // Restore BEFORE any assert, so a failure here cannot leak the 1ms
+    // budget into the next test (which then failed too, BG-1).
+    h.ctx.getOverviewParentMap_ = realParentMap;
+    delete h.state.props.QCD_ALLDEPT_BUDGET_MS;
+  }
   assert.equal(data.meta.partial, true, 'the payload says it is incomplete');
   assert.ok(data.depts.length >= 1, 'at least one dept still computed');
   assert.ok(data.meta.partialDeptsSkipped >= 1, 'and it counts what it skipped');
@@ -798,7 +814,6 @@ test('R43: the budget stops the loop on a dept boundary and marks the payload pa
     assert.ok(d.totals && typeof d.totals.totalCalls === 'number',
       'a reported dept is whole, never half-computed');
   });
-  delete h.state.props.QCD_ALLDEPT_BUDGET_MS;
 });
 
 test('R43: a generous budget leaves the payload UNMARKED (no false partial)', function () {

@@ -443,8 +443,13 @@ function computeQcdAllDepartments_(from, to) {
   // NEXT dept could still finish inside the budget, not just whether time is
   // left -- one slow dept started at 3:50 of a 4:00 budget used to run on past
   // the ~6 min ceiling, whose kill skips every catch block. 0 until the first
-  // dept finishes, so the first dept always runs.
+  // dept finishes.
   let slowestDeptMs = 0;
+  // BG-1: the FIRST mapped dept always runs, whatever the clock says -- a
+  // partial payload with no department in it serves nobody. The check alone
+  // did not guarantee it: setup before the loop (the dept list, the parent
+  // map) also counts against the budget, so a slow start skipped every dept.
+  let deptsStarted = 0;
 
   allDepts.forEach(function (dept) {
     // Own queues only -- children listed under their own dept.
@@ -455,11 +460,12 @@ function computeQcdAllDepartments_(from, to) {
     // accumulate per dept), and those are the figures the verdict band reads.
     // Stopping on a clean dept boundary keeps every number that IS reported
     // exactly as correct as a full run's.
-    if (budgetHit || Date.now() - t0 + slowestDeptMs > budgetMs) {
+    if (budgetHit || (deptsStarted > 0 && Date.now() - t0 + slowestDeptMs > budgetMs)) {
       budgetHit = true;
       deptsSkipped++;
       return;
     }
+    deptsStarted++;
     const tDept = Date.now();
     const readMs0 = QCD_GRID_READ_MS_;   // RUN-3
     const rep = computeQcdReport_(dept, from, to,
