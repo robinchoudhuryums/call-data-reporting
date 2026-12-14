@@ -577,9 +577,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   **FLATTEN** key drops only the parens and keeps the words
   (`dqeFlattenParens_`) -> `Roman Robin Paulose`, so a nickname-
   UN-PARENTHESIZED incoming `Roman Robin Paulose` matches too -- **this
-  is the ~90% orphan case, and it now canonicalizes** (it previously did
-  NOT, because stripping the whole parenthetical left the extra word in
-  place). `canonicalizeAgentName` unions the candidates from both the
+  is the ~90% orphan case, and it now canonicalizes** (R8-D4).
+  `canonicalizeAgentName` unions the candidates from both the
   incoming name's strip + flatten forms and rewrites ONLY on a UNIQUE
   roster match. A no-paren roster name yields strip === flatten (one
   key; per-key dedup stops a false >1). Ambiguous (>1 match) and unknown
@@ -1319,8 +1318,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   stays fresh during periods where one source updates without
   the other (e.g. integrated import refreshes QCD before the
   cdr-report safety-net trigger refreshes DQE, or vice versa).
-  Past 36h adds the `.is-stale` class and tints AMBER (`--stale`, owner
-  2026-09 -- its own token, since `--warn` read as red) -- measured
+  Past 36h adds the `.is-stale` class and tints AMBER (`--stale`) -- measured
   with a **WEEKEND/HOLIDAY CREDIT** (24h per non-business day in the gap,
   `freshnessNonBusinessCredit_`), or Friday's data reads as stale every
   Monday morning at ~57h while being the most recent WORKDAY. The Overview
@@ -1645,7 +1643,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   domain"**. The script runs with the deployer's spreadsheet permissions,
   so managers never get direct access to CDR Report. Read-only safety
   relies on the trailing-underscore convention plus auth re-resolution
-  inside every public function (`getLatestDataDate`/`getLatestDataDates` carry a signed-in gate since CORE-1/DEEP-1 -- the F-28 commit message had claimed that gate without implementing it).
+  inside every public function (`getLatestDataDate`/`getLatestDataDates` carry a signed-in gate since CORE-1/DEEP-1).
   **Pages are served `XFrameOptionsMode.DEFAULT` (SEC-5, owner: nothing
   embeds the app)** -- ALLOWALL let any site frame it for a signed-in admin
   (clickjacking the write paths); re-enable only for a real embedding use
@@ -1661,9 +1659,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
 - **Per-project gitignored `.clasp.json`**. Each developer keeps their own
   `scriptId` locally; pulls never conflict on it. Template at
   `.clasp.example.json`.
-- **CacheService tiers**: 6 h (`REPORT_CACHE_TTL_SECONDS` -- R24: raised
-  from 30 min when the Neon monthly TRANSFER cap blew; every cached serve is
-  a Neon fetch avoided) on the heavy per-(dept,range) aggregations (My
+- **CacheService tiers**: 6 h (`REPORT_CACHE_TTL_SECONDS`, R24 -- every
+  cached serve is a Neon fetch avoided) on the heavy per-(dept,range) aggregations (My
   Department `summary`, `companyOverview`, `individual`, `individual_active`,
   `insights`, `missed`, `direct`, `inbound`). Safe at 6 h because every one
   of those keys now carries `reportFreshnessTag_()` (Util.gs -- the latest
@@ -1846,45 +1843,19 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   Calls) plus the Low Answer Rate Alerts engine are in the dashboard.
   Awaiting decommission of the spreadsheet; meanwhile accepts only
   cleanup deletions.
-- **Multi-page architecture: Overview + My Department + Escalations.**
-  The dashboard is one HTML doc with top-level `<section>` pages toggled
-  by `body[data-page="overview|dept|escalations"]` (the `.page`
-  CSS shows only the active one). **Overview is the default landing** for
-  every page load; **My Department** is the per-dept agent table;
-  **Escalations** (`#/escalations`) is an interactive worklist; **Insights**
-  (`#/report/insights`) is an open-inline REGION at the bottom of My
-  Department (`#dept-insights-region`, M1 merge + N1 -- renders and
-  GENERATES with the dept page via `deptInsightsEnsureLive_`, never on the
-  Overview landing; `setPage('insights')` maps there; since R17b it sits
-  INSIDE `.dept-layout`'s main column so the two sticky side panels (Queue
-  Call Data + Team Rings Data) ride the whole page;
-  see docs/insights-merge-plan.md). `setPage(name)` swaps the page, the header kicker/title, and triggers
-  that page's load (Overview -> `ovLoad_`; Escalations ->
-  `escEnsureInit_`+`escLoad_`). Modals (Help,
-  Settings, Individual, Alerts, Orphan Fix, Dept Config) overlay any page;
-  there is no standalone Missed Calls modal -- **the My Department page's
-  inline missed section IS the Missed Calls report.**
-  **Insights has no setup-form step:** it generates WITH the dept page --
-  an agent-free whole-dept run (INV-45) over the dept controls' window (the
-  page's single date authority -- `insSyncToDeptWindow_` converges the open
-  region on date/dept changes; date prefs are gone) -- and editing is the
-  dept controls + the "Comparison & agents" popover. The form survives
-  HIDDEN as the failure / empty-roster fallback only (`insShowForm`) --
-  see docs/insights-merge-plan.md.
-  Overview auto-refreshes silently every 5 minutes while active and VISIBLE
-  (a hidden tab parks the tick and refreshes on return, B3/CL-3), re-fetching
-  from the server cache. **A dept-TILE click SOLOS that dept's line on the
-  30-day trend chart; it does NOT navigate** --
-  `chartSpotlightTogglePin_(ovChartInstance, dept, additive)`, the same pin-set
-  model the chart legend uses (Shift/Cmd/Ctrl-click ADDS to the pinned set; a
-  plain click on the lone pinned tile releases it). Pinned tiles carry
-  `.ov-tile-soloed`, synced by `ovSyncTilePins_` **guarded to
-  `chart === ovChartInstance`** so the QCD chart that reuses these helpers
-  isn't cross-contaminated. Navigation to My Department is via a chart POINT
-  click (`ovHandlePointClick_` -> `ovRouteToDept_(dept, iso)`; admins, or a
-  manager on their own dept's line) or the dept-selector dropdown.
-  **`refresh()` only writes the header title when `data-page === 'dept'`**
-  so it can't clobber the Overview / Escalations / Insights titles.
+- **Multi-page architecture + View-as-Manager -- the full text lives in
+  [`docs/client-ui-conventions.md`](docs/client-ui-conventions.md) "Moved from
+  CLAUDE.md (DX-6)".** The rules that bite from outside: `setPage(name)` owns
+  the page swap (INV-37) and **Overview is the default landing**; Insights is
+  an open-inline REGION of My Department that generates WITH it, never on the
+  Overview landing; a dept-TILE click SOLOS that dept's trend line and never
+  navigates; `refresh()` writes the header title only when `data-page ===
+  'dept'`. **View-as is a VISUAL preview:** `getCompanyOverview(req.viewAsDept)`
+  personalizes as a synthetic manager for an ADMIN caller only -- it hides,
+  never grants -- and report endpoints still authorize the real admin.
+  **Admin-only DETAIL inside a shared view** gates on `isAdminView_()` (admin
+  AND not previewing), never on `USER.role` (VP-1/VP-2;
+  `client-dead-ends.test.js`).
 - **Sub-queue nesting (NO LONGER Overview-only — see INV-38).**
   `OVERVIEW_PARENT_OF` + the Dept Config `Overview Parent` override shape the
   Overview tile grid AND, since sub-queue Phase 0, manager ACCESS:
@@ -1932,40 +1903,12 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   every return path. A field added to THAT payload is not covered by
   `personalizeOverview_`; pick the strip that matches the endpoint
   (INV-39 carries both).
-- **View-as-Manager (admin preview).** Admins get a "View as"
-  control in the header (`initViewAs_`, built only for admins; it
-  carries NO `data-admin-only` so it stays visible to switch back).
-  Selecting a dept enters a manager preview: `getCompanyOverview(req)`
-  honors `req.viewAsDept` — when the caller is an admin and the dept
-  is real, it personalizes the payload as a SYNTHETIC manager of that
-  dept (reusing `personalizeOverview_`, so `companyAggregate` /
-  `pipelineFreshness` / `orphanNag` / `unmappedQcd` are genuinely
-  stripped and `viewerRole='manager'`). SAFE — admins are entitled to
-  all data, so this only HIDES; non-admin callers + unknown depts are
-  ignored (no escalation). Client-side, `body[data-view-as="manager"]`
-  drives a single CSS rule that hides every `[data-admin-only]`
-  surface (nav tabs, buttons, the three Overview banners), pins +
-  disables the dept selector, and tints the control warn so the admin
-  knows they're previewing. Since R9-5 the ESCALATIONS page is scoped
-  too: `escLoad_` pins the request dept to `viewAsDept_` and hides the
-  dept filter while previewing (exiting view-as restores the filter +
-  reloads) -- real managers were always pinned SERVER-side in
-  `getEscalations`, so this closes the admin-preview parity gap only. The per-viewer Overview SWR cache
-  (`cdr.ov.cache.v1`) is BYPASSED while previewing so a manager
-  payload never lands under the admin's cache key. No INV-30 bump —
-  personalization is post-cache (same as the existing per-viewer
-  strip). It's a VISUAL preview: report endpoints still authorize the
-  real admin (entitled), so the admin isn't locked out of clicking
-  through; the point is to see the manager's layout/content. **Admin-only DETAIL
-  inside a shared view** (the exception-day include switch, a raw call-id chip,
-  the agent panel's Direct tab) gates on `isAdminView_()` (script-2-chrome: admin
-  AND not previewing), never on `USER.role` -- or the preview shows what no
-  manager sees (VP-1/VP-2; `client-dead-ends.test.js`).
 - **My Department table, Overview banners + shared chrome live in
   [`docs/client-ui-conventions.md`](docs/client-ui-conventions.md) "Moved from
-  CLAUDE.md (DX-6)" -- read it before touching those surfaces.** Seven KDD
+  CLAUDE.md (DX-6)" -- read it before touching those surfaces.** Nine KDD
   bullets moved there verbatim (they describe how a CLIENT surface is built):
-  the Overview admin-only banners (Phase B) · the agent-table column model ·
+  the multi-page architecture + View-as-Manager (both 2026-12-14, indexed
+  above) · the Overview admin-only banners (Phase B) · the agent-table column model ·
   the Source column + roster-only totals (Phase D) · the Phase E UI surfaces
   (E2/E3/E4/E9) · the My Department export (one grid, CSV + TSV) · draggable
   modals · the Help FAB. The server rules inside them stay pinned where they
@@ -2150,7 +2093,7 @@ CDR Reporting Tools:
   apps-script/cdr-report/dashboardCDR.js, apps-script/cdr-report/dbHistorical.js, apps-script/cdr-report/emailDailyReport.js, apps-script/cdr-report/neonbackfill.js, apps-script/cdr-report/neonEgress.js, apps-script/cdr-report/queueOverlapAudit.js, apps-script/cdr-report/neonWrite.js, apps-script/cdr-report/buildStamp.js, apps-script/cdr-report/inboundCallsExport.js, apps-script/cdr-report/outboundCallsExport.js, apps-script/cdr-report/insuranceNumbers.js, apps-script/cdr-report/sheetRepairs.js, apps-script/cdr-report/sheetSpace.js, apps-script/cdr-report/propRegistry.js
 
 CDR Import:
-  apps-script/cdr-import/AbandonedFilter.js, apps-script/cdr-import/AbandonedFilterDialog.html, apps-script/cdr-import/bulkNeonFinish.js, apps-script/cdr-import/CDR Tools.js, apps-script/cdr-import/DeleteOldSheets.js, apps-script/cdr-import/autoImport.js, apps-script/cdr-import/buildDQEHistoricalData.js, apps-script/cdr-import/importBulkCSVsFromDrive.js, apps-script/cdr-import/splitMultiDay.js, apps-script/cdr-import/inboundCalls.js, apps-script/cdr-import/outboundCalls.js, apps-script/cdr-import/NeonMirror.js, apps-script/cdr-import/directCallMetrics.js, apps-script/cdr-import/queueSplitSample.js, apps-script/cdr-import/queueSplitTalkProbe.js, apps-script/cdr-import/qcdDqeDiagnostic.js, apps-script/cdr-import/transferFilter.js, apps-script/cdr-import/TransferShapesDialog.html, apps-script/cdr-import/execCeilingProbe.js, apps-script/cdr-import/propRegistry.js, apps-script/cdr-import/neonWrite.js, apps-script/cdr-import/buildStamp.js, apps-script/cdr-import/appsscript.json
+  apps-script/cdr-import/AbandonedFilter.js, apps-script/cdr-import/AbandonedFilterDialog.html, apps-script/cdr-import/bulkNeonFinish.js, apps-script/cdr-import/CDR Tools.js, apps-script/cdr-import/DeleteOldSheets.js, apps-script/cdr-import/autoImport.js, apps-script/cdr-import/buildDQEHistoricalData.js, apps-script/cdr-import/importBulkCSVsFromDrive.js, apps-script/cdr-import/splitMultiDay.js, apps-script/cdr-import/inboundCalls.js, apps-script/cdr-import/outboundCalls.js, apps-script/cdr-import/NeonMirror.js, apps-script/cdr-import/directCallMetrics.js, apps-script/cdr-import/queueSplitSample.js, apps-script/cdr-import/queueSplitTalkProbe.js, apps-script/cdr-import/qcdDqeDiagnostic.js, apps-script/cdr-import/transferFilter.js, apps-script/cdr-import/TransferShapesDialog.html, apps-script/cdr-import/execCeilingProbe.js, apps-script/cdr-import/propRegistry.js, apps-script/cdr-import/neonEgress.js, apps-script/cdr-import/neonWrite.js, apps-script/cdr-import/buildStamp.js, apps-script/cdr-import/appsscript.json
 
 DQE Report Legacy:
   apps-script/dqe-report/DQEdashboard.js, apps-script/dqe-report/FAQGuide.html, apps-script/dqe-report/IndividualReport.js, apps-script/dqe-report/IndividualReportModal.html, apps-script/dqe-report/MissedCallsReport.js, apps-script/dqe-report/MissedReportModal.html, apps-script/dqe-report/MultiCompModal.html, apps-script/dqe-report/MultiComparisonTool.js, apps-script/dqe-report/SingleRangeReport.js, apps-script/dqe-report/SingleReportModal.html, apps-script/dqe-report/menu DQE Tools.js, apps-script/dqe-report/sendManualAlert.js, apps-script/dqe-report/showFAQ.js, apps-script/dqe-report/appsscript.json
