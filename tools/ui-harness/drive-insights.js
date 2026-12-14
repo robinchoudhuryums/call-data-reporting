@@ -77,17 +77,11 @@ async function overflowPx(page) {
     const seg2 = await page.$('#ins-density-toggle button[data-density="detailed"]');
     if (seg2) { await seg2.click(); await page.waitForTimeout(1200); }
 
-    // Edit popover
-    const edit = await page.$('#ins-edit-btn, [id*=ins-edit]');
-    if (edit) { await edit.click(); await page.waitForTimeout(600); }
+    // CA-1: the edit popover is retired; screenshot the Compare to control.
     await page.screenshot({ path: path.join(SHOTS, 'ins-admin-popover.png'), fullPage: false });
     rep.notes.popover = await page.evaluate(() => ({
-      open: !!document.getElementById('ins-edit-popover')?.offsetParent,
-      advanced: !!document.getElementById('ins-edit-advanced'),
+      compareTo: !!document.getElementById('ins-compare-select')?.offsetParent,
     }));
-    // close popover (Escape)
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(400);
 
     // Trend metric dropdown + calendar toggle
     const metricSel = await page.$('#ins-trend-metric');

@@ -1011,11 +1011,10 @@
           as cards but don&rsquo;t factor into department totals.
         </div>
 
-        <div class="ir-section-title">2. Agents</div>
-        <div class="ir-hint">Pick the agents to roll up + compare &mdash; or leave all unchecked to see the whole department (queue / dept view).</div>
-        <div class="ir-search-row">
-          <input type="search" id="ins-agent-search" placeholder="Search agents by name..." aria-label="Search agents by name" autocomplete="off">
-        </div>
+        <!-- CA-1: Insights always covers the whole department, so the form
+             offers no agent picker. The roster loader + list stay: the loader
+             reports a roster failure and the list states an EMPTY roster
+             (insRenderAgentList keeps a populated list hidden). -->
         <div id="ins-agent-loader" role="status" aria-live="polite" class="ir-loader">
           <div class="ir-skeleton-grid" aria-hidden="true">
             <div class="ir-skeleton-row"></div><div class="ir-skeleton-row"></div>
@@ -1025,11 +1024,6 @@
           <div class="ir-skeleton-label">Loading agent roster&hellip;</div>
         </div>
         <div id="ins-agent-list" class="ir-agent-list" style="display:none;"></div>
-        <div class="ir-agent-actions">
-          <a href="#" id="ins-select-all">Select all active</a>
-          <span class="sep">|</span>
-          <a href="#" id="ins-select-none">Select none</a>
-        </div>
 
         <div id="ins-form-error" role="status" class="status status-error" style="display:none;"></div>
         <button class="btn" id="ins-generate-btn" type="button" disabled>Generate report</button>
@@ -1050,13 +1044,26 @@
                    an open region on a switch). -->
               <span class="ins-dept-pill" id="ins-dept-pill"></span>
               <span class="ir-results-date" id="ins-results-date"></span>
-              <!-- R16e (owner): the edit popover's trigger sits INLINE with the
-                   title + date pill, not over in the action group -- with Views
-                   hidden and the ↻/Export gone (R16c) it was the lone button in
-                   an otherwise empty right-hand block. Same id, so every bit of
-                   popover wiring (open / apply / outside-click) is untouched. -->
-              <button class="btn btn-secondary ins-edit-inline-btn" id="ins-edit-selection-btn" type="button"
-                      title="Change the comparison window or agent selection without leaving the report (the report's dates follow the page's From/To controls).">&#9998; Comparison &amp; agents</button>
+              <!-- CA-1 (owner, 2026-12-14): the "Comparison & agents" popover is
+                   RETIRED. Insights always covers the whole department (agent
+                   narrowing belongs to the Individual Report), and the one
+                   choice the popover still owned -- what the figures compare
+                   against -- is this inline control. It moves onto the brief's
+                   top line while the brief shows (INS_BRIEF_TOOL_IDS_). -->
+              <span class="ins-compare-tools" id="ins-compare-tools">
+                <label class="ins-compare-ctl" for="ins-compare-select">Compare to</label>
+                <select id="ins-compare-select" class="ins-compare-select">
+                  <option value="prevPeriod">Previous period</option>
+                  <option value="yoy">Same period last year</option>
+                  <option value="custom">Custom range&hellip;</option>
+                </select>
+                <span class="ins-compare-custom" id="ins-compare-custom" hidden>
+                  <input type="date" id="ins-compare-prior-from" aria-label="Compare from">
+                  <span class="ins-compare-to">to</span>
+                  <input type="date" id="ins-compare-prior-to" aria-label="Compare to (end date)">
+                  <button class="btn btn-secondary" id="ins-compare-apply" type="button">Apply</button>
+                </span>
+              </span>
             </div>
             <!-- R11-I (item 2): the "Comparing against…" + "Showing: N agents"
                  lines were MOVED OUT of the sticky header (below, in .ins-subhead)
@@ -1070,8 +1077,8 @@
                  section is now an always-present collapsible fold whose
                  collapsed summary carries its headline. Open state persists
                  per user per section; role seeds the defaults.) -->
-            <!-- (R16e: the "Comparison & agents" trigger MOVED UP into the
-                 title line -- see .ins-edit-inline-btn above. Same id.) -->
+            <!-- (CA-1: the "Comparison & agents" trigger is retired for the
+                 inline Compare to control in the title line above.) -->
             <!-- (N1: the Insights-side lens switcher is REMOVED with its
                  dept-side twin -- one continuous page, nothing to switch.) -->
 
@@ -1114,60 +1121,8 @@
         <!-- R9-3: the Batch-E date-sync offer chip is retired -- the dept and
              Insights pages share one date window now (silent adoption). -->
 
-        <div id="ins-edit-popover" class="ir-edit-popover" style="display:none;" role="dialog" aria-label="Edit comparison and agents">
-          <div class="ir-edit-popover-header">
-            <strong>Comparison &amp; agents</strong>
-            <button class="ir-edit-popover-close" id="ins-edit-popover-close" type="button" aria-label="Close">&times;</button>
-          </div>
-          <!-- Round-16 Phase 2: the From/To row is HIDDEN, not removed --
-               the dates moved into the header controls, but the popover's
-               apply flow still round-trips these inputs (insOpenEditPopover_
-               seeds them from the canonical dates; unchanged values apply
-               back verbatim). -->
-          <div class="ir-edit-dates-row" style="display:none;">
-            <label class="ir-edit-date-field">From<input type="date" id="ins-edit-from"></label>
-            <label class="ir-edit-date-field">To<input type="date" id="ins-edit-to"></label>
-          </div>
-          <!-- D2 (density design, Phase 1): the compare mode, custom-prior
-               window, and agent selection collapse behind Advanced options --
-               the default path is "pick a range -> Apply" (whole department,
-               auto-adjacent prior). Field IDs + wiring untouched (this is a
-               wrapper, not a rewrite); insOpenEditPopover_ auto-opens it when
-               the current report already uses a custom prior or a partial
-               agent selection so those states stay visible. -->
-          <details id="ins-edit-advanced" class="ins-edit-advanced">
-            <summary>Advanced options <span class="ins-edit-adv-hint">comparison window &amp; agent selection — a quick-start chip or preset fills these in for you</span></summary>
-            <div class="ir-edit-dates-row">
-              <label class="ir-edit-date-field">Compare
-                <select id="ins-edit-compare-mode">
-                  <option value="keep">Keep current comparison</option>
-                  <option value="prevPeriod">Immediately-preceding period</option>
-                  <option value="yoy">Same window one year prior</option>
-                  <option value="custom">Custom prior range&hellip;</option>
-                </select>
-              </label>
-            </div>
-            <!-- Custom-prior inputs (owner note: with the setup-form step
-                 retired, the popover must be able to EXPRESS a custom prior
-                 window, not just keep one). Shown only for Compare=custom. -->
-            <div class="ir-edit-dates-row" id="ins-edit-prior-row" style="display:none;">
-              <label class="ir-edit-date-field">Prior from<input type="date" id="ins-edit-prior-from"></label>
-              <label class="ir-edit-date-field">Prior to<input type="date" id="ins-edit-prior-to"></label>
-            </div>
-            <div class="ir-search-row">
-              <input type="search" id="ins-edit-search" placeholder="Search agents..." aria-label="Search agents" autocomplete="off">
-            </div>
-            <div id="ins-edit-list" class="ir-agent-list ir-agent-list-compact"></div>
-            <div class="ir-edit-popover-links">
-              <a href="#" id="ins-edit-select-all">Select all active</a>
-              <span class="sep">|</span>
-              <a href="#" id="ins-edit-select-none">Select none (whole department)</a>
-            </div>
-          </details>
-          <div class="ir-edit-popover-actions">
-            <button class="btn" id="ins-edit-apply-btn" type="button">Apply</button>
-          </div>
-        </div>
+        <!-- (CA-1: the #ins-edit-popover "Comparison & agents" dialog is
+             RETIRED -- see #ins-compare-tools in the title line.) -->
 
         <!-- R11-I (item 2): the compare + selection context lines, relocated
              out of the sticky header (above) into normal flow so the pinned

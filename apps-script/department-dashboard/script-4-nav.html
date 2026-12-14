@@ -480,7 +480,9 @@
     '/report/insights': shareDatesProvider_(
       { fields: { from: 'ins-from', to: 'ins-to', mode: 'ins-compare-mode', pfrom: 'ins-prior-from', pto: 'ins-prior-to' },
         agentList: 'ins-agent-list' },
-      function (list) { insPendingAgentSelection_ = list; }),
+      // CA-1: an old link's agent list is IGNORED -- Insights always covers
+      // the whole department; only its dates + comparison apply.
+      function () {}),
     // '#/dept?dept=<name>' -- the per-dept deep link the Daily Call Queue
     // Report email hangs on each department's banner line, so a recipient
     // lands on THAT dept's My Department page instead of their default one.
@@ -1479,7 +1481,7 @@
       ['from-date', 'to-date'],
       ['ir-from', 'ir-to'], ['ir-prior-from', 'ir-prior-to'], ['ir-edit-from', 'ir-edit-to'],
       ['qcd-alldept-from', 'qcd-alldept-to'],
-      ['ins-from', 'ins-to'], ['ins-prior-from', 'ins-prior-to'], ['ins-edit-from', 'ins-edit-to'],
+      ['ins-from', 'ins-to'], ['ins-prior-from', 'ins-prior-to'], ['ins-compare-prior-from', 'ins-compare-prior-to'],
       ['inbound-from', 'inbound-to'], ['cl-from', 'cl-to'],
     ].forEach(function (p) { linkDateRange_(p[0], p[1]); });
   }

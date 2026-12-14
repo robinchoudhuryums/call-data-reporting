@@ -89,8 +89,9 @@ const briefState = (page) => page.evaluate(() => {
     record('manager: the "Default target" chip (if shown) points at an admin, not at an admin screen',
       s.chipTitle === null || (/An admin can set one/.test(s.chipTitle) && !/Alerts/.test(s.chipTitle)), String(s.chipTitle));
     // RG-1 (owner 2026-12-14): the Insights region's own header is gone while
-    // the brief shows; its compare line and Comparison & agents button sit on
-    // the brief's tools line, and the button's popover opens and closes there.
+    // the brief shows; its compare line and the Compare to control (CA-1, the
+    // retired Comparison & agents popover's one surviving choice) sit on the
+    // brief's tools line.
     const rg = await page.evaluate(() => {
       const vis = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
       const res = document.getElementById('insights-results');
@@ -101,22 +102,46 @@ const briefState = (page) => page.evaluate(() => {
         teamInsights: vis(document.getElementById('ins-team-insights')),
         zone: vis(res && res.querySelector(':scope > .ds-zone')),
         leftover: res ? Array.from(res.children).filter(vis).map((e) => e.id || e.className).join(',') : '',
-        btn: !!(tools && tools.querySelector('#ins-edit-selection-btn')) && vis(document.getElementById('ins-edit-selection-btn')),
+        select: !!(tools && tools.querySelector('#ins-compare-select')) && vis(document.getElementById('ins-compare-select')),
+        selValue: (document.getElementById('ins-compare-select') || {}).value,
+        oldPopover: !!document.getElementById('ins-edit-popover') || !!document.getElementById('ins-edit-selection-btn'),
         compare: !!(tools && tools.querySelector('#ins-compare-line')) && /Comparing/.test((document.getElementById('ins-compare-line') || {}).textContent || ''),
       };
     });
-    record('manager: the Insights header is gone under the brief, its compare line + Comparison & agents on the brief tools line',
-      !rg.summary && !rg.header && !rg.teamInsights && !rg.zone && rg.btn && rg.compare, JSON.stringify(rg));
-    await page.click('#ins-edit-selection-btn');
-    await page.waitForTimeout(500);
-    const pop1 = await page.evaluate(() => { const p = document.getElementById('ins-edit-popover');
-      return { open: p.style.display !== 'none' && p.getClientRects().length > 0, inBrief: !!p.closest('#ins-brief') }; });
-    await page.keyboard.press('Escape');
+    record('manager: the Insights header is gone under the brief, its compare line + Compare to on the brief tools line',
+      !rg.summary && !rg.header && !rg.teamInsights && !rg.zone && rg.select && rg.compare
+        && rg.selValue === 'prevPeriod' && !rg.oldPopover, JSON.stringify(rg));
+    // CA-1: a preset reruns at once, with the explicit year-ago window and
+    // NO agents (Insights always covers the whole department).
+    const lastIns = () => page.evaluate(() => {
+      const c = window.__HARNESS__.calls.filter((x) => x.fn === 'getInsightsReport');
+      return c.length ? { n: c.length, req: c[c.length - 1].args[0] } : { n: 0 };
+    });
+    const before = await lastIns();
+    await page.selectOption('#ins-compare-select', 'yoy');
+    await page.waitForTimeout(1200);
+    const yoy = await lastIns();
+    const yoyOk = yoy.n > before.n && !!yoy.req && !!yoy.req.priorFrom && Array.isArray(yoy.req.agents) && yoy.req.agents.length === 0
+      && Number(String(yoy.req.priorFrom).slice(0, 4)) === Number(String(yoy.req.from).slice(0, 4)) - 1;
+    record('manager: Compare to "Same period last year" reruns the whole department against the year-ago window',
+      yoyOk, JSON.stringify({ before: before.n, after: yoy.n, req: yoy.req }));
+    // Custom: the inputs open on the tools line and nothing runs until Apply.
+    await page.selectOption('#ins-compare-select', 'custom');
     await page.waitForTimeout(400);
-    const pop2 = await page.evaluate(() => ({ open: document.getElementById('ins-edit-popover').style.display !== 'none',
-      active: document.activeElement && document.activeElement.id }));
-    record('manager: Comparison & agents opens its popover in the brief; Escape closes it and returns focus',
-      pop1.open && pop1.inBrief && !pop2.open && pop2.active === 'ins-edit-selection-btn', JSON.stringify({ pop1, pop2 }));
+    const c0 = await lastIns();
+    const customOpen = await page.evaluate(() => { const r = document.getElementById('ins-compare-custom');
+      return !!r && !r.hidden && r.getClientRects().length > 0 && !!r.closest('#ins-brief'); });
+    await page.fill('#ins-compare-prior-from', '2025-01-06');
+    await page.fill('#ins-compare-prior-to', '2025-01-10');
+    await page.click('#ins-compare-apply');
+    await page.waitForTimeout(1200);
+    const c1 = await lastIns();
+    record('manager: Custom range opens its dates on the tools line and runs only on Apply, with that window',
+      customOpen && c0.n === yoy.n && c1.n > c0.n && c1.req && c1.req.priorFrom === '2025-01-06' && c1.req.priorTo === '2025-01-10',
+      JSON.stringify({ customOpen, afterPick: c0.n, afterApply: c1.n, req: c1.req }));
+    // Back to the default so later checks see the usual payload request.
+    await page.selectOption('#ins-compare-select', 'prevPeriod');
+    await page.waitForTimeout(1200);
     await page.click('#ins-brief .ins-brief-row[data-brief-key="agents"]');
     await page.waitForTimeout(1200);
     const t = await page.evaluate(() => {
