@@ -379,3 +379,20 @@ test('SPEED-4: each gate records only after its commands, inside the DEPLOY_SKIP
   assert.match(gi, /^\.last-gated$/m, 'the marker never dirties the tree it checks');
   assert.match(gi, /^\.last-gated\.tmp$/m);
 });
+
+// HN-2 (FO-261-27): two gated drivers counted an unreachable web font
+// ("Failed to load resource: net::ERR_CONNECTION_REFUSED") as a page error,
+// so the owner's local deploy gate failed on network noise (HN-1, then RP-1's
+// drive-paused.js). Every driver the gate RUNS that listens to the console
+// must filter network resource errors -- at the listener or at record time.
+test('HN-2: every gated ui-harness driver with a console listener filters network resource errors', function () {
+  const ci = read('tools/ui-harness/ci.mjs');
+  const drivers = Array.from(new Set((ci.match(/\['drive-[a-z0-9-]+\.js'/g) || [])
+    .map(function (m) { return m.slice(2, -1); })));
+  assert.ok(drivers.length >= 15, 'the gated driver list was read: ' + drivers.length);
+  const missing = drivers.filter(function (f) {
+    const src = read('tools/ui-harness/' + f);
+    return /\.on\('console'/.test(src) && !/Failed to load resource/.test(src);
+  });
+  assert.deepEqual(missing, [], 'gated drivers that would fail on an unreachable font: ' + missing.join(', '));
+});

@@ -26,7 +26,8 @@ function record(name, pass, detail) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  // Network noise is not a page defect (HN-1, FO-261-27).
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource|ERR_FILE_NOT_FOUND/i.test(m.text())) errors.push(m.text()); });
 
   await page.goto(SITE);
   await page.waitForTimeout(1200);
