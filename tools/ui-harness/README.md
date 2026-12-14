@@ -156,7 +156,9 @@ fails on a gated driver with a console listener and no such filter.
   brief RELEASED to managers, on the two `brief` builds (`build-harness.js
   <role> brief`: `briefManagers: true` in the envelope). Manager: the brief
   renders under the team cards with no Trend row, the headline banner is
-  hidden, the Team row opens the trend chart in place on Team total, the
+  hidden, the Insights region's own header is gone and its compare line +
+  Comparison & agents sit on the brief's tools line, whose popover opens there
+  and gives focus back on Escape (RG-1), the Team row opens the trend chart in place on Team total, the
   "Default target" chip points at an admin, no unmocked calls. Admin: View-as
   keeps the brief; Health → "Released to managers" reads ticked and unticking
   + Save withdraws it. The default builds keep the trial (drive-smoke /

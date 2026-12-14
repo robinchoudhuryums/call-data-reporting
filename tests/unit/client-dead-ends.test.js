@@ -472,3 +472,16 @@ test('F25: the "queues with no calls" fold starts closed for a new department or
   assert.match(s8, /if \(scopeKey != null && tbody\._insQhFoldScope !== scopeKey\) \{\s*tbody\.classList\.remove\('is-empty-open'\);\s*tbody\._insQhFoldScope = scopeKey;/);
   assert.match(s8, /insRenderQueueHealth_\(data\.queueHealth,\s*\(data\.meta && data\.meta\.department \|\| ''\) \+ '\|' \+ \(data\.meta && data\.meta\.from \|\| ''\) \+ '\|' \+ \(data\.meta && data\.meta\.to \|\| ''\)\);/);
 });
+
+
+// DK-1 (2026-12-14): dark mode sets `color-scheme: dark`, which already draws
+// Chromium's date-picker icon light. An invert() filter on the icon flips it
+// back to near-black on the dark paper (measured: darkest pixel 3.7/255 with
+// it, brightest 255 without). The icon rule may soften it, never invert it.
+test('DK-1: the dark-mode date-picker icon is not inverted (color-scheme already lightens it)', function () {
+  const css = require('fs').readFileSync(require('path').join(__dirname, '../../apps-script/department-dashboard/styles.html'), 'utf8');
+  assert.match(css, /body\[data-mode="dark"\]\s*\{[^}]*color-scheme:\s*dark/, 'dark mode keeps color-scheme: dark');
+  const rules = css.match(/[^{}]*::-webkit-calendar-picker-indicator\s*\{[^}]*\}/g) || [];
+  assert.ok(rules.length >= 1, 'the icon rule exists');
+  rules.forEach(function (r) { assert.doesNotMatch(r, /invert\(/, r.trim()); });
+});

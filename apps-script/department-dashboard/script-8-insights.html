@@ -2154,6 +2154,7 @@
       insTrendScope = insTrendScopePref_;   // MD3: the scope the viewer chose, not the Team row's
       box.style.display = 'none'; box.innerHTML = '';
       if (res) res.classList.remove('ins-has-brief');
+      insBriefRegionSync_(false);   // RG-1
       return;
     }
     var ts = data.teamStats || {};
@@ -2196,6 +2197,7 @@
       + insBriefTierIconHtml_(topTier) + '</span>' + escapeHtml(top)
       + (targetNote ? ' <span class="ins-brief-default" title="' + escapeHtml(insBriefTargetNoteTitle_(isAdminView_())) + '">'
           + escapeHtml(targetNote) + '</span>' : '') + '</p>'
+      + '<div class="ins-brief-tools" data-brief-tools></div>'   // RG-1: insBriefMountTools_ fills it
       + '<ul class="ins-brief-list">' + ranked.map(function (r) {
         var t = INS_BRIEF_TARGET_[r.key] || {};
         var slotId = 'ins-brief-slot-' + r.key;
@@ -2210,6 +2212,8 @@
     box.setAttribute('data-brief-dept', dept || '');   // which dept these rows are (insBriefLoading_)
     if (res) res.classList.add('ins-has-brief');
     insBriefMountAll_();
+    insBriefMountTools_();   // RG-1
+    insBriefRegionSync_(true);
     if (!box.__briefWired) {
       box.__briefWired = true;
       box.addEventListener('click', function (e) {
@@ -2284,6 +2288,44 @@
       });
     });
   }
+  // The placeholder marks an element's own home the first time it moves.
+  function insBriefMarkHome_(el) {
+    if (!document.querySelector('[data-ins-home="' + el.id + '"]') && el.parentNode) {
+      var ph = document.createElement('span');
+      ph.hidden = true;
+      ph.setAttribute('data-ins-home', el.id);
+      el.parentNode.insertBefore(ph, el);
+    }
+  }
+  // RG-1 (owner 2026-12-14): with the brief showing, the Insights region's
+  // own header is redundant. The two things in it with no other home -- the
+  // compare / "Showing" context (#ins-subhead) and the Comparison & agents
+  // button with its popover -- move onto the brief's tools line, the same
+  // placeholder way as the sections (same ids and listeners, so the popover's
+  // focus return, outside-click and Escape wiring are unchanged), and go home
+  // with them in insBriefUnmountAll_. The rest of the header (the region
+  // toggle, the second title, the Team insights callout, the empty Team
+  // label, the repeated exception note) is hidden by CSS while the region
+  // carries .ins-region--brief; the image export takes that class off its
+  // clone, so it still captures the whole report.
+  var INS_BRIEF_TOOL_IDS_ = ['ins-subhead', 'ins-edit-selection-btn', 'ins-edit-popover'];
+  function insBriefMountTools_() {
+    var box = $('ins-brief');
+    var tools = box && box.querySelector('[data-brief-tools]');
+    if (!tools) return;
+    INS_BRIEF_TOOL_IDS_.forEach(function (id) {
+      var el = $(id);
+      if (!el || insBriefMounted_(el)) return;
+      insBriefMarkHome_(el);
+      tools.appendChild(el);
+      el.classList.add('ins-brief-mounted');
+      (INS_BRIEF_MOUNTED_._tools = INS_BRIEF_MOUNTED_._tools || []).push(el.id);
+    });
+  }
+  function insBriefRegionSync_(on) {
+    var reg = $('dept-insights-region');
+    if (reg) reg.classList.toggle('ins-region--brief', !!on);
+  }
   function insBriefMountAll_() {
     var box = $('ins-brief');
     if (!box) return;
@@ -2294,13 +2336,7 @@
       t.ids.forEach(function (id) {
         var el = $(id);
         if (!el || insBriefMounted_(el)) return;
-        // The placeholder marks the section's own home the first time it moves.
-        if (!document.querySelector('[data-ins-home="' + el.id + '"]') && el.parentNode) {
-          var ph = document.createElement('span');
-          ph.hidden = true;
-          ph.setAttribute('data-ins-home', el.id);
-          el.parentNode.insertBefore(ph, el);
-        }
+        insBriefMarkHome_(el);
         slot.appendChild(el);
         el.classList.add('ins-brief-mounted');
         (INS_BRIEF_MOUNTED_[key] = INS_BRIEF_MOUNTED_[key] || []).push(el.id);
@@ -6334,6 +6370,9 @@
         scale: 2, useCORS: true, backgroundColor: (THEME.paper || '#f6f7f9'),
         onclone: function (clonedDoc) {
           insBriefHomeIn_(clonedDoc);
+          // RG-1: the export is the whole report, header included.
+          const reg = clonedDoc.getElementById('dept-insights-region');
+          if (reg) reg.classList.remove('ins-region--brief');
           const btns = clonedDoc.querySelector('#insights-results .ir-action-buttons');
           if (btns) btns.style.display = 'none';
           const metricRow = clonedDoc.getElementById('ins-trend-metric-row');

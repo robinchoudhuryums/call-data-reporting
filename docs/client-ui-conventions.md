@@ -3162,7 +3162,19 @@ stay pinned by INV-39, INV-53 and INV-06.
   region is open OR the brief shows it (`insReportLive_`)**: the page ensure
   (`deptInsightsEnsureLive_`), the window sync (`insSyncToDeptWindow_`) and
   the dept Refresh re-run all read it, so a collapsed region at the bottom can
-  never freeze the brief on an old window (it did, 2026-10-21). **Exports put
+  never freeze the brief on an old window (it did, 2026-10-21). **RG-1 (owner
+  2026-12-14): while the brief shows, the region's own header is gone.** The
+  two things in it with no other home -- `#ins-subhead` (the compare /
+  "Showing" lines) and `#ins-edit-selection-btn` with `#ins-edit-popover` --
+  are MOVED onto the brief's `.ins-brief-tools` line (`insBriefMountTools_`,
+  the same placeholder mount, key `_tools`), so their ids and listeners are
+  unchanged; the rest (the region `<summary>`, the results header, the Team
+  insights callout, the empty Team zone label, the region's exception note --
+  the page's `#dept-exc-note` names the day for the same window) is hidden by
+  CSS under `#dept-insights-region.ins-region--brief` (`insBriefRegionSync_`).
+  The image export takes that class off its clone, so it still captures the
+  whole report. drive-brief-release pins the layout and the popover's
+  focus return. **Exports put
   the brief's sections back home:** Copy image moves them to their
   `[data-ins-home]` placeholders inside the html2canvas CLONE
   (`insBriefHomeIn_`, the live page untouched) and snapshots their canvases

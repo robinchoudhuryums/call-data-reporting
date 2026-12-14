@@ -88,6 +88,35 @@ const briefState = (page) => page.evaluate(() => {
       JSON.stringify({ cls: s.hasBriefClass, headline: s.headline }));
     record('manager: the "Default target" chip (if shown) points at an admin, not at an admin screen',
       s.chipTitle === null || (/An admin can set one/.test(s.chipTitle) && !/Alerts/.test(s.chipTitle)), String(s.chipTitle));
+    // RG-1 (owner 2026-12-14): the Insights region's own header is gone while
+    // the brief shows; its compare line and Comparison & agents button sit on
+    // the brief's tools line, and the button's popover opens and closes there.
+    const rg = await page.evaluate(() => {
+      const vis = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
+      const res = document.getElementById('insights-results');
+      const tools = document.querySelector('#ins-brief .ins-brief-tools');
+      return {
+        summary: vis(document.querySelector('#dept-insights-region > .ins-region-summary')),
+        header: vis(res && res.querySelector(':scope > .ir-results-header')),
+        teamInsights: vis(document.getElementById('ins-team-insights')),
+        zone: vis(res && res.querySelector(':scope > .ds-zone')),
+        leftover: res ? Array.from(res.children).filter(vis).map((e) => e.id || e.className).join(',') : '',
+        btn: !!(tools && tools.querySelector('#ins-edit-selection-btn')) && vis(document.getElementById('ins-edit-selection-btn')),
+        compare: !!(tools && tools.querySelector('#ins-compare-line')) && /Comparing/.test((document.getElementById('ins-compare-line') || {}).textContent || ''),
+      };
+    });
+    record('manager: the Insights header is gone under the brief, its compare line + Comparison & agents on the brief tools line',
+      !rg.summary && !rg.header && !rg.teamInsights && !rg.zone && rg.btn && rg.compare, JSON.stringify(rg));
+    await page.click('#ins-edit-selection-btn');
+    await page.waitForTimeout(500);
+    const pop1 = await page.evaluate(() => { const p = document.getElementById('ins-edit-popover');
+      return { open: p.style.display !== 'none' && p.getClientRects().length > 0, inBrief: !!p.closest('#ins-brief') }; });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    const pop2 = await page.evaluate(() => ({ open: document.getElementById('ins-edit-popover').style.display !== 'none',
+      active: document.activeElement && document.activeElement.id }));
+    record('manager: Comparison & agents opens its popover in the brief; Escape closes it and returns focus',
+      pop1.open && pop1.inBrief && !pop2.open && pop2.active === 'ins-edit-selection-btn', JSON.stringify({ pop1, pop2 }));
     await page.click('#ins-brief .ins-brief-row[data-brief-key="agents"]');
     await page.waitForTimeout(1200);
     const t = await page.evaluate(() => {
