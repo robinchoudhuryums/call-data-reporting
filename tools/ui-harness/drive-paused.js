@@ -31,7 +31,9 @@ const OB_FNS = ['getDeptOutboundSummary', 'getOutboundReport', 'getOutboundDirec
 async function boot(browser, role, errors) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   page.on('pageerror', (e) => errors.push(role + ' pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(role + ' console: ' + m.text()); });
+  // Network noise (fonts / favicon unreachable on this machine) is not a page
+  // defect -- the filter every asserting driver uses (HN-1, FO-261-27).
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource|ERR_FILE_NOT_FOUND/i.test(m.text())) errors.push(role + ' console: ' + m.text()); });
   await page.addInitScript(() => {
     localStorage.setItem('cdr.tour.done', '1');
     localStorage.setItem('cdr.ins.intro.v1', '1');

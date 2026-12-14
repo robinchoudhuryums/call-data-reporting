@@ -43,8 +43,9 @@ bite-checking a manager assertion, rebuild the manager site AFTER the mutation.
 (`/favicon|Failed to load resource|ERR_FILE_NOT_FOUND/i`, as every existing
 driver does): the page loads Google Fonts, and a machine that cannot reach it
 logs `net::ERR_CONNECTION_REFUSED`, which is not a page defect. A driver that
-skipped the filter failed the owner's local deploy gate (HN-1, PR #442).
-Prose only for now -- FO-261-27 tracks a pin.
+skipped the filter failed the owner's local deploy gate twice (HN-1, PR #442;
+then drive-paused.js, HN-2). ENFORCED since HN-2: `deploy-tooling.test.js`
+fails on a gated driver with a console listener and no such filter.
 
 ### Asserting drivers (pass/fail — these gate CI)
 - `drive-smoke.js [admin|manager]` — (SPEED-2: the gate runs it as two
