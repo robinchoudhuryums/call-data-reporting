@@ -2277,7 +2277,15 @@ When something looks wrong, before assuming a code bug, check:
     is given up with CDR Tools -> Bulk Export -> "Drop failed Neon-copy dates"
     (FO-261-21): it asks first, writes nothing to Neon (the date keeps what
     Neon holds), and releases the date's split tab; re-import the date to fix
-    it. Remove Split Tabs keeps a tab whose date is still
+    it. A date the company was CLOSED (a holiday rebuilt to nothing after its
+    rows were deleted: the `bulkBackfill:DQE` refusal "no agent rows
+    produced") keeps its old `dqe_history` rows, because the end-pass never
+    clears Neon for a date the sheet holds no rows for. CDR Tools -> Bulk
+    Export -> "Clear an empty date from Neon…" (`clearEmptyDqeDateFromNeon`,
+    NC-1) deletes them: it refuses while DQE Historical Data holds any row for
+    the date, lists Neon's rows and asks first, and rolls back unless it
+    deleted exactly those. Add the date to the Company Holidays tab too (#27).
+    Remove Split Tabs keeps a tab whose date is still
     waiting for that copy. The manual backfills below stay for one-off repairs. A bulk date whose DQE or Direct rebuild FAILED is marked ❌ in
     the closing report and logs the failure-only `bulkBackfill:DQE-guard` /
     `:Direct-guard` Pipeline Health step -- re-run that date by Manual Export
