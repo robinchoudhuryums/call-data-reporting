@@ -323,15 +323,8 @@ function record(name, pass, detail) {
       c0.split(' ').every((x) => x === '--') && c1.split(' ').filter((x) => x === 'AP').length === 1
         && c1.split(' ').every((x) => x === 'AP' || x === '--'), JSON.stringify({ before: c0, after: c1 }));
 
-    // CA-1: the Insights "Comparison & agents" popover (F75's Insights case)
-    // is retired for the inline Compare to select -- a plain, labelled control
-    // that Tab reaches; IR's popover keeps the F75 contract (keyboard-focus).
-    const cmp = await page.evaluate(() => { const e = document.getElementById('ins-compare-select');
-      if (e) e.scrollIntoView({ block: 'center' });
-      const lab = e && document.querySelector('label[for="ins-compare-select"]');
-      return { shown: !!e && e.getClientRects().length > 0, label: lab ? lab.textContent.trim() : '', tab: e ? e.tabIndex : null }; });
-    record('CA-1: the Insights Compare to control is a labelled, keyboard-reachable select',
-      cmp.shown && cmp.label === 'Compare to' && cmp.tab >= 0, JSON.stringify(cmp));
+    // (CA-1 / CA-2: Insights has no popover or comparison control any more;
+    // IR's popover keeps the F75 contract, pinned in keyboard-focus.)
 
     // F79: no label on the page explains itself to a mouse only -- bar the two
     // per-agent-card chips, which repeat on every card (UD-4) and whose

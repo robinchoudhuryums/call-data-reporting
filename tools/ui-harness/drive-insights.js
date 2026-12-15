@@ -77,11 +77,7 @@ async function overflowPx(page) {
     const seg2 = await page.$('#ins-density-toggle button[data-density="detailed"]');
     if (seg2) { await seg2.click(); await page.waitForTimeout(1200); }
 
-    // CA-1: the edit popover is retired; screenshot the Compare to control.
-    await page.screenshot({ path: path.join(SHOTS, 'ins-admin-popover.png'), fullPage: false });
-    rep.notes.popover = await page.evaluate(() => ({
-      compareTo: !!document.getElementById('ins-compare-select')?.offsetParent,
-    }));
+    // (CA-1 / CA-2: no edit popover or comparison control to screenshot.)
 
     // Trend metric dropdown + calendar toggle
     const metricSel = await page.$('#ins-trend-metric');
