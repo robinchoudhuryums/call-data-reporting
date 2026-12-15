@@ -4987,6 +4987,33 @@ When something looks wrong, before assuming a code bug, check:
     property read keeps it admin-only. Pinned by `brief-release.test.js` +
     `drive-brief-release.js`; walk S61 (the View-as step) after turning it on.
 
+101. **`probeDirectLineNumbers` -- why a person shows MORE THAN ONE number in
+    the Direct report's "Direct line numbers (calls)" (DLN-1, owner
+    2026-12-15; dashboard, admin, editor-run, READ-ONLY).** Most people own
+    one DID, so a second number in that DID-4 list is usually a counting
+    question, not a second DID. The probe re-applies the report's own "their
+    direct line" rule (#92: straight, a dial-in recorded, not a
+    `DIAL_IN_LABELS` key, not seen with a menu step in 120 days) to every
+    outside work-window call in Neon `direct_calls` -- so its numbers are the
+    CSV's -- and labels each number of a person with two or more, first match
+    wins: **shared-line** (it reached 3+ people, or two with neither one
+    dominant: a company line ringing straight -- add it to `DIAL_IN_LABELS`,
+    #33, and its calls then count as "a main line"); **someone-else** (it
+    mostly reached another, named person, 2x their calls: that person's line
+    reaching this one -- 8x8 forwarding leaves no colleague leg, so the import
+    reads it as straight; check that person's forwarding); **own** (their
+    busiest remaining number); **changed** (their other number, used on days
+    that do not overlap the own one: a number change, both right); **second**
+    (overlapping days: a second DID, or one routed to the other -- check the
+    8x8 admin portal). Window: `DIRECT_NUMBERS_FROM` / `_TO`, default the 90
+    days to the latest `direct_calls` date (never past yesterday). Logs the
+    `DIAL_IN_LABELS` candidates first, then every multi-number person with
+    each number's calls, dates, cause and 3 sample call ids for Raw Data.
+    Only calls captured since DID-1 carry a dial-in (older ones are
+    `unsplit` and never listed). Numbers shown are company lines, never a
+    caller's (INV-62). Changes nothing; pinned by `direct-line-numbers.test.js`,
+    incl. a drift pin on the report's own rule.
+
 102. **The monthly direct-line report import (DDR-1, owner 2026-12-09;
     cdr-import, CDR Tools -> Reports -> "Direct-line calls: add a
     month…").** Download the dashboard's Direct Calls report CSV for ONE

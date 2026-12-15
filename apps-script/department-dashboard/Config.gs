@@ -1211,6 +1211,7 @@ var PROP_REGISTRY_ = Object.freeze({
     OUTBOUND_VETTING_FROM: 'tool', OUTBOUND_VETTING_TO: 'tool',
     OUTBOUND_VETTING_DEPT: 'tool', OUTBOUND_VETTING_SAMPLE: 'tool',
     DIRECT_VETTING_FROM: 'tool', DIRECT_VETTING_TO: 'tool',                  // DRL-1: runDirectVettingCheck's window (self-clearing)
+    DIRECT_NUMBERS_FROM: 'tool', DIRECT_NUMBERS_TO: 'tool',                  // DLN-1: probeDirectLineNumbers' window
     DIRECT_VETTING_DEPT: 'tool', DIRECT_VETTING_SAMPLE: 'tool',
     OUTBOUND_PROBE_FROM: 'tool', OUTBOUND_PROBE_TO: 'tool',
     OUTBOUND_MIX_AGENTS: 'tool',   // probeOutboundCallMix: which agents (unset = the top diallers)
