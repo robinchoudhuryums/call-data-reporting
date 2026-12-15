@@ -7,6 +7,8 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { loadGas } = require('../harness/loadGas');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
@@ -200,4 +202,22 @@ test('DDR-1 flow: a CSV that spans two months is refused before anything is aske
   const r = run(here, {}, ['', 'CSV']);
   assert.equal(r.last.title, 'Cannot use this CSV');
   assert.match(r.last.msg, /more than one month/);
+});
+
+// Fit check (2026-12-15): DDR-1 lives in cdr-import but reads a CSV the
+// DASHBOARD writes (script-9-inbound-direct.html, directCallDownloadCsv_).
+// Nothing else ties the two projects together, so a renamed column or period
+// line there would only surface as a refused import here.
+test('DDR-1: every line and column it reads is still written by the dashboard\'s Direct Calls CSV', function () {
+  const src = fs.readFileSync(path.join(__dirname, '../../apps-script/department-dashboard/script-9-inbound-direct.html'), 'utf8');
+  const i = src.indexOf("lines.push(row(['Direct Calls report'");
+  assert.ok(i >= 0, 'the Direct Calls CSV writer');
+  const csv = src.slice(i, src.indexOf("(d.agents || []).forEach", i));
+  const C = JSON.parse(JSON.stringify(h.ctx.DDR_COLS_));
+  for (const label of [C.agent, C.dept, C.answered, C.missedFree, C.missedBusy]) {
+    assert.ok(csv.includes("'" + label + "'"), 'the CSV header carries "' + label + '"');
+  }
+  for (const line of ["'Scope'", "'All departments'", "'Data runs through'", "'Workdays with no data'", "meta.from + ' to ' + meta.to"]) {
+    assert.ok(csv.includes(line), 'the CSV still writes ' + line);
+  }
 });

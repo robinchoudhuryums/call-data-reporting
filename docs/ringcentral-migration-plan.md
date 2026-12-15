@@ -16,6 +16,31 @@ the same shape.
 
 ---
 
+**Re-checked against main (2026-12-15).** Step 1 sat unmerged while main
+moved on 175 commits; it was merged then. What changed underneath it, and
+what each change asks of Step 2:
+
+- **The front door now refuses a moved layout (CAP-3, `sourceLayoutProblem_`)
+  and a source whose day is not the tab's (PIPE-3, `rawGridDayIso_`).**
+  Converted rows pass both -- pinned in `ringcentral-adapter.test.js`, so a
+  converter change that breaks them fails CI before it can refuse a real
+  import.
+- **Col 16 (dial-in) and col 36 (Departments) have new readers** (the table
+  in §3): the Direct report's "their direct line" vs "a main line" split
+  (DID-1..3, #92) and `probeDirectLineNumbers` (#101). With no Departments
+  equivalent, a converted IVR hop must still read as a menu and a person
+  hop as a person, or every outside direct call shifts class. Step 2's
+  staged calls (§6) should include one through a phone menu to an
+  extension and one straight to a DID.
+- **A cutover is an import-rule change (ST3, #96).** Bump
+  `BUILD_LEDGER_RULES_VERSION_` and add an `IMPORT_RULE_CHANGES_` line when
+  the converter is wired, so the `rule-register` Health row can tell
+  converted dates from 8x8-built ones.
+- **Outbound / direct reporting can be paused for managers while it is
+  reworked (RP-1, #99)**, without hiding the figures from admins.
+- **DDR-1** (the owner's monthly direct-line report) reads the Direct Calls
+  CSV by column name; it keeps working as long as that CSV keeps its labels.
+
 ## 1. The approach: convert at the front door
 
 **Convert RingCentral rows into the 8x8 Raw Data layout at the one ingest
@@ -75,14 +100,14 @@ Positions are 0-based and the width is `MAX_COLS` = 44. The converter's
 | 13 | Context | calculateMetricsInMemory | — | no equivalent found |
 | 14 | Parent Call ID | DQE parentMap, capture's root folding | **must be synthesized** | **A2: open** |
 | 15 | Transfer To Call ID | OBX-1, IXT-1 | — | no equivalent found |
-| 16 | Dial-in number | Inbound main-line labels, QCD DNIS rows, the Sales IVR stats | `To Number` of the call's first incoming hop | **A10** |
+| 16 | Dial-in number | Inbound main-line labels, QCD DNIS rows, the Sales IVR stats; since DID-1 also `direct_calls.dial_in` and the Direct report's "their direct line" split (#92, #101) | `To Number` of the call's first incoming hop | **A10** |
 | 22 | Caller ID (holds the QUEUE name on an agent ring leg) | DQE queue attribution, the queue split | **must be synthesized** | **A2: open** |
 | 23 / 24 / 25 | Missed / Abandoned / Answered (`-` when not) | all | `Call Response` + `Result` | **A5–A7** |
 | 26 | Cause (`Transfer`) | QCD transfers, capture, transfer filter | `Result` = Transferred | **A8** |
 | 32 | Callee Hold Duration | capture (hold seconds) | `Hold` | sample (0) |
 | 33 / 34 | Callee / Caller disconnected on hold | HOH-0, "hung up on hold" | — | **no equivalent**: flags stay off |
 | 35 | SIP Call ID | capture | — | no equivalent |
-| 36 | Departments | capture's final-dept label (`getFinalDeptLabels_`) | — | **no equivalent** (§5) |
+| 36 | Departments | capture's final-dept label (`getFinalDeptLabels_`); since DID-0/1 the direct `via` rule (a leg with no Departments value that is not a queue, a person or a recording reads as a phone MENU); outbound capture's dept | — | **no equivalent** (§5) |
 | 43 | Path (IVR path) | Sales IVR-path stats in CDR Output | — | **no equivalent** (§5) |
 
 What 8x8 has and the converter cannot produce yet:

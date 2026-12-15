@@ -2065,6 +2065,7 @@ items for anything it flags or doesn't cover.)
 98. Direct Calls data for managers (DRL-1) -- RELEASED 2026-12-14 on a clean `ok parity` (`DIRECT_VETTING_GATE_` false, one commit with the My Department surfaces, cross-file-pins); the steps stay as the record; the Overview tile row stays admin-only
 99. Pausing outbound / direct call reporting for managers (RP-1) -- Health → "Paused for managers": managers see "under construction" where the data was and the server refuses it; admins keep the figures; unset = nothing paused
 100. Releasing the Insights brief to managers (BRF-1) -- Health → "Released to managers" sets `INSIGHTS_BRIEF_MANAGERS`; presentation only, View-as follows it; unset = admin trial
+102. The monthly direct-line report import (DDR-1, cdr-import, CDR Tools -> Reports): one month's Direct Calls CSV -> outside calls per person into the owner's report tab; `DIRECT_DIAL_REPORT_DEST`
 
 ## Cycle Workflow Config
 

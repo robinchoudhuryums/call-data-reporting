@@ -194,3 +194,27 @@ test('dial-in comes from the call\'s FIRST incoming hop and is shared by its hop
   assert.deepEqual(out.rows.map((r) => r[COL.DIAL_IN]), ['19725550001', '19725550001']);
   assert.deepEqual(out.rows.map((r) => r[COL.LEG_ID]), ['2', '1']);
 });
+
+// Fit check (2026-12-15): since step 1 the import gained a front-door layout
+// refusal (CAP-3, sourceLayoutProblem_) and a tab-date check (PIPE-3, which
+// reads each row's day with rawGridDayIso_). A converted day must pass both,
+// or wiring the converter in would refuse every RingCentral import.
+test('converted rows pass the import\'s own front-door checks (CAP-3 layout, PIPE-3 day)', function () {
+  const imp = loadGas({ project: 'cdr-import', files: ['autoImport.js'] });
+  const rows = [HEADER];
+  for (let i = 0; i < 250; i++) {
+    const h24 = 9 + (i % 7), mm = String(i % 60).padStart(2, '0');   // 9 AM .. 3 PM Central
+    const hh = h24 > 12 ? h24 - 12 : h24, ap = h24 >= 12 ? 'PM' : 'AM';
+    rows.push(rcRow({ 'From Number': '+1 (770) 555' + String(1000 + i), 'To Name': 'Robin Choudhury',
+      'To Number': '+1 (737) 5550199', 'Date-Time': '11/04/2026 ' + hh + ':' + mm + ':00 ' + ap,
+      'Length': '00:02:00', 'Call Type': 'Inbound Direct', 'Call Response': 'Answered', 'Result': 'Completed',
+      'Ringing': '00:00:10', 'Live Talk': '00:01:50', 'Call Id': 's-fit-' + i, 'Hop Id': '0' }));
+  }
+  const out = convert(rows);
+  assert.deepEqual(out.problems, []);
+  assert.equal(out.rows.length, 250);
+  const grid = [new Array(44).fill('hdr')].concat(out.rows);
+  assert.equal(imp.call('sourceLayoutProblem_', grid), '', 'a converted day is not refused as a moved layout');
+  const days = new Set(out.rows.map((r) => imp.call('rawGridDayIso_', r[COL.START])));
+  assert.deepEqual([...days], ['2026-11-04'], 'every row reads as the export day (Pacific)');
+});
