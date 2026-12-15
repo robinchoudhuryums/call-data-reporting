@@ -2207,9 +2207,9 @@ S13 | Individual Report agent picker active/inactive grouping | Subsystem: Depar
 S14 | Insights team rollup: current vs prior deltas + PR-absorbed views | Subsystem: Department Dashboard
 S15 | Pipeline canonicalizes paren-variant agent names | Subsystem: CDR DQE Pipeline
 S16 | Export menu captures all chart tabs | Subsystem: Department Dashboard
-S17 | RETIRED (Compare Ranges deleted -- CR->Insights consolidation). Per-dept gating for the replacement is covered by S37's console negative test; the custom-prior round-trip by S19. | Subsystem: Department Dashboard
-S18 | Insights length-mismatch surfaces per-day (ex-Compare Ranges, INV-35) | Subsystem: Department Dashboard
-S19 | Insights custom prior range round-trip (ex-Compare Ranges) | Subsystem: Department Dashboard
+S17 | RETIRED (Compare Ranges deleted -- CR->Insights consolidation). Per-dept gating for the replacement is covered by S37's console negative test. | Subsystem: Department Dashboard
+S18 | RETIRED (CA-2, 2026-12-15: Insights always compares against the immediately-preceding same-workday window, INV-28, so a different-length comparison can no longer be set up; the INV-35 length-mismatch logic stays pinned by insights-report.test.js) | Subsystem: Department Dashboard
+S19 | RETIRED (CA-2, 2026-12-15: Insights has no custom or year-ago comparison any more -- every run compares against the preceding period; IR keeps its own comparison choice) | Subsystem: Department Dashboard
 S20 | Alerts preview + send flow | Subsystem: Department Dashboard
 S21 | Alerts daily trigger install/uninstall | Subsystem: Department Dashboard
 S22 | setup() creates all dashboard-managed sheets idempotently | Subsystem: Department Dashboard

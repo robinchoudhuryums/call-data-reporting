@@ -48,7 +48,7 @@ test('C2-1 / C2-4: Insights and IR validation refusals go through ONE refuse hel
 // "Comparison & agents" popover is retired for an inline Compare to select;
 // no run reads the hidden roster list, no saved prefs or shared link carry a
 // selection back, and the control is wired into the brief's tools line.
-test('CA-1: Insights always runs the whole department; Compare to replaces the popover', function () {
+test('CA-1 / CA-2: Insights always runs the whole department against the preceding period', function () {
   const ins = src('script-8-insights.html'), nav = src('script-4-nav.html'), html = src('dashboard.html');
   const run = between(ins, /function runInsReport\(/, /\n  function (?!runInsReport)/);
   assert.ok(/const agents = \[\];/.test(run), 'every run is agent-free');
@@ -59,9 +59,16 @@ test('CA-1: Insights always runs the whole department; Compare to replaces the p
   assert.ok(!/prefs\.agents/.test(restore), 'an old saved selection is not restored');
   assert.ok(/'\/report\/insights': shareDatesProvider_\([\s\S]*?function \(\) \{\}\)/.test(nav), 'a shared link\'s agent list is ignored');
   assert.ok(!/id="ins-edit-popover"|id="ins-edit-selection-btn"/.test(html), 'the popover and its button are gone');
-  assert.ok(/id="ins-compare-select"/.test(html) && /<label class="ins-compare-ctl" for="ins-compare-select">/.test(html), 'the labelled Compare to select is there');
-  assert.ok(/INS_BRIEF_TOOL_IDS_ = \['ins-subhead', 'ins-compare-tools'\]/.test(ins), 'it moves onto the brief tools line');
-  assert.ok(/insSyncCompareCtl_\(\);\s+\/\/ CA-1/.test(ins), 'each render re-states the comparison in force on the control');
+  // CA-2 (owner, 2026-12-15): the Compare to control is gone too, and nothing
+  // hidden can change the comparison -- no saved prefs, no link field, no
+  // visible form row -- so every run is the INV-28 preceding period.
+  assert.ok(!/id="ins-compare-select"|id="ins-compare-tools"/.test(html), 'the Compare to control is gone');
+  assert.ok(/<div class="ir-row" hidden>\s*<div class="ir-col">\s*<label for="ins-compare-mode">/.test(html), 'the fallback form\'s comparison row is hidden');
+  assert.ok(!/compareMode|priorFrom|priorTo/.test(save.replace(/\/\/.*$/gm, '')), 'prefs no longer save a comparison');
+  assert.ok(!/prefs\.compareMode|prefs\.priorFrom|prefs\.priorTo/.test(restore), 'an old saved comparison is not restored');
+  assert.ok(/'\/report\/insights': shareDatesProvider_\(\s*\/\/[^\n]*\n[^\n]*\n\s*\{ fields: \{ from: 'ins-from', to: 'ins-to' \},/.test(nav), 'a shared link carries dates only');
+  assert.ok(!/ins-compare-mode['"]\)\.value = |\$\('ins-compare-mode'\)\.value=/.test(ins), 'no Insights code sets the comparison mode');
+  assert.ok(/INS_BRIEF_TOOL_IDS_ = \['ins-subhead'\]/.test(ins), 'only the compare / Showing lines move onto the brief tools line');
 });
 
 test('C2-2: the IR edit popover applies the checked agents and refuses a mixed-dept pick', function () {

@@ -493,9 +493,8 @@
     // CA-1: the form's agent picker controls (select all / none, search)
     // are gone -- Insights always covers the whole department.
 
-    // CA-1: the inline "Compare to" control (the retired "Comparison &
-    // agents" popover's one surviving choice).
-    insWireCompareCtl_();
+    // (CA-2: the CA-1 "Compare to" control is removed -- Insights always
+    // compares against the immediately-preceding period.)
     // (M4: insInitHeaderDates_ is RETIRED with the #ins-hdr-controls row --
     // the dept controls are the date authority since M2.)
     // (N1: the Insights-side lens switcher is removed with its dept-side
@@ -1278,67 +1277,6 @@
     }
     el.textContent = visible || '(none)';
     el.title = tooltip;
-  }
-
-  // CA-1 (owner, 2026-12-14): the inline "Compare to" control. It edits
-  // the hidden form's #ins-compare-mode / #ins-prior-from / #ins-prior-to
-  // (insResolvePriorRange_ + prefs read those), so every path that resolves
-  // the comparison is unchanged. A preset reruns at once; "Custom range…"
-  // opens the two date inputs and waits for Apply. The control always shows
-  // the comparison in force -- a saved custom range is on screen, never a
-  // setting the user has to open a dialog to discover.
-  function insSyncCompareCtl_() {
-    const sel = $('ins-compare-select'), mode = $('ins-compare-mode');
-    if (!sel || !mode) return;
-    sel.value = mode.value || 'prevPeriod';
-    const custom = sel.value === 'custom';
-    const row = $('ins-compare-custom');
-    if (row) row.hidden = !custom;
-    if (custom) {
-      if ($('ins-compare-prior-from')) $('ins-compare-prior-from').value = $('ins-prior-from') ? $('ins-prior-from').value : '';
-      if ($('ins-compare-prior-to'))   $('ins-compare-prior-to').value   = $('ins-prior-to')   ? $('ins-prior-to').value   : '';
-    }
-  }
-  // Commit a comparison: write it into the hidden form, save prefs, rerun.
-  function insApplyCompare_(mode, priorFrom, priorTo) {
-    if (mode === 'custom') {
-      if (!priorFrom || !priorTo) { insSetResultsStatus_('error', 'Pick a start and end date to compare against.'); return; }
-      if (priorFrom > priorTo)    { insSetResultsStatus_('error', 'The comparison start must be on or before its end.'); return; }
-      if ($('ins-prior-from')) $('ins-prior-from').value = priorFrom;
-      if ($('ins-prior-to'))   $('ins-prior-to').value   = priorTo;
-    }
-    const cm = $('ins-compare-mode');
-    if (cm) { cm.value = mode; cm.dispatchEvent(new Event('change')); }   // hint + prefs (insInitCompareMode_)
-    insSavePrefs_();
-    const from = $('ins-from') ? $('ins-from').value : '', to = $('ins-to') ? $('ins-to').value : '';
-    const prior = insResolvePriorRange_(from, to);
-    if (prior && prior.error) { insSetResultsStatus_('error', prior.error); return; }
-    insSetResultsStatus_('loading', 'Refreshing report…');
-    runInsReport();
-  }
-  function insWireCompareCtl_() {
-    const sel = $('ins-compare-select');
-    if (!sel) return;
-    sel.addEventListener('change', function () {
-      if (sel.value !== 'custom') { $('ins-compare-custom').hidden = true; insApplyCompare_(sel.value); return; }
-      // Custom: open the inputs (prefilled with the last custom range) and
-      // wait for Apply -- a half-typed range must not fire a run.
-      const row = $('ins-compare-custom');
-      row.hidden = false;
-      const pf = $('ins-compare-prior-from'), pt = $('ins-compare-prior-to');
-      if (pf && !pf.value) pf.value = $('ins-prior-from') ? $('ins-prior-from').value : '';
-      if (pt && !pt.value) pt.value = $('ins-prior-to')   ? $('ins-prior-to').value   : '';
-      if (pf) pf.focus();
-    });
-    const apply = $('ins-compare-apply');
-    if (apply) apply.addEventListener('click', function () {
-      insApplyCompare_('custom', ($('ins-compare-prior-from') || {}).value || '', ($('ins-compare-prior-to') || {}).value || '');
-    });
-    ['ins-compare-prior-from', 'ins-compare-prior-to'].forEach(function (id) {
-      const el = $(id);
-      if (el) el.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); apply.click(); } });
-    });
-    insSyncCompareCtl_();
   }
 
   // (M4: insSyncHeaderDates_ / insInitHeaderDates_ and the #ins-hdr-controls
@@ -2209,15 +2147,15 @@
   }
   // RG-1 (owner 2026-12-14): with the brief showing, the Insights region's
   // own header is redundant. The two things in it with no other home -- the
-  // compare / "Showing" context (#ins-subhead) and the Compare to control
-  // (#ins-compare-tools, CA-1) -- move onto the brief's tools line, the same
-  // placeholder way as the sections (same ids and listeners), and go home
+  // compare / "Showing" context (#ins-subhead) -- moves onto the brief's
+  // tools line, the same placeholder way as the sections (same ids and
+  // listeners), and goes home
   // with them in insBriefUnmountAll_. The rest of the header (the region
   // toggle, the second title, the Team insights callout, the empty Team
   // label, the repeated exception note) is hidden by CSS while the region
   // carries .ins-region--brief; the image export takes that class off its
   // clone, so it still captures the whole report.
-  var INS_BRIEF_TOOL_IDS_ = ['ins-subhead', 'ins-compare-tools'];
+  var INS_BRIEF_TOOL_IDS_ = ['ins-subhead'];
   function insBriefMountTools_() {
     var box = $('ins-brief');
     var tools = box && box.querySelector('[data-brief-tools]');
@@ -2411,7 +2349,6 @@
       card.style.display = done ? 'none' : '';
       if (!done) { try { localStorage.setItem('cdr.ins.intro.v1', 'done'); } catch (e2) {} }
     })();
-    insSyncCompareCtl_();   // CA-1: the control states the comparison in force
     // I1: belt-and-suspenders -- ensure the launcher's auto-generate loading
     // pane is hidden whenever a report renders. Its ~120px skeleton, if left
     // visible, reads as a large blank band above the results.
@@ -6649,9 +6586,9 @@
         // the date authority since M2, so first-open seeds from them and a
         // saved window had nothing left to restore onto. Saved VIEWS still
         // carry dates -- their own storage, deliberately.)
-        compareMode: $('ins-compare-mode') ? $('ins-compare-mode').value : 'prevPeriod',
-        priorFrom:   $('ins-prior-from')   ? $('ins-prior-from').value   : '',
-        priorTo:     $('ins-prior-to')     ? $('ins-prior-to').value     : '',
+        // (CA-2: compareMode / priorFrom / priorTo are no longer saved --
+        // Insights always compares against the immediately-preceding period;
+        // an old blob's are ignored on restore and dropped by the next save.)
         trendMetric: insActiveTrendMetric,
         queueMetric: insQueueMetric,
         trendView:   insTrendView,
@@ -6692,12 +6629,6 @@
       // (M4: preset/from/to are neither saved nor restored -- the dept
       // controls seed the window on first open; old blobs' date fields are
       // simply ignored.)
-      if (prefs.compareMode && $('ins-compare-mode')) {
-        $('ins-compare-mode').value = prefs.compareMode;
-        $('ins-compare-mode').dispatchEvent(new Event('change'));
-      }
-      if (prefs.priorFrom && $('ins-prior-from')) $('ins-prior-from').value = prefs.priorFrom;
-      if (prefs.priorTo   && $('ins-prior-to'))   $('ins-prior-to').value   = prefs.priorTo;
       if (prefs.cardSort) {
         insCardSort = prefs.cardSort;
         if ($('ins-card-sort')) $('ins-card-sort').value = insCardSort;
