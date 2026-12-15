@@ -5013,3 +5013,22 @@ When something looks wrong, before assuming a code bug, check:
     `unsplit` and never listed). Numbers shown are company lines, never a
     caller's (INV-62). Changes nothing; pinned by `direct-line-numbers.test.js`,
     incl. a drift pin on the report's own rule.
+
+102. **The monthly direct-line report import (DDR-1, owner 2026-12-09;
+    cdr-import, CDR Tools -> Reports -> "Direct-line calls: add a
+    month…").** Download the dashboard's Direct Calls report CSV for ONE
+    calendar month (All departments), import it into a scratch spreadsheet,
+    then run the menu item from that spreadsheet. Per person it writes
+    IB ext answered + IB ext missed (free) + IB ext missed (busy) -- every
+    OUTSIDE call that rang their extension, whichever way it arrived (their
+    own number, a main line, or a colleague) -- into that month's column of
+    the report tab (names in col A from row 2, months in row 1; a missing
+    month column is added at the end). The report spreadsheet and tab are
+    remembered in `DIRECT_DIAL_REPORT_DEST`. It refuses a CSV missing one of
+    those columns or spanning two months; a part month, a "Data runs
+    through" line or "Workdays with no data" is shown first and written only
+    on a Yes; formula cells and "Total…" rows are never written; a person
+    with calls who is not on the list is added only on a Yes. The CSV is the
+    dashboard's (`script-9-inbound-direct.html`), so its labels are pinned
+    from this side by `direct-dial-report.test.js`. Push cdr-import from main
+    so the menu item stays.
