@@ -984,7 +984,11 @@
             <input type="date" id="ins-to">
           </div>
         </div>
-        <div class="ir-row">
+        <!-- CA-2: the comparison row is HIDDEN -- Insights always compares
+             against the immediately-preceding period. The select stays as the
+             state insResolvePriorRange_ reads (always prevPeriod: no prefs,
+             link or control sets it any more). -->
+        <div class="ir-row" hidden>
           <div class="ir-col">
             <label for="ins-compare-mode">Compare against</label>
             <select id="ins-compare-mode">
@@ -1002,7 +1006,7 @@
             <input type="date" id="ins-prior-to">
           </div>
         </div>
-        <div class="ir-hint" id="ins-prior-hint"></div>
+        <div class="ir-hint" id="ins-prior-hint" hidden></div>
         <div class="ir-hint">
           Each <strong>agent card</strong> compares that agent&rsquo;s
           selected window against the comparison window picked above
@@ -1044,26 +1048,10 @@
                    an open region on a switch). -->
               <span class="ins-dept-pill" id="ins-dept-pill"></span>
               <span class="ir-results-date" id="ins-results-date"></span>
-              <!-- CA-1 (owner, 2026-12-14): the "Comparison & agents" popover is
-                   RETIRED. Insights always covers the whole department (agent
-                   narrowing belongs to the Individual Report), and the one
-                   choice the popover still owned -- what the figures compare
-                   against -- is this inline control. It moves onto the brief's
-                   top line while the brief shows (INS_BRIEF_TOOL_IDS_). -->
-              <span class="ins-compare-tools" id="ins-compare-tools">
-                <label class="ins-compare-ctl" for="ins-compare-select">Compare to</label>
-                <select id="ins-compare-select" class="ins-compare-select">
-                  <option value="prevPeriod">Previous period</option>
-                  <option value="yoy">Same period last year</option>
-                  <option value="custom">Custom range&hellip;</option>
-                </select>
-                <span class="ins-compare-custom" id="ins-compare-custom" hidden>
-                  <input type="date" id="ins-compare-prior-from" aria-label="Compare from">
-                  <span class="ins-compare-to">to</span>
-                  <input type="date" id="ins-compare-prior-to" aria-label="Compare to (end date)">
-                  <button class="btn btn-secondary" id="ins-compare-apply" type="button">Apply</button>
-                </span>
-              </span>
+              <!-- (CA-2, owner 2026-12-15: the CA-1 "Compare to" control is
+                   REMOVED too. Insights always compares against the
+                   immediately-preceding period (INV-28); the compare line
+                   below states that window.) -->
             </div>
             <!-- R11-I (item 2): the "Comparing against…" + "Showing: N agents"
                  lines were MOVED OUT of the sticky header (below, in .ins-subhead)
@@ -1122,7 +1110,8 @@
              Insights pages share one date window now (silent adoption). -->
 
         <!-- (CA-1: the #ins-edit-popover "Comparison & agents" dialog is
-             RETIRED -- see #ins-compare-tools in the title line.) -->
+             RETIRED, and its CA-1 successor, the Compare to control, is
+             gone too -- CA-2.) -->
 
         <!-- R11-I (item 2): the compare + selection context lines, relocated
              out of the sticky header (above) into normal flow so the pinned
