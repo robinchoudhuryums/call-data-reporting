@@ -157,9 +157,9 @@ fails on a gated driver with a console listener and no such filter.
   <role> brief`: `briefManagers: true` in the envelope). Manager: the brief
   renders under the team cards with no Trend row, the headline banner is
   hidden, the Insights region's own header is gone and its compare line +
-  the Compare to control sit on the brief's tools line (RG-1); "Same period
-  last year" reruns the whole department (`agents: []`) against the year-ago
-  window, and Custom runs only on Apply with its dates (CA-1), the Team row opens the trend chart in place on Team total, the
+  sits on the brief's tools line with no comparison control (RG-1, CA-2), the
+  brief's run is the whole department (`agents: []`) against the preceding
+  period (no `priorFrom`, CA-1 / CA-2), the Team row opens the trend chart in place on Team total, the
   "Default target" chip points at an admin, no unmocked calls. Admin: View-as
   keeps the brief; Health → "Released to managers" reads ticked and unticking
   + Save withdraws it. The default builds keep the trial (drive-smoke /

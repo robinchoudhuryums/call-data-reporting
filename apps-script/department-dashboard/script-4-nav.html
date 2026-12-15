@@ -478,7 +478,9 @@
     // the Insights modal via ROUTES_, and any ?query state is quietly dropped
     // (SHARE_STATE_ has no provider for the retired route).
     '/report/insights': shareDatesProvider_(
-      { fields: { from: 'ins-from', to: 'ins-to', mode: 'ins-compare-mode', pfrom: 'ins-prior-from', pto: 'ins-prior-to' },
+      // CA-2: dates only -- an old link's comparison (mode / pfrom / pto) is
+      // ignored; Insights always compares against the preceding period.
+      { fields: { from: 'ins-from', to: 'ins-to' },
         agentList: 'ins-agent-list' },
       // CA-1: an old link's agent list is IGNORED -- Insights always covers
       // the whole department; only its dates + comparison apply.
@@ -1481,7 +1483,7 @@
       ['from-date', 'to-date'],
       ['ir-from', 'ir-to'], ['ir-prior-from', 'ir-prior-to'], ['ir-edit-from', 'ir-edit-to'],
       ['qcd-alldept-from', 'qcd-alldept-to'],
-      ['ins-from', 'ins-to'], ['ins-prior-from', 'ins-prior-to'], ['ins-compare-prior-from', 'ins-compare-prior-to'],
+      ['ins-from', 'ins-to'], ['ins-prior-from', 'ins-prior-to'],
       ['inbound-from', 'inbound-to'], ['cl-from', 'cl-to'],
     ].forEach(function (p) { linkDateRange_(p[0], p[1]); });
   }
