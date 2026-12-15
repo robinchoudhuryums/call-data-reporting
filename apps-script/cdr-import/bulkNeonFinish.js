@@ -41,7 +41,10 @@
 //     up on it -- which also releases its split tab.
 //   - A date with NO rows in a sheet leaves that table's Neon rows as they are
 //     (the mirrorDqeForDate_ rule): an empty rebuild is not proof the date is
-//     empty, and the force-path guards already flag a lost rebuild.
+//     empty, and the force-path guards already flag a lost rebuild. The one
+//     exception is a person's: "Clear an empty date from Neon"
+//     (clearEmptyDqeDateFromNeon, NC-1) deletes a date's dqe_history rows
+//     once DQE Historical Data holds none -- a closed day rebuilt to nothing.
 //   - The split tabs: removeRebuiltSplitTabs keeps a tab whose date is still
 //     queued here, since the inbound / outbound copy and the per-call Direct
 //     list read it. A date whose tab is gone keeps its old direct_calls rows
@@ -247,6 +250,113 @@ function dropFailedBulkNeonDates() {
     if (ui) ui.alert('Drop failed Neon-copy dates', 'Dropped ' + failed.length + ' date(s): ' + failed.join(', ') + '.', ui.ButtonSet.OK);
     return { dropped: failed };
   } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * NC-1 (owner 2026-12-15): clear ONE date's dqe_history rows from Neon when
+ * DQE Historical Data holds none for it -- the date the company was closed.
+ *
+ * The bulk end-pass leaves Neon alone for a date with no sheet rows (the
+ * header's "an empty rebuild is not proof the date is empty" rule), so a
+ * closed day rebuilt to nothing (5/25 Memorial Day: refuseIfForce_ threw, the
+ * sheet rows were already gone) kept its old Neon rows, and every Neon-read
+ * surface went on counting them. This is the deliberate, confirmed exception
+ * to that rule, and it is a person's call, never the pass's:
+ *   - CDR Tools -> Bulk Export only: it asks for the date and for a YES on
+ *     the exact rows it will delete, so it needs the spreadsheet UI;
+ *   - it REFUSES while the sheet holds any row for the date (the sheet is the
+ *     authoritative copy -- re-import or the normal copy is the fix then);
+ *   - the delete runs in one transaction and rolls back unless it removed
+ *     exactly the rows the preview showed (a write landing in between);
+ *   - DQE only: the other Neon tables keep their own per-date writers.
+ * Add the date to the Company Holidays tab as well (Operator State #27) so
+ * the dashboard and team-tools stop expecting data for it.
+ */
+function clearEmptyDqeDateFromNeon() {
+  var TITLE = 'Clear an empty date from Neon';
+  var ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (e) { ui = null; }
+  if (!ui) {
+    bnLog_('[neon-clear] run this from CDR Tools -> Bulk Export: it asks for the date and a confirmation.');
+    return { needsUi: true };
+  }
+  var resp = ui.prompt(TITLE, 'Date to clear from Neon (YYYY-MM-DD or M/D/YYYY). '
+    + 'Only a date with NO rows in DQE Historical Data can be cleared.', ui.ButtonSet.OK_CANCEL);
+  if (resp.getSelectedButton() !== ui.Button.OK) return { cancelled: true };
+  var raw = String(resp.getResponseText() || '').trim();
+  var iso = /^\d{4}-\d{2}-\d{2}$/.test(raw) || /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(raw) ? parseDateForNeon(raw) : null;
+  if (!iso) {
+    ui.alert(TITLE, '"' + raw + '" is not a date. Use YYYY-MM-DD, e.g. 2026-05-25.', ui.ButtonSet.OK);
+    return { badDate: raw };
+  }
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    ui.alert(TITLE, 'Another import is running. Try again when it finishes.', ui.ButtonSet.OK);
+    return { busy: true };
+  }
+  var conn = null;
+  try {
+    var ss = SpreadsheetApp.openById(getTargetSsId_());
+    var set = {};
+    set[iso] = true;
+    var sheetRows = bnRowsForDates_(ss.getSheetByName('DQE Historical Data'), 2, 37, set)[iso] || [];
+    if (sheetRows.length) {
+      bnLog_('[neon-clear] refused %s: DQE Historical Data holds %s row(s) for it.', iso, sheetRows.length);
+      ui.alert(TITLE, 'DQE Historical Data holds ' + sheetRows.length + ' row(s) for ' + iso
+        + ', so Neon is not cleared. The sheet is the authoritative copy: re-import the date '
+        + '(Operator State #56) and its Neon rows are replaced from it.', ui.ButtonSet.OK);
+      return { refused: 'sheet-has-rows', iso: iso, sheetRows: sheetRows.length };
+    }
+
+    conn = getReachableNeonConn_();
+    if (!conn) {
+      ui.alert(TITLE, 'Neon could not be reached. Nothing was cleared; try again later.', ui.ButtonSet.OK);
+      return { unreachable: true, iso: iso };
+    }
+    var names = bnNeonKeys_(conn, 'SELECT agent_name FROM dqe_history WHERE call_date = ?::date ORDER BY agent_name', iso);
+    if (!names.length) {
+      bnLog_('[neon-clear] %s: Neon holds no dqe_history rows; nothing to clear.', iso);
+      ui.alert(TITLE, 'Neon holds no DQE rows for ' + iso + '. Nothing to clear.', ui.ButtonSet.OK);
+      return { nothing: true, iso: iso };
+    }
+    var shown = names.slice(0, 25).join(', ') + (names.length > 25 ? ', and ' + (names.length - 25) + ' more' : '');
+    var ans = ui.alert(TITLE, 'DQE Historical Data has no rows for ' + iso + ', but Neon still holds '
+      + names.length + ' DQE row(s) for it:\n\n' + shown
+      + '\n\nDelete these ' + names.length + ' row(s) from Neon? This cannot be undone '
+      + '(re-importing the date puts back whatever its rebuild produces).', ui.ButtonSet.YES_NO);
+    if (ans !== ui.Button.YES) {
+      bnLog_('[neon-clear] %s: cancelled; Neon keeps its %s row(s).', iso, names.length);
+      return { cancelled: true, iso: iso, neonRows: names.length };
+    }
+
+    conn.setAutoCommit(false);
+    var st = conn.prepareStatement('DELETE FROM dqe_history WHERE call_date = ?::date');
+    st.setQueryTimeout(60);
+    st.setString(1, iso);
+    var deleted = st.executeUpdate();
+    st.close();
+    if (deleted !== names.length) {
+      conn.rollback();
+      bnLog_('[neon-clear] %s: rolled back -- the delete matched %s row(s), the preview showed %s.', iso, deleted, names.length);
+      ui.alert(TITLE, 'Nothing was cleared: Neon changed while you were confirming (' + deleted
+        + ' row(s) now, ' + names.length + ' shown). Run it again to see the current rows.', ui.ButtonSet.OK);
+      return { rolledBack: true, iso: iso, deleted: deleted, previewed: names.length };
+    }
+    conn.commit();
+    bnLog_('[neon-clear] %s: deleted %s dqe_history row(s) (sheet holds none): %s', iso, deleted, names.join(', '));
+    ui.alert(TITLE, 'Deleted ' + deleted + ' DQE row(s) for ' + iso + ' from Neon. If the company was '
+      + 'closed that day, add it to the Company Holidays tab too (Operator State #27).', ui.ButtonSet.OK);
+    return { cleared: deleted, iso: iso };
+  } catch (e) {
+    if (conn) { try { conn.rollback(); } catch (e2) {} }
+    bnLog_('[neon-clear] %s: failed, nothing cleared: %s', iso, (e && e.message) || e);
+    ui.alert(TITLE, 'Failed; nothing was cleared: ' + ((e && e.message) || e), ui.ButtonSet.OK);
+    return { error: String((e && e.message) || e), iso: iso };
+  } finally {
+    if (conn) { try { conn.close(); } catch (e3) {} }
     lock.releaseLock();
   }
 }
