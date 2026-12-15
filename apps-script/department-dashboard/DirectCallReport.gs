@@ -1743,21 +1743,34 @@ function probeDirectLineNumbers() {
   assertAdmin_();
   var props = PropertiesService.getScriptProperties();
   var conn = null, anchor = null;
+  // DLN-2: the first live run (2026-12-15) returned a bare "FAILED (Invalid
+  // argument)" with nothing to say where; a failure now names its step.
+  var step = 'window';
   try {
     dlnWindow_(props);   // a bad explicit window throws before any connection
+    step = 'connect';
     conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
     if (!conn) return logStatusReturn_({ result: 'FAILED (Neon unreachable)' });
+    step = 'latest-date read';
     var st0 = conn.createStatement();
     var rs0 = st0.executeQuery('SELECT max(call_date)::text AS d FROM direct_calls');
     anchor = rs0.next() ? rs0.getString('d') : null;
+    if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(anchor ? anchor.length : 0, 'direct-numbers');
     rs0.close(); st0.close();
+    step = 'window';
     var win = dlnWindow_(props, null, anchor);
     var from = win.from, to = win.to;
+    step = 'build query';
     var labels = (typeof inboundDialInLabels_ === 'function') ? Object.keys(inboundDialInLabels_()) : [];
     var sql = "WITH m AS (SELECT DISTINCT to_jsonb(d)->>'dial_in' AS n FROM direct_calls d "
       + "WHERE to_jsonb(d)->>'via' = 'menu' AND COALESCE(to_jsonb(d)->>'dial_in', '') <> '' "
       +   "AND d.call_date >= '" + to + "'::date - " + DIRECT_VIA_MAIN_LOOKBACK_DAYS + '), '
-      + 'k AS (SELECT c.agent_name, c.department, c.call_date, c.call_id, j.via, j.dial_in FROM direct_calls c '
+      // DLN-2: the sample ids come from a row_number() filter, not an array
+      // slice ((array_agg(..))[1:n]) -- the slice was the one construct no
+      // working query here used, and the run that had it failed.
+      + 'k AS (SELECT c.agent_name, c.department, c.call_date, c.call_id, j.via, j.dial_in, '
+      +   'row_number() OVER (PARTITION BY c.agent_name, c.department, j.via, j.dial_in '
+      +   'ORDER BY c.call_date DESC, c.call_id) AS rn FROM direct_calls c '
       +   "CROSS JOIN LATERAL (SELECT to_jsonb(c)->>'via' AS via, to_jsonb(c)->>'dial_in' AS dial_in) j "
       +   "WHERE c.call_date BETWEEN '" + from + "'::date AND '" + to + "'::date"
       +   " AND c.direction = 'in' AND c.side = 'ext' AND c.in_window"
@@ -1766,14 +1779,16 @@ function probeDirectLineNumbers() {
       + "SELECT json_build_object('main', (SELECT COALESCE(json_agg(n), '[]') FROM m), "
       + "'rows', (SELECT COALESCE(json_agg(t), '[]') FROM (SELECT agent_name AS agent, department AS dept, via, "
       +   'dial_in AS num, count(*) AS n, min(call_date)::text AS first, max(call_date)::text AS last, '
-      +   '(array_agg(call_id ORDER BY call_date DESC, call_id))[1:' + DLN_SAMPLES_ + '] AS samples '
+      +   "COALESCE(json_agg(call_id ORDER BY call_date DESC, call_id) FILTER (WHERE rn <= " + DLN_SAMPLES_ + "), '[]') AS samples "
       +   'FROM k GROUP BY 1, 2, 3, 4) t))::text AS j';
+    step = 'calls read';
     var st = conn.createStatement();
     if (typeof st.setQueryTimeout === 'function') st.setQueryTimeout(120);
     var rs = st.executeQuery(sql);
     var j = rs.next() ? rs.getString('j') : '{}';
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct-numbers');
     rs.close(); st.close();
+    step = 'analysis';
     var data = JSON.parse(j || '{}');
     var a = dlnAnalyze_(data.rows || [], labels, data.main || []);
     var out = {
@@ -1790,6 +1805,7 @@ function probeDirectLineNumbers() {
       + ' ' + from + '..' + to + ': ' + a.multi + ' of ' + (a.single + a.multi) + ' people show more than one number -- '
       + DLN_CAUSES_.filter(function (c) { return c !== 'own'; }).map(function (c) { return c + ' ' + a.causeCounts[c]; }).join(', ')
       + (a.sharedLines.length ? '; ' + a.sharedLines.length + ' number(s) to consider for DIAL_IN_LABELS' : '');
+    step = 'log';
     Logger.log('[direct-numbers] %s', out.result);
     a.sharedLines.forEach(function (s) {
       Logger.log('[direct-numbers] DIAL_IN_LABELS candidate %s: reached %s people, %s calls', s.number, s.people, s.calls);
@@ -1803,7 +1819,7 @@ function probeDirectLineNumbers() {
     });
     return logStatusReturn_(out);
   } catch (e) {
-    return logStatusReturn_({ result: 'FAILED (' + (e && e.message ? e.message : e) + ')' });
+    return logStatusReturn_({ result: 'FAILED at ' + step + ' (' + (e && e.message ? e.message : e) + ')' });
   } finally {
     try { if (conn) conn.close(); } catch (eC) { /* ignore */ }
   }
