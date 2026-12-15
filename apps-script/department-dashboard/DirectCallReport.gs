@@ -1584,3 +1584,227 @@ function directVettingCheckRun_() {
   }
   return logStatusReturn_({ result: v.result, legs: v.legs, missingPerCall: v.missingPerCall, totals: v.totals });
 }
+
+// ── DLN-1 (owner 2026-12-15): why does a person show MORE THAN ONE direct-line
+// number? ─────────────────────────────────────────────────────────────────────
+// The CSV's "Direct line numbers (calls)" (DID-4) lists every company number a
+// person's "their direct line" calls came in on, and most people own ONE. This
+// READ-ONLY, admin, editor-run probe re-applies the report's own rule
+// (directCallViaRows_: straight, a dial-in recorded, not a DIAL_IN_LABELS key,
+// not seen with a menu step in the last DIRECT_VIA_MAIN_LOOKBACK_DAYS) to every
+// outside work-window call in the window, so its per-person numbers are the
+// CSV's, then labels each number of a person with two or more by its likely
+// cause, first match wins:
+//   shared-line   it reached DLN_SHARED_MIN_PEOPLE_+ people, or two with
+//                 neither one dominant: a company line that rings people
+//                 straight with no menu -- add it to DIAL_IN_LABELS (#33), and
+//                 its calls then count as "a main line".
+//   someone-else  it mostly reached ANOTHER person (DLN_OWNER_RATIO_x this
+//                 person's calls): that person's direct line reaching this one
+//                 (a forward, a covering setup, a shared phone). Forwarding
+//                 leaves no colleague leg, so the import reads it as straight.
+//   own           this person's busiest remaining number.
+//   changed       their other number, used on days that do not overlap the
+//                 own number's: a number change (both are right).
+//   second        their other number, over the same days: a second DID, or one
+//                 routed to the other -- check the 8x8 admin portal.
+// Changes nothing. The numbers are COMPANY lines (dial_in), never a caller's
+// (INV-62). Window: DIRECT_NUMBERS_FROM / _TO, default the
+// DLN_DEFAULT_DAYS_ days to the latest direct_calls date (capped at yesterday).
+var DLN_DEFAULT_DAYS_ = 90;
+var DLN_SHARED_MIN_PEOPLE_ = 3;
+var DLN_OWNER_RATIO_ = 2;
+var DLN_SAMPLES_ = 3;
+var DLN_CAUSES_ = ['shared-line', 'someone-else', 'own', 'changed', 'second'];
+
+/** PURE. The probe window: explicit DIRECT_NUMBERS_FROM/_TO, else DLN_DEFAULT_DAYS_ to the anchor (never past yesterday). */
+function dlnWindow_(props, nowMs, anchorIso) {
+  var msDay = 24 * 3600 * 1000;
+  var iso = function (d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); };
+  var yesterdayIso = iso(new Date((nowMs || Date.now()) - msDay));
+  var defaultTo = (isIsoDate_(anchorIso) && anchorIso < yesterdayIso) ? anchorIso : yesterdayIso;
+  var to = String(props.getProperty('DIRECT_NUMBERS_TO') || defaultTo).trim();
+  var from = String(props.getProperty('DIRECT_NUMBERS_FROM')
+    || iso(new Date(new Date(to + 'T12:00:00Z').getTime() - (DLN_DEFAULT_DAYS_ - 1) * msDay))).trim();
+  if (!isIsoDate_(from) || !isIsoDate_(to) || from > to) {
+    throw new Error('DIRECT_NUMBERS_FROM/_TO must be YYYY-MM-DD with from <= to (got ' + from + ' .. ' + to + ').');
+  }
+  return { from: from, to: to };
+}
+
+/**
+ * PURE. The report's class for one row -- directCallViaRows_'s CASE, clause by
+ * clause: no via = unsplit, colleague, menu = main, no dial-in = unsplit
+ * (RC-2), a labelled or menu-seen number = main, else line.
+ */
+function dlnClass_(via, dialIn, labelSet, mainSet) {
+  if (via == null) return 'unsplit';
+  if (via === 'colleague') return 'colleague';
+  if (via === 'menu') return 'main';
+  var d = dialIn == null ? '' : String(dialIn);
+  if (d === '') return 'unsplit';
+  if (labelSet[d] || mainSet[d]) return 'main';
+  return 'line';
+}
+
+/**
+ * PURE. rows: [{ agent, dept, via, num, n, first, last, samples }] grouped by
+ * agent+dept+via+dial-in; labels / mainNums: arrays of numbers. Returns
+ * { people: [...], single, multi, causeCounts, sharedLines: [...] } -- `people`
+ * lists every person with two or more "their direct line" numbers.
+ */
+function dlnAnalyze_(rows, labels, mainNums) {
+  var set = function (a) { var o = {}; (a || []).forEach(function (x) { if (x != null && x !== '') o[String(x)] = true; }); return o; };
+  var labelSet = set(labels), mainSet = set(mainNums);
+  var byNum = {};     // number -> { people: {agent: calls (any class)}, total }
+  var lines = {};     // agent|dept -> { agent, dept, nums: {number: {calls, first, last, samples}} }
+  (rows || []).forEach(function (r) {
+    var n = Number(r.n) || 0;
+    var num = r.num == null ? '' : String(r.num);
+    if (num !== '') {
+      var e = byNum[num] = byNum[num] || { people: {}, total: 0 };
+      e.people[r.agent] = (e.people[r.agent] || 0) + n;
+      e.total += n;
+    }
+    if (dlnClass_(r.via, r.num, labelSet, mainSet) !== 'line') return;
+    var k = String(r.agent) + '|' + String(r.dept || '');
+    var p = lines[k] = lines[k] || { agent: r.agent, dept: r.dept || null, nums: {} };
+    var x = p.nums[num] = p.nums[num] || { calls: 0, first: null, last: null, samples: [] };
+    x.calls += n;
+    if (r.first && (!x.first || r.first < x.first)) x.first = r.first;
+    if (r.last && (!x.last || r.last > x.last)) x.last = r.last;
+    (r.samples || []).forEach(function (s) { if (x.samples.length < DLN_SAMPLES_ && x.samples.indexOf(s) < 0) x.samples.push(s); });
+  });
+
+  // Who a number mostly reaches: its busiest person, when it beats the
+  // runner-up DLN_OWNER_RATIO_ times over (null when nobody dominates).
+  var ownerOf = function (num) {
+    var ppl = byNum[num] ? byNum[num].people : {};
+    var ranked = Object.keys(ppl).sort(function (a, b) { return ppl[b] - ppl[a] || (a < b ? -1 : 1); });
+    if (!ranked.length) return null;
+    if (ranked.length === 1 || ppl[ranked[0]] >= DLN_OWNER_RATIO_ * ppl[ranked[1]]) return ranked[0];
+    return null;
+  };
+  var peopleOf = function (num) { return byNum[num] ? Object.keys(byNum[num].people).length : 0; };
+
+  var out = { people: [], single: 0, multi: 0, causeCounts: {}, sharedLines: [] };
+  DLN_CAUSES_.forEach(function (c) { out.causeCounts[c] = 0; });
+  var shared = {};
+  Object.keys(lines).sort().forEach(function (k) {
+    var p = lines[k];
+    var nums = Object.keys(p.nums);
+    if (nums.length < 2) { if (nums.length === 1) out.single++; return; }
+    out.multi++;
+    var entries = nums.map(function (num) {
+      var x = p.nums[num];
+      var owner = ownerOf(num), people = peopleOf(num);
+      var e = { number: num, calls: x.calls, first: x.first, last: x.last, people: people,
+        cause: null, otherPerson: null, samples: x.samples };
+      if (people >= DLN_SHARED_MIN_PEOPLE_ || (people >= 2 && !owner)) e.cause = 'shared-line';
+      else if (owner && owner !== p.agent) { e.cause = 'someone-else'; e.otherPerson = owner; }
+      return e;
+    }).sort(function (a, b) { return b.calls - a.calls || (a.number < b.number ? -1 : 1); });
+    var own = null;
+    entries.forEach(function (e) {
+      if (e.cause) return;
+      if (!own) { own = e; e.cause = 'own'; return; }
+      var overlap = !(e.last < own.first || e.first > own.last);
+      e.cause = overlap ? 'second' : 'changed';
+    });
+    entries.forEach(function (e) {
+      out.causeCounts[e.cause]++;
+      if (e.cause === 'shared-line') {
+        var s = shared[e.number] = shared[e.number] || { number: e.number, people: e.people, calls: byNum[e.number] ? byNum[e.number].total : e.calls };
+        s.people = Math.max(s.people, e.people);
+      }
+    });
+    out.people.push({ agent: p.agent, dept: p.dept, lineCalls: entries.reduce(function (s, e) { return s + e.calls; }, 0), numbers: entries });
+  });
+  out.people.sort(function (a, b) { return b.numbers.length - a.numbers.length || b.lineCalls - a.lineCalls || (a.agent < b.agent ? -1 : 1); });
+  out.sharedLines = Object.keys(shared).map(function (k) { return shared[k]; })
+    .sort(function (a, b) { return b.people - a.people || b.calls - a.calls; });
+  return out;
+}
+
+/** PURE. One log line per number: what the cause means and what to do. */
+function dlnNote_(e) {
+  switch (e.cause) {
+    case 'shared-line': return e.people >= DLN_SHARED_MIN_PEOPLE_
+      ? 'reached ' + e.people + ' people -- a company line ringing straight; add it to DIAL_IN_LABELS'
+      : 'reached ' + e.people + ' people about equally -- a shared line; add it to DIAL_IN_LABELS if it is a company line';
+    case 'someone-else': return 'mostly reaches ' + e.otherPerson + ' -- their direct line reaching this person (forward / covering)';
+    case 'own': return 'their own number';
+    case 'changed': return 'used ' + e.first + '..' + e.last + ', not overlapping their own number -- a number change';
+    default: return 'used over the same days as their own number -- a second DID, or one routed to the other; check 8x8';
+  }
+}
+
+function probeDirectLineNumbers() {
+  assertAdmin_();
+  var props = PropertiesService.getScriptProperties();
+  var conn = null, anchor = null;
+  try {
+    dlnWindow_(props);   // a bad explicit window throws before any connection
+    conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
+    if (!conn) return logStatusReturn_({ result: 'FAILED (Neon unreachable)' });
+    var st0 = conn.createStatement();
+    var rs0 = st0.executeQuery('SELECT max(call_date)::text AS d FROM direct_calls');
+    anchor = rs0.next() ? rs0.getString('d') : null;
+    rs0.close(); st0.close();
+    var win = dlnWindow_(props, null, anchor);
+    var from = win.from, to = win.to;
+    var labels = (typeof inboundDialInLabels_ === 'function') ? Object.keys(inboundDialInLabels_()) : [];
+    var sql = "WITH m AS (SELECT DISTINCT to_jsonb(d)->>'dial_in' AS n FROM direct_calls d "
+      + "WHERE to_jsonb(d)->>'via' = 'menu' AND COALESCE(to_jsonb(d)->>'dial_in', '') <> '' "
+      +   "AND d.call_date >= '" + to + "'::date - " + DIRECT_VIA_MAIN_LOOKBACK_DAYS + '), '
+      + 'k AS (SELECT c.agent_name, c.department, c.call_date, c.call_id, j.via, j.dial_in FROM direct_calls c '
+      +   "CROSS JOIN LATERAL (SELECT to_jsonb(c)->>'via' AS via, to_jsonb(c)->>'dial_in' AS dial_in) j "
+      +   "WHERE c.call_date BETWEEN '" + from + "'::date AND '" + to + "'::date"
+      +   " AND c.direction = 'in' AND c.side = 'ext' AND c.in_window"
+      +   " AND c.outcome IN ('answered', 'missed_free', 'missed_busy')"
+      +   dcExcSql_(from, to, null) + ') '
+      + "SELECT json_build_object('main', (SELECT COALESCE(json_agg(n), '[]') FROM m), "
+      + "'rows', (SELECT COALESCE(json_agg(t), '[]') FROM (SELECT agent_name AS agent, department AS dept, via, "
+      +   'dial_in AS num, count(*) AS n, min(call_date)::text AS first, max(call_date)::text AS last, '
+      +   '(array_agg(call_id ORDER BY call_date DESC, call_id))[1:' + DLN_SAMPLES_ + '] AS samples '
+      +   'FROM k GROUP BY 1, 2, 3, 4) t))::text AS j';
+    var st = conn.createStatement();
+    if (typeof st.setQueryTimeout === 'function') st.setQueryTimeout(120);
+    var rs = st.executeQuery(sql);
+    var j = rs.next() ? rs.getString('j') : '{}';
+    if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct-numbers');
+    rs.close(); st.close();
+    var data = JSON.parse(j || '{}');
+    var a = dlnAnalyze_(data.rows || [], labels, data.main || []);
+    var out = {
+      window: { from: from, to: to, anchorDate: anchor },
+      dialInLabels: labels.length,
+      mainLinesFromMenus: (data.main || []).length,
+      peopleWithOneNumber: a.single,
+      peopleWithSeveral: a.multi,
+      causeCounts: a.causeCounts,
+      sharedLines: a.sharedLines,
+      people: a.people,
+    };
+    out.result = ((a.single + a.multi) ? 'OK' : 'INCONCLUSIVE (no "their direct line" calls in the window -- before DID-1, or nothing captured)')
+      + ' ' + from + '..' + to + ': ' + a.multi + ' of ' + (a.single + a.multi) + ' people show more than one number -- '
+      + DLN_CAUSES_.filter(function (c) { return c !== 'own'; }).map(function (c) { return c + ' ' + a.causeCounts[c]; }).join(', ')
+      + (a.sharedLines.length ? '; ' + a.sharedLines.length + ' number(s) to consider for DIAL_IN_LABELS' : '');
+    Logger.log('[direct-numbers] %s', out.result);
+    a.sharedLines.forEach(function (s) {
+      Logger.log('[direct-numbers] DIAL_IN_LABELS candidate %s: reached %s people, %s calls', s.number, s.people, s.calls);
+    });
+    a.people.forEach(function (p) {
+      Logger.log('[direct-numbers] %s (%s): %s direct-line calls on %s numbers', p.agent, p.dept || '?', p.lineCalls, p.numbers.length);
+      p.numbers.forEach(function (e) {
+        Logger.log('[direct-numbers]   %s  %s calls, %s..%s, %s: %s. Sample calls: %s', e.number, e.calls, e.first, e.last,
+          e.cause, dlnNote_(e), e.samples.join(', ') || 'none');
+      });
+    });
+    return logStatusReturn_(out);
+  } catch (e) {
+    return logStatusReturn_({ result: 'FAILED (' + (e && e.message ? e.message : e) + ')' });
+  } finally {
+    try { if (conn) conn.close(); } catch (eC) { /* ignore */ }
+  }
+}
