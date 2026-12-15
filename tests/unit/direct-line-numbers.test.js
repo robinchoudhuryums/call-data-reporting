@@ -184,9 +184,33 @@ test('DLN-1: end to end -- admin-gated, read-only, metered, and the result line 
   assert.ok(gated, 'admin-gated');
   assert.match(out.result, /^OK 2026-09-12\.\.2026-12-10: 1 of 2 people show more than one number -- shared-line 0, someone-else 1, changed 0, second 0$/);
   assert.equal(out.people[0].numbers[1].otherPerson, 'Bob');
-  assert.deepEqual(egress, ['direct-numbers']);
+  assert.deepEqual(egress, ['direct-numbers', 'direct-numbers'], 'both reads metered: the latest date and the calls');
   for (const s of sqls) assert.doesNotMatch(s, /\b(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b/i, 'read-only');
   assert.match(sqls[1], /c\.outcome IN \('answered', 'missed_free', 'missed_busy'\)/, 'the outcomes the report counts');
+  // DLN-2: the live run failed with "Invalid argument" while the query used an
+  // array slice; samples now come from a row_number() filter.
+  assert.doesNotMatch(sqls[1], /\)\)\[1:/, 'no array slice in the calls query');
+  assert.match(sqls[1], /row_number\(\) OVER \(PARTITION BY c\.agent_name, c\.department, j\.via, j\.dial_in/);
+  assert.match(sqls[1], /FILTER \(WHERE rn <= 3\)/, 'DLN_SAMPLES_ sample ids per group');
+});
+
+test('DLN-2: a failure names the step it happened at', function () {
+  h.ctx.assertAdmin_ = () => {};
+  let calls = 0;
+  h.ctx.getDashboardNeonConn_ = () => ({
+    createStatement: () => ({
+      setQueryTimeout() {},
+      executeQuery: () => {
+        if (++calls === 2) throw new Error('Invalid argument');
+        let n = 0; return { next: () => n++ === 0, getString: () => '2026-12-10', close() {} };
+      },
+      close() {},
+    }),
+    close() {},
+  });
+  assert.equal(J(h.call('probeDirectLineNumbers')).result, 'FAILED at calls read (Invalid argument)');
+  calls = 1;   // the latest-date read is call 2 now
+  assert.equal(J(h.call('probeDirectLineNumbers')).result, 'FAILED at latest-date read (Invalid argument)');
 });
 
 test('DLN-1: Neon unreachable is a FAILED line, never a throw', function () {

@@ -5020,7 +5020,12 @@ When something looks wrong, before assuming a code bug, check:
     Only calls captured since DID-1 carry a dial-in (older ones are
     `unsplit` and never listed). Numbers shown are company lines, never a
     caller's (INV-62). Changes nothing; pinned by `direct-line-numbers.test.js`,
-    incl. a drift pin on the report's own rule.
+    incl. a drift pin on the report's own rule. A failure reads `FAILED at
+    <step> (<message>)` (DLN-2): `connect` / `latest-date read` / `calls
+    read` are Neon, `window` is a bad `DIRECT_NUMBERS_FROM` / `_TO`. The first
+    live run (2026-12-15) read a bare "FAILED (Invalid argument)"; the query's
+    array slice was replaced, so re-run it after the dashboard push and report
+    the step if it fails again.
 
 102. **The monthly direct-line report import (DDR-1, owner 2026-12-09;
     cdr-import, CDR Tools -> Reports -> "Direct-line calls: add a
