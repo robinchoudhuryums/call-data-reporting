@@ -77,7 +77,29 @@ test('DLN-1: shared line -- reached 3+ people (any route), so every person sees 
   assert.deepEqual(ann.numbers.map((e) => [e.number, e.cause, e.people]),
     [['15550000001', 'own', 1], ['18885550000', 'shared-line', 3]]);
   assert.deepEqual(a.sharedLines, [{ number: '18885550000', people: 3, calls: 15 }]);
-  assert.match(h.call('dlnNote_', ann.numbers[1]), /reached 3 people -- a company line ringing straight; add it to DIAL_IN_LABELS/);
+  assert.match(h.call('dlnNote_', ann.numbers[1]), /reached 3 people, none taking most of its calls -- a company line ringing straight; add it to DIAL_IN_LABELS unless it is someone's own DID/);
+});
+
+test('DLN-4: a personal DID colleagues cover now and then is the owner\'s, never a shared line', function () {
+  // The live shape (2026-12-16): Susan's own DID took 128 of 131 calls; three
+  // colleagues answered the rest. Reaching 3+ people alone used to make it a
+  // shared line and a DIAL_IN_LABELS candidate.
+  const a = J(h.call('dlnAnalyze_', [
+    r('Susan', '12544515283', 128, '2026-09-18', '2026-12-14'),
+    r('Susan', '14842192959', 1, '2026-12-03', '2026-12-03'),
+    r('Ann', '15550000001', 40, '2026-10-01', '2026-12-10'),
+    r('Ann', '12544515283', 1, '2026-11-02', '2026-11-02'),
+    r('Bob', '15550000002', 30, '2026-10-01', '2026-12-10'),
+    r('Bob', '12544515283', 1, '2026-11-03', '2026-11-03'),
+    r('Cal', '12544515283', 1, '2026-11-04', '2026-11-04'),
+  ], [], []));
+  assert.deepEqual(a.sharedLines, [], 'no DIAL_IN_LABELS candidate');
+  assert.equal(a.causeCounts['shared-line'], 0);
+  const by = {};
+  a.people.forEach((p) => { by[p.agent] = p.numbers.map((e) => [e.number, e.cause, e.otherPerson]); });
+  assert.deepEqual(by.Susan[0], ['12544515283', 'own', null], 'the owner sees it as their own');
+  assert.deepEqual(by.Ann[1], ['12544515283', 'someone-else', 'Susan'], 'a colleague sees it as Susan\'s');
+  assert.deepEqual(by.Bob[1], ['12544515283', 'someone-else', 'Susan']);
 });
 
 test('DLN-1: two people about equally is shared too (nobody dominates); a clear owner is not', function () {

@@ -1595,9 +1595,12 @@ function directVettingCheckRun_() {
 // outside work-window call in the window, so its per-person numbers are the
 // CSV's, then labels each number of a person with two or more by its likely
 // cause, first match wins:
-//   shared-line   it reached DLN_SHARED_MIN_PEOPLE_+ people, or two with
-//                 neither one dominant: a company line that rings people
-//                 straight with no menu -- add it to DIAL_IN_LABELS (#33), and
+//   shared-line   it reached two or more people with NOBODY taking most of
+//                 its calls (DLN-4: a personal DID that colleagues cover now
+//                 and then has a dominant owner and is NOT shared -- the owner
+//                 sees it as their own, the others as someone-else's): a
+//                 company line that rings people straight with no menu --
+//                 add it to DIAL_IN_LABELS (#33), and
 //                 its calls then count as "a main line".
 //   someone-else  it mostly reached ANOTHER person (DLN_OWNER_RATIO_x this
 //                 person's calls): that person's direct line reaching this one
@@ -1700,7 +1703,11 @@ function dlnAnalyze_(rows, labels, mainNums) {
       var owner = ownerOf(num), people = peopleOf(num);
       var e = { number: num, calls: x.calls, first: x.first, last: x.last, people: people,
         cause: null, otherPerson: null, samples: x.samples };
-      if (people >= DLN_SHARED_MIN_PEOPLE_ || (people >= 2 && !owner)) e.cause = 'shared-line';
+      // DLN-4 (owner 2026-12-16): "reached 3+ people" alone named three
+      // personal DIDs (Susan 128 of 131 calls, Dani 466 of 468) as shared
+      // lines and advised DIAL_IN_LABELS, which would have moved each owner's
+      // own calls to "a main line". Shared now means nobody dominates.
+      if (people >= 2 && !owner) e.cause = 'shared-line';
       else if (owner && owner !== p.agent) { e.cause = 'someone-else'; e.otherPerson = owner; }
       return e;
     }).sort(function (a, b) { return b.calls - a.calls || (a.number < b.number ? -1 : 1); });
@@ -1730,8 +1737,8 @@ function dlnAnalyze_(rows, labels, mainNums) {
 function dlnNote_(e) {
   switch (e.cause) {
     case 'shared-line': return e.people >= DLN_SHARED_MIN_PEOPLE_
-      ? 'reached ' + e.people + ' people -- a company line ringing straight; add it to DIAL_IN_LABELS'
-      : 'reached ' + e.people + ' people about equally -- a shared line; add it to DIAL_IN_LABELS if it is a company line';
+      ? 'reached ' + e.people + ' people, none taking most of its calls -- a company line ringing straight; add it to DIAL_IN_LABELS unless it is someone\'s own DID'
+      : 'reached ' + e.people + ' people about equally -- a shared line; add it to DIAL_IN_LABELS if it is a company line, not someone\'s own DID';
     case 'someone-else': return 'mostly reaches ' + e.otherPerson + ' -- their direct line reaching this person (forward / covering)';
     case 'own': return 'their own number';
     case 'changed': return 'used ' + e.first + '..' + e.last + ', not overlapping their own number -- a number change';

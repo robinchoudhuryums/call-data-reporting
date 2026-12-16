@@ -95,6 +95,141 @@ function neonTimedConn_(conn, seconds) {
   };
 }
 
+// ── NTQ-1 (owner 2026-12-16): the largest statement timeout the platform takes ─
+// probeDirectLineNumbers' run logged "setQueryTimeout(120) refused: Invalid
+// argument". Every connection wrapper (neonTimedConn_ here, cdr-report's
+// cdrTimedConn_) and every other timeout call try/catches setQueryTimeout, so a
+// value over the platform's limit is dropped SILENTLY and that statement runs
+// unbounded -- the DL-3 / CR-6 protection does nothing. This READ-ONLY, admin,
+// editor-run probe finds the limit on a real Neon statement (plain and
+// prepared), confirms the largest accepted value runs a query, and lists every
+// configured timeout in the three projects that is over it. Runs SELECT 1 only.
+var NTQ_CANDIDATES_ = [5, 10, 20, 30, 45, 60, 90, 100, 110, 119, 120, 180, 240, 300];
+// The configured timeouts, by where they live. The dashboard ones are read
+// live; the sibling-project values are copied here and pinned to their source
+// by neon-timeout-probe.test.js, so a change there fails until this list moves.
+var NTQ_SIBLING_TIMEOUTS_ = [
+  { where: 'cdr-report dbHistorical.js CDR_REPORT_QUERY_TIMEOUT_S_ (every getNeonConn() statement)', s: 240 },
+  { where: 'cdr-import inboundCalls.js BF_RING_QUERY_TIMEOUT_S_ (ring backfill)', s: 120 },
+  { where: 'cdr-import inboundCalls.js PCR_QUERY_TIMEOUT_S_ (per-call rewrite)', s: 120 },
+];
+
+/**
+ * PURE. Finds the largest accepted value: tries `candidates` in order, then
+ * narrows by halving between the largest accepted and the smallest refused.
+ * tryFn(seconds) -> null when accepted, else the refusal message.
+ * Returns { max, minRefused, refusedMsg, monotonic, tried: [{s, ok, msg}] }.
+ */
+function ntqSearch_(tryFn, candidates) {
+  var tried = [];
+  var attempt = function (s) {
+    var msg = tryFn(s);
+    tried.push({ s: s, ok: msg == null, msg: msg == null ? null : String(msg) });
+    return msg;
+  };
+  var max = null, minRefused = null, refusedMsg = null;
+  (candidates || []).forEach(function (s) {
+    var m = attempt(s);
+    if (m == null) { if (max == null || s > max) max = s; }
+    else if (minRefused == null || s < minRefused) { minRefused = s; refusedMsg = String(m); }
+  });
+  // A refusal BELOW an accepted value: the limit is not a simple ceiling.
+  var monotonic = !(max != null && minRefused != null && minRefused < max);
+  if (monotonic && max != null && minRefused != null) {
+    var lo = max, hi = minRefused;
+    while (hi - lo > 1) {
+      var mid = Math.floor((lo + hi) / 2);
+      var m2 = attempt(mid);
+      if (m2 == null) lo = mid; else { hi = mid; refusedMsg = String(m2); }
+    }
+    max = lo; minRefused = hi;
+  }
+  return { max: max, minRefused: minRefused, refusedMsg: refusedMsg, monotonic: monotonic, tried: tried };
+}
+
+/** PURE. The configured timeouts (live dashboard values + the sibling list) that are over `max`. */
+function ntqConfigured_() {
+  var out = [
+    { where: 'dashboard NeonRead.gs NEON_QUERY_TIMEOUT_S_ (every getDashboardNeonConn_() statement)', s: NEON_QUERY_TIMEOUT_S_ },
+  ];
+  if (typeof NEON_RETENTION_STMT_TIMEOUT_S_ !== 'undefined') {
+    out.push({ where: 'dashboard NeonRetention.gs NEON_RETENTION_STMT_TIMEOUT_S_ (weekly prune)', s: NEON_RETENTION_STMT_TIMEOUT_S_ });
+  }
+  return out.concat(NTQ_SIBLING_TIMEOUTS_);
+}
+
+function probeNeonQueryTimeout() {
+  assertAdmin_();
+  var conn = null;
+  try {
+    conn = getDashboardNeonConn_();
+    if (!conn) return logStatusReturn_({ result: 'FAILED (Neon unreachable)' });
+    var kinds = {
+      plain: function () { return conn.createStatement(); },
+      prepared: function () { return conn.prepareStatement('SELECT 1'); },
+    };
+    var out = { kinds: {} };
+    Object.keys(kinds).forEach(function (k) {
+      var make = kinds[k];
+      var r = ntqSearch_(function (sec) {
+        var st = make();
+        try { st.setQueryTimeout(sec); return null; }
+        catch (e) { return (e && e.message) || String(e); }
+        finally { try { st.close(); } catch (eC) { /* ignore */ } }
+      }, NTQ_CANDIDATES_);
+      // The largest accepted value must still run a query.
+      r.runs = null;
+      if (r.max != null) {
+        var st = make();
+        try {
+          st.setQueryTimeout(r.max);
+          var rs = (k === 'plain') ? st.executeQuery('SELECT 1') : st.executeQuery();
+          r.runs = rs.next() ? 'ok' : 'no row';
+          try { rs.close(); } catch (eR) { /* ignore */ }
+        } catch (e) { r.runs = 'FAILED (' + ((e && e.message) || e) + ')'; }
+        finally { try { st.close(); } catch (eC2) { /* ignore */ } }
+      }
+      out.kinds[k] = r;
+    });
+    var limit = null;
+    Object.keys(out.kinds).forEach(function (k) {
+      var m = out.kinds[k].max;
+      if (m != null && (limit == null || m < limit)) limit = m;
+    });
+    out.limit = limit;
+    out.configured = ntqConfigured_().map(function (c) {
+      return { where: c.where, s: c.s, over: limit != null && c.s > limit };
+    });
+    var over = out.configured.filter(function (c) { return c.over; });
+    var p = out.kinds.plain, q = out.kinds.prepared;
+    var odd = [p, q].some(function (r) { return !r.monotonic || (r.runs && r.runs !== 'ok'); });
+    if (limit == null) {
+      out.result = 'INCONCLUSIVE (no timeout value was accepted: ' + (p.refusedMsg || q.refusedMsg || '?') + ')';
+    } else {
+      out.result = (odd ? 'CHECK' : 'OK') + ': setQueryTimeout accepts up to ' + p.max + ' s on a plain statement and '
+        + q.max + ' s on a prepared one'
+        + (p.minRefused != null ? ' (refused from ' + p.minRefused + ' s: ' + (p.refusedMsg || '?') + ')' : '')
+        + '; ' + over.length + ' configured timeout(s) over it run unbounded today'
+        + (odd ? ' -- read the per-value table: a refusal below an accepted value, or the limit did not run' : '');
+    }
+    Logger.log('[timeout-probe] ' + out.result);
+    ['plain', 'prepared'].forEach(function (k) {
+      var r = out.kinds[k];
+      Logger.log('[timeout-probe] ' + k + ': accepted ' + r.tried.filter(function (t) { return t.ok; }).map(function (t) { return t.s; }).join(', ')
+        + ' | refused ' + r.tried.filter(function (t) { return !t.ok; }).map(function (t) { return t.s; }).join(', ')
+        + ' | SELECT 1 at ' + r.max + ' s: ' + r.runs);
+    });
+    out.configured.forEach(function (c) {
+      Logger.log('[timeout-probe] ' + (c.over ? 'OVER  ' : 'ok    ') + c.s + ' s  ' + c.where);
+    });
+    return logStatusReturn_(out);
+  } catch (e) {
+    return logStatusReturn_({ result: 'FAILED (' + ((e && e.message) || e) + ')' });
+  } finally {
+    try { if (conn) conn.close(); } catch (eC) { /* ignore */ }
+  }
+}
+
 function getDashboardNeonConn_(opts) {
   var p = PropertiesService.getScriptProperties();
   var host = p.getProperty('NEON_HOST');
