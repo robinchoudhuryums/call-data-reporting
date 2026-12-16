@@ -1470,7 +1470,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   connection properties are unsupported: …"), so instead of bounding a hang
   they make EVERY connection fail instantly, in every project at once
   (incident: docs/known-issues.md). Bound STATEMENTS with
-  `stmt.setQueryTimeout(seconds)` instead -- the platform supports that.
+  `stmt.setQueryTimeout(seconds)` instead -- at most **30 s**: a larger value is
+  refused, which throws or, caught, leaves the statement unbounded (NTQ-2;
+  `neon-timeout-probe.test.js` fails on one).
   `cross-file-pins.test.js` pins their ABSENCE across all five builders and
   sweeps for unlisted `Jdbc.getConnection` callsites. **The hanging-connect
   problem is therefore still OPEN**: a connect that hangs can burn the

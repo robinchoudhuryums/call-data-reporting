@@ -15,7 +15,7 @@ const { loadGas } = require('../harness/loadGas');
 
 const h = loadGas({ project: 'cdr-report', files: ['dbHistorical.js'] });
 
-test('CR-6: every statement from getNeonConn() carries setQueryTimeout(240)', function () {
+test('CR-6: every statement from getNeonConn() carries setQueryTimeout(30) (NTQ-2: the platform maximum)', function () {
   const timeouts = [];
   const stmt = function () { return { setQueryTimeout: function (s) { timeouts.push(s); } }; };
   const raw = { prepareStatement: stmt, createStatement: stmt, setAutoCommit: function () {},
@@ -26,7 +26,7 @@ test('CR-6: every statement from getNeonConn() carries setQueryTimeout(240)', fu
   assert.ok(conn.__cdrTimed, 'the wrapper, not the raw connection');
   conn.prepareStatement('SELECT 1');
   conn.createStatement();
-  assert.deepEqual(timeouts, [240, 240]);
+  assert.deepEqual(timeouts, [30, 30]);
   conn.close();
   assert.equal(raw.closed, true, 'close reaches the real connection');
   // A driver without setQueryTimeout is not an error.

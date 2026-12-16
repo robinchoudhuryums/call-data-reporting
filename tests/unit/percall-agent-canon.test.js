@@ -156,7 +156,7 @@ test('PC-1 rewrite: PREVIEW changes nothing and lists only names that canonicali
     'exact and ambiguous names are not candidates');
   assert.deepEqual(Array.from(out.journeys).map(function (j) { return j.table + ':' + j.raw; }), ['inbound_calls:Roman Robin Paulose']);
   assert.equal(out.columns[0].rows, 3);
-  assert.ok(log.timeouts.length && log.timeouts.every(function (s) { return s === 120; }), 'every statement is bounded');
+  assert.ok(log.timeouts.length && log.timeouts.every(function (s) { return s === 30; }), 'every statement is bounded');
   assert.equal(log.closed, true);
 });
 

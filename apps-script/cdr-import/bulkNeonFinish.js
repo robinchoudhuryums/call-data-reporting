@@ -334,7 +334,7 @@ function clearEmptyDqeDateFromNeon() {
 
     conn.setAutoCommit(false);
     var st = conn.prepareStatement('DELETE FROM dqe_history WHERE call_date = ?::date');
-    st.setQueryTimeout(60);
+    st.setQueryTimeout(30);   // NTQ-2: the platform refuses more than 30
     st.setString(1, iso);
     var deleted = st.executeUpdate();
     st.close();

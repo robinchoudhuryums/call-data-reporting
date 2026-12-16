@@ -77,9 +77,16 @@ var NEON_CONN_DOWN_MEMO_ = null;   // null = not tripped; else { message }
 // (retention, Orphan Fix, the smoke probe, escTimed_'s 30 s) overrides it.
 // Forwards exactly the six methods the dashboard calls on a connection;
 // tests/unit/neon-conn-memo.test.js sweeps the code for any seventh.
-var NEON_QUERY_TIMEOUT_S_ = 120;
+// NTQ-2 (2026-12-16): Apps Script's JDBC refuses any setQueryTimeout over 30 s
+// ("Invalid argument", measured by probeNeonQueryTimeout), and the try/catch
+// below turned every larger value into NO bound at all. So the default is the
+// maximum, and a caller asking for more is clamped to it rather than dropped.
+// neon-timeout-probe.test.js fails on any timeout over 30 in the three projects.
+var NEON_QUERY_TIMEOUT_MAX_S_ = 30;
+var NEON_QUERY_TIMEOUT_S_ = 30;
 function neonTimedConn_(conn, seconds) {
   if (!conn || conn.__neonTimed) return conn;
+  seconds = Math.min(Number(seconds) || NEON_QUERY_TIMEOUT_S_, NEON_QUERY_TIMEOUT_MAX_S_);
   var bound = function (stmt) {
     try { if (stmt && typeof stmt.setQueryTimeout === 'function') stmt.setQueryTimeout(seconds); } catch (e) { /* best-effort */ }
     return stmt;
@@ -109,9 +116,9 @@ var NTQ_CANDIDATES_ = [5, 10, 20, 30, 45, 60, 90, 100, 110, 119, 120, 180, 240, 
 // live; the sibling-project values are copied here and pinned to their source
 // by neon-timeout-probe.test.js, so a change there fails until this list moves.
 var NTQ_SIBLING_TIMEOUTS_ = [
-  { where: 'cdr-report dbHistorical.js CDR_REPORT_QUERY_TIMEOUT_S_ (every getNeonConn() statement)', s: 240 },
-  { where: 'cdr-import inboundCalls.js BF_RING_QUERY_TIMEOUT_S_ (ring backfill)', s: 120 },
-  { where: 'cdr-import inboundCalls.js PCR_QUERY_TIMEOUT_S_ (per-call rewrite)', s: 120 },
+  { where: 'cdr-report dbHistorical.js CDR_REPORT_QUERY_TIMEOUT_S_ (every getNeonConn() statement)', s: 30 },
+  { where: 'cdr-import inboundCalls.js BF_RING_QUERY_TIMEOUT_S_ (ring backfill)', s: 30 },
+  { where: 'cdr-import inboundCalls.js PCR_QUERY_TIMEOUT_S_ (per-call rewrite)', s: 30 },
 ];
 
 /**

@@ -359,7 +359,7 @@ var NB_FILE_BUDGET_CHARS = 8 * 1024 * 1024;
 // already written are skipped. Months are taken NEWEST first, so a partial
 // seed protects the most recent history first.
 var NB_RUN_BUDGET_MS_ = 5 * 60 * 1000;
-var NB_QUERY_TIMEOUT_S_ = 240;   // DL-3: per statement, inside NB_RUN_BUDGET_MS_
+var NB_QUERY_TIMEOUT_S_ = 30;    // DL-3: per statement, inside NB_RUN_BUDGET_MS_ (NTQ-2: 30 is the platform maximum)
 
 // ENG-1: a closed month's file is final once written at least this many days
 // after the month closed -- covers the last day's next-morning ingest and a

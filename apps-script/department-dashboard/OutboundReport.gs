@@ -5504,7 +5504,7 @@ function probeOutboundCallMix() {
     ps.setString(k++, from); ps.setString(k++, to);
     if (agents.length) agents.forEach(function (a) { ps.setString(k++, a); });
     else { ps.setString(k++, from); ps.setString(k++, to); }
-    if (typeof ps.setQueryTimeout === 'function') ps.setQueryTimeout(120);
+    if (typeof ps.setQueryTimeout === 'function') ps.setQueryTimeout(30);   // NTQ-2: 120 was refused
     var rs = ps.executeQuery();
     var j = rs.next() ? rs.getString('j') : '[]';
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'outbound-mix');

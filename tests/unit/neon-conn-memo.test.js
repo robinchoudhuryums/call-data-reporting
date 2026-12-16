@@ -88,7 +88,7 @@ test('memo: success never trips it; unset NEON_HOST never trips it', function ()
 // DL-3 (broad-scan 2026-10-01): no dashboard Neon read bounded its statements,
 // so a lock wait ran to the execution ceiling, whose kill skips the sheet
 // fallback. The factory now hands back a wrapper that bounds every statement.
-test('DL-3: every statement from getDashboardNeonConn_ carries setQueryTimeout (default 120 s, override per caller)', function () {
+test('DL-3: every statement from getDashboardNeonConn_ carries setQueryTimeout (default 30 s, the platform maximum since NTQ-2; a larger override is clamped)', function () {
   const timeouts = [];
   const stmt = function () { return { setQueryTimeout: function (s) { timeouts.push(s); } }; };
   const raw = { prepareStatement: stmt, createStatement: stmt, setAutoCommit: function () {},
@@ -100,11 +100,13 @@ test('DL-3: every statement from getDashboardNeonConn_ carries setQueryTimeout (
   assert.ok(conn.__neonTimed, 'the wrapper, not the raw connection');
   conn.prepareStatement('SELECT 1');
   conn.createStatement();
-  assert.deepEqual(timeouts, [120, 120]);
+  assert.deepEqual(timeouts, [30, 30]);
   conn.close();
   assert.equal(raw.closed, true, 'close reaches the real connection');
+  h.call('getDashboardNeonConn_', { queryTimeoutS: 20 }).createStatement();
+  assert.equal(timeouts[2], 20);
   h.call('getDashboardNeonConn_', { queryTimeoutS: 240 }).createStatement();
-  assert.equal(timeouts[2], 240);
+  assert.equal(timeouts[3], 30, 'NTQ-2: clamped to the 30 s ceiling, never dropped');
   // A driver without setQueryTimeout (older shims) is not an error.
   h.ctx.Jdbc = { getConnection: function () { return { prepareStatement: function () { return {}; }, close: function () {} }; } };
   assert.doesNotThrow(function () { h.call('getDashboardNeonConn_').prepareStatement('x'); });
@@ -125,5 +127,5 @@ test('DL-3: the wrapper forwards every method the dashboard calls on a connectio
   assert.deepEqual(unforwarded, [], 'add these to neonTimedConn_ (NeonRead.gs): '
     + unforwarded.map(function (k) { return k + ' (' + used[k] + ')'; }).join(', '));
   const src = fs.readFileSync(path.join(dash, 'NeonBackup.gs'), 'utf8');
-  assert.match(src, /getDashboardNeonConn_\(\{ queryTimeoutS: NB_QUERY_TIMEOUT_S_ \}\)/, 'the backup asks for its longer bound');
+  assert.match(src, /getDashboardNeonConn_\(\{ queryTimeoutS: NB_QUERY_TIMEOUT_S_ \}\)/, 'the backup passes its own bound');
 });

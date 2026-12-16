@@ -5071,5 +5071,13 @@ When something looks wrong, before assuming a code bug, check:
     `neon-timeout-probe.test.js`). Run it once from the editor and send the
     first log line: `OK` / `CHECK` (a refusal below an accepted value, or the
     limit did not run -- read the per-value lines) / `INCONCLUSIVE` / `FAILED`.
-    Nothing is changed by it; lowering the OVER values to the measured limit
-    is the follow-up.
+    Nothing is changed by it.
+    **Result (2026-12-16): the limit is 30 s**, plain and prepared alike
+    (31 s refused). NTQ-2 then set every timeout in the three projects to at
+    most 30 and made both wrappers CLAMP a larger request; four calls that
+    asked for more WITHOUT a try/catch had been failing on every run -- NC-1's
+    delete (#56), the Outlier Fix Neon rename mirror, the duplicate merge's
+    Neon clean-up (cdr-report) and `probeOutboundCallMix` (#79). After pushing
+    all three projects, re-run the probe: it should list 0 OVER. A batch
+    statement that now times out at 30 s shows on the Health page as that
+    job's failure; there is no longer bound to raise it to.

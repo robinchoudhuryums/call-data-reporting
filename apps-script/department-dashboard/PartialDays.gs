@@ -430,7 +430,7 @@ function pdFetchAgentDaySpans_(names, from, to) {
       +   "max(" + pdSecSql_('call_start') + " + COALESCE(ring_seconds, 0) + COALESCE(talk_seconds, 0)), count(*)::int "
       + "FROM outbound_calls WHERE call_date BETWEEN ?::date AND ?::date AND call_start ~ " + clock + " "
       +   "AND agent_name IN (SELECT json_array_elements_text(?::json)) GROUP BY 1, 2) u");
-    try { if (typeof st.setQueryTimeout === 'function') st.setQueryTimeout(90); } catch (te) { /* best-effort */ }
+    try { if (typeof st.setQueryTimeout === 'function') st.setQueryTimeout(30); } catch (te) { /* best-effort */ }
     st.setString(1, from); st.setString(2, to); st.setString(3, namesJson);
     st.setString(4, from); st.setString(5, to); st.setString(6, namesJson);
     const rs = st.executeQuery();
@@ -448,7 +448,7 @@ function pdFetchAgentDaySpans_(names, from, to) {
         +   "max(" + pdSecSql_('call_start') + " + COALESCE(ring_sec, 0) + COALESCE(talk_sec, 0)) AS e0, count(*)::int AS n "
         + "FROM direct_calls WHERE call_date BETWEEN ?::date AND ?::date AND call_start ~ " + clock + " "
         +   "AND agent_name IN (SELECT json_array_elements_text(?::json)) GROUP BY 1, 2) u");
-      try { if (typeof sd.setQueryTimeout === 'function') sd.setQueryTimeout(60); } catch (te2) { /* best-effort */ }
+      try { if (typeof sd.setQueryTimeout === 'function') sd.setQueryTimeout(30); } catch (te2) { /* best-effort */ }
       sd.setString(1, from); sd.setString(2, to); sd.setString(3, namesJson);
       const rd = sd.executeQuery();
       const dj = rd.next() ? rd.getString('j') : '[]';
