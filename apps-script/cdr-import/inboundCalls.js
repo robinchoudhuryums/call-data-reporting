@@ -744,10 +744,21 @@ function buildInboundCallRecords_(rawRows, opts) {
     }
 
     // Dial-in (DID / marketing line) -- first non-N/A on an incoming leg.
+    // DID-5 (owner 2026-12-16): on a call an employee placed and then handed
+    // to a colleague, 8x8 writes the OUTSIDE party's own number in col Q of
+    // the hand-over leg -- a caller's number, never a company line (INV-62),
+    // so a col Q equal to any leg's caller is skipped, as is one under 10
+    // digits (an extension). Same rule as dcDialInAnnotate_.
     var dialIn = null;
+    var icCallers = {};
+    legs.forEach(function (l) {
+      var cd = icDigits_(l[IC_COL.CALLER]);
+      if (cd.length >= 10) icCallers[cd.slice(-10)] = true;
+    });
     for (var q = 0; q < incoming.length; q++) {
       var di = icDigits_(incoming[q][IC_COL.DIAL_IN]);
-      if (di) { dialIn = di; break; }
+      if (di.length < 10 || icCallers[di.slice(-10)]) continue;
+      dialIn = di; break;
     }
 
     // R5 (owner): first PERSON the call rang -- the callee of the first

@@ -969,6 +969,13 @@ in the response.
 > menu step in 120 days). The sheet fallback has no per-call rows, so the
 > split is absent there; dates before DID-1 read as "before the split".
 >
+> **A hand-over's col Q is the outside party's number (DID-5, Operator State
+> #104).** On a call an employee placed and handed to a colleague, 8x8 writes
+> the hand-over leg with the outside party as caller and their own number in
+> col Q. Both captures skip a col Q equal to any leg's caller, or under 10
+> digits, so it never becomes `dial_in` / `dial_in_number` (INV-62), and
+> `dcDialInAnnotate_` reads the call as via=`colleague`.
+>
 > **Who a busy miss was with (ADT-2, Operator State #90).** Each occupied
 > interval the busy test reads carries a `dcBusyWithLabel_` label from the
 > agent's side of that call -- a colleague's roster name, "a queue call", "an

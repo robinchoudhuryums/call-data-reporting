@@ -2228,7 +2228,7 @@ function dcDialInAnnotate_(rows, events, maps, resolveLeg) {
   let width = 0;
   for (let i = 0; i < Math.min(rows.length, 50); i++) width = Math.max(width, (rows[i] || []).length);
   if (width <= DC_DIAL_COL_.DEPARTMENTS) return out;
-  const C = { CALL_ID: 0, START: 2, CALLEE: 10, CALLEE_NAME: 11, CTX: 13, PARENT: 14 };
+  const C = { CALL_ID: 0, START: 2, CALLER: 8, CALLEE: 10, CALLEE_NAME: 11, CTX: 13, PARENT: 14 };
   const realParent = function (p) { p = dcClean_(p); return (p && p.toUpperCase() !== 'N/A') ? p : ''; };
   const byRoot = {};
   for (let i = 1; i < rows.length; i++) {
@@ -2244,8 +2244,25 @@ function dcDialInAnnotate_(rows, events, maps, resolveLeg) {
     const legs = (byRoot[ev.callId] || []).slice().sort(function (a, b) {
       return (dcStartSec_(a[C.START]) || 0) - (dcStartSec_(b[C.START]) || 0);
     });
+    // DID-5 (owner 2026-12-16, call 1796368772296): when an employee CALLS an
+    // outside party and hands them to a colleague, 8x8 writes the transfer
+    // leg with the outside party as CALLER and that party's OWN number in
+    // col Q. That is not a company line, so it never becomes dial_in (it is a
+    // caller's number -- INV-62), and the call reached the agent through a
+    // colleague. A col Q under 10 digits is an extension, never a line.
+    const outsideCallers = {};
+    legs.forEach(function (l) {
+      const cd = String(l[C.CALLER] == null ? '' : l[C.CALLER]).replace(/\D/g, '');
+      if (cd.length >= 10) outsideCallers[cd.slice(-10)] = true;
+    });
     let dialIn = '';
-    for (let j = 0; j < legs.length && !dialIn; j++) dialIn = String(legs[j][DC_DIAL_COL_.DIAL_IN] == null ? '' : legs[j][DC_DIAL_COL_.DIAL_IN]).replace(/\D/g, '');
+    let handOver = false;
+    for (let j = 0; j < legs.length; j++) {
+      const q = String(legs[j][DC_DIAL_COL_.DIAL_IN] == null ? '' : legs[j][DC_DIAL_COL_.DIAL_IN]).replace(/\D/g, '');
+      if (q.length < 10) continue;
+      if (outsideCallers[q.slice(-10)]) { handOver = true; continue; }
+      if (!dialIn) dialIn = q;
+    }
     // The agent's first leg: its callee resolves to them (the build's own rule).
     let mine = -1;
     for (let j = 0; j < legs.length; j++) {
@@ -2266,6 +2283,7 @@ function dcDialInAnnotate_(rows, events, maps, resolveLeg) {
       if (r3.agent && r3.agent.name !== ev.agent) { how = 'colleague'; break; }
       if (!dept || dept.toUpperCase() === 'N/A') { how = 'menu'; break; }
     }
+    if (handOver) how = 'colleague';
     out[ev.callId + '|' + ev.agent] = { dialIn: dialIn, via: how };
   });
   return out;
@@ -2281,6 +2299,124 @@ function dcDialInForDay_(rows, maps) {
     const a = ann[ev.callId + '|' + ev.agent] || { dialIn: '', via: 'straight' };
     out.push({ callId: ev.callId, agent: ev.agent, dept: ev.dept, dialIn: a.dialIn, how: a.via, inWindow: ev.inWindow, outcome: ev.outcome });
   });
+  return out;
+}
+
+// ── DID-5 (owner 2026-12-16): repair rows stored before the capture fix ──────
+// Before DID-5 a call an employee placed and then handed to a colleague was
+// stored with the OUTSIDE party's own number as its dial-in (8x8 writes it in
+// col Q of the hand-over leg) -- a caller's number kept in plain text, and a
+// "direct line" call that was really a colleague's hand-over. The stored
+// party hash proves it without ever reading a number back: a row whose
+// dial-in hashes (as '+<digits>' or '+1<digits>', the capture's own forms) to
+// its own caller hash is one of these. The repair:
+//   direct_calls  -- via = 'colleague', dial_in = NULL (outside inbound rows);
+//   inbound_calls -- dial_in_number = NULL;
+// and, on both, a dial-in under 10 digits (an extension) becomes NULL.
+// updated_at is bumped so the cdr-report export tabs re-read the dates.
+// Idempotent (a repaired row no longer matches); nothing is logged but counts.
+var DC_HANDOVER_TIMEOUT_S_ = 30;   // NTQ-2: the platform maximum
+var DC_HANDOVER_CHUNK_ = 300;
+var DC_HANDOVER_TARGETS_ = [
+  { table: 'direct_calls', dial: 'dial_in', hash: 'other_hash', scope: "direction = 'in' AND side = 'ext'",
+    fix: "via = 'colleague', dial_in = NULL" },
+  { table: 'inbound_calls', dial: 'dial_in_number', hash: 'caller_hash', scope: 'TRUE',
+    fix: 'dial_in_number = NULL' },
+];
+
+/** EDITOR-RUN, read-only: how many stored rows repairDialInHandOvers() would change. */
+function previewDialInHandOvers() { return dcDialInHandOvers_(false); }
+/** EDITOR-RUN: clear caller numbers stored as dial-ins (preview first; Neon backup recommended). */
+function repairDialInHandOvers() { return dcDialInHandOvers_(true); }
+
+/**
+ * PURE. The (dial-in, hash, hash) triples to test one table's distinct stored
+ * dial-ins against: both '+<digits>' and, for 10 digits, '+1<digits>'. A value
+ * under 10 digits is an extension (the short repair handles it), never hashed.
+ */
+function dcHandOverTriples_(dialIns, hashFn) {
+  const out = [];
+  (dialIns || []).forEach(function (d) {
+    const digits = String(d == null ? '' : d).replace(/\D/g, '');
+    if (digits.length < 10 || digits !== String(d)) return;
+    const h1 = hashFn('+' + digits);
+    const h2 = digits.length === 10 ? hashFn('+1' + digits) : '';
+    if (h1) out.push([digits, h1, h2 || '']);
+  });
+  return out;
+}
+
+function dcDialInHandOvers_(apply) {
+  const label = apply ? 'repairDialInHandOvers' : 'previewDialInHandOvers';
+  let secret = null;
+  try { secret = PropertiesService.getScriptProperties().getProperty('HMAC_SECRET'); } catch (e) { secret = null; }
+  if (!secret) throw new Error(label + ': HMAC_SECRET is not set in this project, so stored hashes cannot be matched.');
+  const conn = getReachableNeonConn_();
+  if (!conn) throw new Error(label + ': Neon unreachable (NEON_* Script Properties set?).');
+  const t0 = Date.now(), budget = 4.5 * 60 * 1000;
+  const out = { apply: !!apply, tables: [], stoppedAtBudget: false };
+  const prep = function (sql, binds) {
+    const st = conn.prepareStatement(sql);
+    try { st.setQueryTimeout(DC_HANDOVER_TIMEOUT_S_); } catch (e) { /* best-effort */ }
+    (binds || []).forEach(function (b, i) { st.setString(i + 1, b); });
+    return st;
+  };
+  const count = function (sql, binds) {
+    const st = prep(sql, binds), rs = st.executeQuery();
+    const n = rs.next() ? Number(rs.getString(1)) || 0 : 0;
+    rs.close(); st.close();
+    return n;
+  };
+  // One statement over the rows of `table t` matching `where` against the VALUES list.
+  const run = function (tg, vsql, where, binds) {
+    if (!apply) return count('SELECT count(*)::text FROM ' + tg.table + ' t, ' + vsql + ' WHERE ' + where, binds);
+    const st = prep('UPDATE ' + tg.table + ' t SET ' + tg.fix + ', updated_at = now() FROM ' + vsql + ' WHERE ' + where, binds);
+    const n = st.executeUpdate(); st.close();
+    return n;
+  };
+  try {
+    conn.setAutoCommit(true);   // each statement stands alone: an interrupted run keeps what it did
+    for (let ti = 0; ti < DC_HANDOVER_TARGETS_.length; ti++) {
+      const tg = DC_HANDOVER_TARGETS_[ti];
+      const res = { table: tg.table, handOvers: 0, shortDialIns: 0, distinctChecked: 0 };
+      out.tables.push(res);
+      const st = prep('SELECT DISTINCT ' + tg.dial + ' FROM ' + tg.table + ' WHERE ' + tg.dial + ' IS NOT NULL AND '
+        + tg.hash + ' IS NOT NULL AND ' + tg.scope);
+      const rs = st.executeQuery();
+      const vals = [];
+      let bytes = 0;
+      while (rs.next()) { const v = rs.getString(1); if (v) { vals.push(v); bytes += v.length; } }
+      rs.close(); st.close();
+      if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(bytes, 'repair:handover-dialin');   // EG-1
+      const triples = dcHandOverTriples_(vals, function (x) { return cdrHashPhone_(x, secret); });
+      res.distinctChecked = triples.length;
+      for (let i = 0; i < triples.length; i += DC_HANDOVER_CHUNK_) {
+        if (Date.now() - t0 > budget) { out.stoppedAtBudget = true; break; }
+        const chunk = triples.slice(i, i + DC_HANDOVER_CHUNK_);
+        const vsql = '(VALUES ' + chunk.map(function () { return '(?, ?, ?)'; }).join(', ') + ') v(d, h1, h2)';
+        const binds = [];
+        chunk.forEach(function (t) { binds.push(t[0], t[1], t[2]); });
+        const match = 't.' + tg.dial + ' = v.d AND t.' + tg.hash + ' IN (v.h1, v.h2) AND ' + tg.scope.replace(/\b(direction|side)\b/g, 't.$1');
+        res.handOvers += run(tg, vsql, match, binds);
+      }
+      if (out.stoppedAtBudget) break;
+      const shortWhere = 't.' + tg.dial + ' IS NOT NULL AND length(t.' + tg.dial + ') < 10';
+      if (apply) {
+        const su = prep('UPDATE ' + tg.table + ' t SET ' + tg.dial + ' = NULL, updated_at = now() WHERE ' + shortWhere);
+        res.shortDialIns = su.executeUpdate(); su.close();
+      } else {
+        res.shortDialIns = count('SELECT count(*)::text FROM ' + tg.table + ' t WHERE ' + shortWhere);
+      }
+    }
+  } finally {
+    try { conn.close(); } catch (ce) {}
+  }
+  out.tables.forEach(function (r) {
+    dcLog_('[%s] %s: %s row(s) %s a caller\'s own number as the dial-in (hand-overs); %s row(s) %s an extension-length dial-in. %s distinct dial-in value(s) checked.',
+      label, r.table, r.handOvers, apply ? 'cleared of' : 'hold', r.shortDialIns, apply ? 'cleared of' : 'hold', r.distinctChecked);
+  });
+  if (out.stoppedAtBudget) dcLog_('[%s] stopped at the time budget -- run it again to continue (it picks up what is left).', label);
+  else if (!apply) dcLog_('[%s] nothing was changed. Take a Neon backup (dashboard: Admin -> Health -> Back up now), then run repairDialInHandOvers().', label);
   return out;
 }
 

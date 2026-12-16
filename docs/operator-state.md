@@ -5081,3 +5081,34 @@ When something looks wrong, before assuming a code bug, check:
     all three projects, re-run the probe: it should list 0 OVER. A batch
     statement that now times out at 30 s shows on the Health page as that
     job's failure; there is no longer bound to raise it to.
+
+104. **A caller's own number stored as the "number dialed in" -- the
+    hand-over repair (DID-5, owner 2026-12-16; cdr-import, editor-run).** When
+    an employee CALLS an outside party and hands them to a colleague, 8x8 writes
+    the hand-over leg with the outside party as caller and that party's OWN
+    number in col Q (Dial-In Number). Until DID-5 both captures took it as the
+    company line dialed: `direct_calls` stored it as `dial_in` with
+    via=`straight` (so the Direct report counted a colleague's hand-over as
+    "their direct line", and `probeDirectLineNumbers`, #101, listed the outside
+    number as one of the person's lines), and `inbound_calls` stored it as
+    `dial_in_number` -- either way a caller's number in plain text, which
+    INV-62 forbids. The capture now skips a col Q equal to any leg's caller (and
+    one under 10 digits, an extension) and reads such a call as
+    via=`colleague`. **Steps after pushing cdr-import:** (1) run
+    `previewDialInHandOvers()` -- read-only; it logs, per table, how many rows
+    hold a caller's number as the dial-in and how many an extension-length one
+    (counts only, never a number); (2) take a Neon backup (dashboard: Admin ->
+    Health -> Back up now, #28); (3) run `repairDialInHandOvers()` -- on
+    `direct_calls` it sets via=`colleague` and clears `dial_in`, on
+    `inbound_calls` it clears `dial_in_number`; extension-length values are
+    cleared on both. It proves each row by its OWN stored party hash (the
+    dial-in hashed as `+<digits>` and `+1<digits>` must equal `other_hash` /
+    `caller_hash`), never by reading a number back; idempotent, and it says so
+    if it stops at the time budget (run it again). It bumps `updated_at`, so
+    the cdr-report Inbound Calls tab picks the dates up on its next export
+    (#49) -- until then that tab still shows the old value; (4) re-run
+    `probeDirectLineNumbers` (#101): the single-call odd numbers should be gone.
+    Re-imports (#56) and `rebuildDirectCallHeldDates()` (#90) write the fixed
+    reading on their own. **Still open:** the inbound capture records such a
+    hand-over as an inbound call at all (it has an Incoming leg); whether it
+    should is a separate question for the owner.
