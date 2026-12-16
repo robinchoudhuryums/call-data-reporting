@@ -630,3 +630,123 @@ test('BO-1: a table the previous run did not reach is backed up FIRST on the nex
   try { runAt('2026-09-26'); } finally { h.ctx.nbMinMonth_ = realMin; }
   assert.deepEqual(seen, ['direct_calls', 'escalation_activity', 'inbound_calls', 'outbound_calls'], 'pre-BO-1 direct_calls was always the last table: ' + seen.join(', '));
 });
+
+// RO-1 (owner 2026-12-16): the Sheets workbook filled up ("The document cannot
+// be modified. Perhaps it has grown too large?") and every table FAILED, run
+// after run, with Drive blocked by policy. A full workbook now rolls over to a
+// new one and stays READABLE as an archive layer.
+test('RO-1: nbSheetsFullError_ knows the full-workbook errors and nothing else', function () {
+  assert.equal(h.call('nbSheetsFullError_', new Error('The document cannot be modified. Perhaps it has grown too large?')), true);
+  assert.equal(h.call('nbSheetsFullError_', new Error('This action would increase the number of cells in the workbook above the limit of 10000000 cells.')), true);
+  assert.equal(h.call('nbSheetsFullError_', new Error('Service Spreadsheets timed out while accessing document')), false);
+  assert.equal(h.call('nbSheetsFullError_', new Error('You do not have permission to access the requested document.')), false);
+});
+
+test('RO-1: a full workbook rolls over -- archived months are skipped not re-fetched, shadowed on rewrite, and still restorable', function () {
+  installSheets();
+  h.state.props.NEON_BACKUP_KEEP = '1';
+  inbound = days('2026-08-01', '2026-09-25');
+  assert.match(runAt('2026-09-26'), /^ok \| store sheets/);
+  const book0 = backupBook();
+  assert.ok(book0.getSheetByName('inbound_calls-2026-08.jsonl') && book0.getSheetByName('inbound_calls-2026-09.jsonl'));
+  assert.ok(book0.getSheetByName('escalations-2026-09-26.jsonl'));
+
+  // The workbook fills up: Sheets refuses every new tab from now on.
+  book0.insertSheet = function () { throw new Error('The document cannot be modified. Perhaps it has grown too large?'); };
+  inbound = days('2026-08-01', '2026-10-16');
+  fetches = [];
+  const r = runAt('2026-10-17');
+  assert.match(r, /^ok \| store sheets/, r);
+  assert.match(r, /rollover: workbook fake-ss-1 was full \(The document cannot be modified/);
+  assert.equal(h.state.createdSpreadsheets.length, 2);
+  const book1 = h.state.createdSpreadsheets[1];
+  assert.equal(h.state.props.NEON_BACKUP_SS_ID, book1.getId(), 'the new workbook is the store now');
+  assert.equal(h.state.props.NEON_BACKUP_SS_ARCHIVE, 'fake-ss-1', 'the full one is kept, newest first');
+
+  // August was final in the archive: skipped, never fetched again.
+  assert.match(r, /inbound_calls ok \(2 month file\(s\) written, 1 closed skipped\)/, r);
+  assert.ok(!fetches.some(function (w) { return String(w[0]).slice(0, 7) === '2026-08'; }), 'August was not re-read from Neon');
+  assert.ok(book0.getSheetByName('inbound_calls-2026-08.jsonl'), 'the archive keeps it');
+  assert.ok(!book1.getSheetByName('inbound_calls-2026-08.jsonl'));
+  // September (written in-month) was rewritten into the new workbook; the
+  // archive's stale copy is gone, so a restore can never mix the two.
+  assert.ok(book1.getSheetByName('inbound_calls-2026-09.jsonl') && book1.getSheetByName('inbound_calls-2026-10.jsonl'));
+  assert.ok(!book0.getSheetByName('inbound_calls-2026-09.jsonl'));
+  // The snapshot trim (KEEP=1) tombstones the archive's old snapshot.
+  const store = h.call('nbStore_', { noCreate: true }).folder;
+  const names = [];
+  const it = store.getFiles();
+  while (it.hasNext()) names.push(it.next().getName());
+  assert.deepEqual(names.filter(function (n) { return /^escalations-/.test(n); }), ['escalations-2026-10-17.jsonl']);
+  assert.ok(names.indexOf('inbound_calls-2026-08.jsonl') >= 0, 'the archived month is part of the store');
+
+  // Restore reads the archived month through the same store.
+  h.ctx.assertAdmin_ = function () {};
+  h.state.props.NEON_RESTORE_FILE = 'inbound_calls-2026-08';
+  const prev = h.call('restoreNeonBackupFile');
+  assert.equal(prev.rows, 31);
+  assert.deepEqual(Array.from(prev.files), ['inbound_calls-2026-08.jsonl']);
+
+  // A tombstone hides an archived file even when Sheets refuses to delete
+  // the archive's tab -- and the store reports the stale tab.
+  const realDelete = book0.deleteSheet;
+  book0.deleteSheet = function () { throw new Error('The document cannot be modified. Perhaps it has grown too large?'); };
+  const st2 = h.call('nbStore_', { noCreate: true }).folder;
+  st2.getFilesByName('inbound_calls-2026-08.jsonl').next().setTrashed(true);
+  assert.ok(book0.getSheetByName('inbound_calls-2026-08.jsonl'), 'the archive tab could not be deleted');
+  assert.equal(st2.getFilesByName('inbound_calls-2026-08.jsonl').hasNext(), false, 'yet the store no longer shows it');
+  assert.deepEqual(Array.from(st2.staleArchive()), ['inbound_calls-2026-08.jsonl']);
+  assert.equal(h.call('nbStore_', { noCreate: true }).folder.getFilesByName('inbound_calls-2026-08.jsonl').hasNext(), false,
+    'the tombstone is stored in the active workbook, so the next run sees it too');
+  book0.deleteSheet = realDelete;
+
+  // Next run: no second rollover, the new workbook takes the writes.
+  inbound = days('2026-08-01', '2026-10-23');
+  const r3 = runAt('2026-10-24');
+  assert.match(r3, /^ok \| store sheets/);
+  assert.doesNotMatch(r3, /rollover/);
+  assert.equal(h.state.createdSpreadsheets.length, 2);
+});
+
+test('RO-1: an archived workbook that cannot be opened FAILS the run -- its history is never silently left out', function () {
+  installSheets();
+  inbound = days('2026-09-01', '2026-09-03');
+  runAt('2026-09-26');
+  h.state.props.NEON_BACKUP_SS_ARCHIVE = 'gone-archive';
+  h.state.strictOpenById = true;
+  try {
+    const r = runAt('2026-10-03');
+    assert.match(r, /^FAILED: the archived backup workbook gone-archive \(NEON_BACKUP_SS_ARCHIVE\) could not be opened/);
+  } finally { h.state.strictOpenById = false; }
+});
+
+test('RO-1: a write error that is NOT a full workbook never rolls over', function () {
+  installSheets();
+  inbound = days('2026-09-01', '2026-09-03');
+  runAt('2026-09-26');
+  backupBook().insertSheet = function () { throw new Error('Service Spreadsheets timed out while accessing document'); };
+  const r = runAt('2026-10-03');
+  assert.match(r, /^FAILED \|/);
+  assert.doesNotMatch(r, /rollover/);
+  assert.equal(h.state.createdSpreadsheets.length, 1);
+  assert.equal(h.state.props.NEON_BACKUP_SS_ARCHIVE, undefined);
+});
+
+test('RO-1: a scrub that cannot delete an archived copy says so -- the deleted rows are not silently kept', function () {
+  installSheets();
+  inbound = days('2026-09-01', '2026-09-03');
+  runAt('2026-09-26');
+  const book0 = backupBook();
+  h.call('nbStore_').folder.createFile('escalation_activity-2026-08.jsonl', '{"escalation_id":"E1"}\n{"escalation_id":"E2"}');
+  const full = function () { throw new Error('The document cannot be modified. Perhaps it has grown too large?'); };
+  const realInsert = book0.insertSheet, realDelete = book0.deleteSheet;
+  book0.insertSheet = full; book0.deleteSheet = full;
+  let res;
+  try { res = h.call('nbScrubIds_', ['E1'], '2026-10-17'); }
+  finally { book0.insertSheet = realInsert; book0.deleteSheet = realDelete; }
+  assert.equal(res.ok, false);
+  assert.match(res.errors.join(' | '), /sheets: deleted rows remain in an archived workbook \(Sheets refused to delete its tab\): escalation_activity-2026-08\.jsonl/);
+  const f = h.call('nbStore_', { noCreate: true }).folder.getFilesByName('escalation_activity-2026-08.jsonl').next();
+  assert.equal(f.getBlob().getDataAsString(), '{"escalation_id":"E2"}', 'the store itself reads the scrubbed copy');
+  assert.equal(h.state.props.NEON_BACKUP_SS_ARCHIVE, book0.getId(), 'the scrub rolled over too');
+});

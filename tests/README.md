@@ -431,7 +431,9 @@ tests/
                               per-call steps HELD -- PARTIAL, not ok --
                               without a clean backup in 15 days, unless
                               NEON_RETENTION_WITHOUT_BACKUP=true),
-                              neon-backup (BO-1: a table the previous run
+                              neon-backup (RO-1: a full Sheets workbook rolls
+                              over to a new one and stays readable as an
+                              archive; BO-1: a table the previous run
                               did not reach goes first; ENG-1: the closed-month rule,
                               driven through the REAL runNeonBackup_ over
                               an in-memory Drive -- a month is rewritten
