@@ -311,11 +311,17 @@ function runNeonBackup_() {
       }
     }
 
+    // RO-1: say once that the workbook filled and a new one took over.
+    var ro = (typeof folder.rolledOver === 'function') ? folder.rolledOver() : null;
+    if (ro) {
+      outcomes.push('rollover: workbook ' + ro.oldId + ' was full (' + ro.cause + ') -- new workbook ' + ro.newId
+        + ' started, the full one kept read-only as archive 1 of ' + ro.archives + ' (' + NB_SHEETS_ARCHIVE_PROP_ + ')');
+    }
     if (store.label === 'sheets' && typeof folder.cellsUsedPct === 'function') {
       var pct = folder.cellsUsedPct();
       if (pct >= NB_SHEETS_WARN_PCT_) {
         outcomes.push('WARNING backup workbook at ' + pct + '% of the 10M-cell cap -- '
-          + 'lower NEON_BACKUP_KEEP or start a new workbook (clear NEON_BACKUP_SS_ID)');
+          + 'lower NEON_BACKUP_KEEP; a full workbook rolls over to a new one by itself (RO-1)');
       }
     }
 
@@ -776,7 +782,137 @@ function nbSheetsFolder_() {
     ss = SpreadsheetApp.create(NB_SHEETS_WORKBOOK_NAME_);
     props.setProperty('NEON_BACKUP_SS_ID', ss.getId());
   }
-  return nbSheetsFolderFor_(ss);
+  return nbSheetsChainFor_(ss, nbSheetsArchiveIds_(props, ss.getId()), props);
+}
+
+// ── RO-1 (owner 2026-12-16): a full workbook rolls over to a new one ────
+//
+// A live run failed on every table with "The document cannot be modified.
+// Perhaps it has grown too large?" -- the workbook had reached a Google size
+// limit while its ALLOCATED-cell count was still under the 80% warning (each
+// backup cell holds up to 45,000 characters, so the size limit comes first).
+// The Workspace policy blocks Drive, so there was nowhere else to write.
+//
+// Now a write that fails that way starts a NEW workbook ("Dashboard Neon
+// Backups 2", ...) and becomes its retry target. The full one is never
+// written again: its id moves to NEON_BACKUP_SS_ARCHIVE (newest first) and it
+// stays READABLE, as one layer of the store. A file name resolves to the
+// NEWEST layer whose _index names it -- so a closed month already in an
+// archive is skipped, not re-fetched (its journeys may be pruned from Neon),
+// and restore reads it. Rewriting or trashing a name that lives in an archive
+// writes the new copy (or a tombstone, written time -1) to the active
+// workbook, which shadows the archive's; the archive's stale tab is deleted
+// when Sheets allows it. An archive that cannot be opened FAILS the run (the
+// BU-1 rule: hidden history would be re-fetched or left out of a restore).
+var NB_SHEETS_ARCHIVE_PROP_ = 'NEON_BACKUP_SS_ARCHIVE';
+
+/** Archive workbook ids, newest first, never the active one. */
+function nbSheetsArchiveIds_(props, activeId) {
+  var raw = '';
+  try { raw = String(props.getProperty(NB_SHEETS_ARCHIVE_PROP_) || ''); } catch (e) { raw = ''; }
+  var seen = {};
+  return raw.split(',').map(function (x) { return x.trim(); }).filter(function (x) {
+    if (!x || x === activeId || seen[x]) return false;
+    seen[x] = true;
+    return true;
+  });
+}
+
+/** PURE. Is this write error the workbook being full (size or cell cap)? */
+function nbSheetsFullError_(e) {
+  var m = String(e && e.message ? e.message : e);
+  return /cannot be modified|grown too large|too large|above the limit of 10,?000,?000 cells/i.test(m);
+}
+
+/**
+ * The layered Sheets store: the active workbook plus its read-only archives,
+ * behind the same Drive-folder interface (plus rolledOver() / staleArchive()).
+ */
+function nbSheetsChainFor_(activeSs, archiveIds, props) {
+  var archives = archiveIds.map(function (id) {
+    var ss;
+    try { ss = SpreadsheetApp.openById(id); }
+    catch (e) {
+      throw new Error('the archived backup workbook ' + id + ' (' + NB_SHEETS_ARCHIVE_PROP_ + ') could not be opened ('
+        + (e && e.message ? e.message : e) + '). Its months would be fetched again or left out of a restore -- '
+        + 'run the backup as its owner, or remove the id from ' + NB_SHEETS_ARCHIVE_PROP_ + ' if it was deleted on purpose.');
+    }
+    return { id: id, f: nbSheetsFolderFor_(ss, { tombstones: true }) };
+  });
+  var active = { ss: activeSs, f: nbSheetsFolderFor_(activeSs, { tombstones: archives.length > 0 }) };
+  var rolled = null;
+  var stale = [];
+  var layers = function () { return [active.f].concat(archives.map(function (a) { return a.f; })); };
+  var resolve = function (n) {
+    var ls = layers();
+    for (var i = 0; i < ls.length; i++) {
+      var e = ls[i]._entry(n);
+      if (e === undefined) continue;
+      if (e < 0) return null;                 // a tombstone hides every older copy
+      if (ls[i]._hasTab(n)) return ls[i];
+    }
+    return null;
+  };
+  var rollover = function (cause) {
+    var oldId = active.ss.getId();
+    var ss2 = SpreadsheetApp.create(NB_SHEETS_WORKBOOK_NAME_ + ' ' + (archives.length + 2));
+    // Archive list first: a stop between the two writes leaves the old id in
+    // both, which nbSheetsArchiveIds_ reads as active -- never an orphan.
+    props.setProperty(NB_SHEETS_ARCHIVE_PROP_, [oldId].concat(archives.map(function (a) { return a.id; })).join(','));
+    props.setProperty('NEON_BACKUP_SS_ID', ss2.getId());
+    archives.unshift({ id: oldId, f: active.f });
+    active = { ss: ss2, f: nbSheetsFolderFor_(ss2, { tombstones: true }) };
+    rolled = { oldId: oldId, newId: ss2.getId(), archives: archives.length,
+               cause: String(cause && cause.message ? cause.message : cause).slice(0, 120) };
+    Logger.log('[RO-1] backup workbook ' + oldId + ' is full (' + rolled.cause + ') -- writing to new workbook ' + rolled.newId);
+  };
+  var write = function (n, c) {
+    try { active.f._write(n, c); }
+    catch (e) {
+      if (rolled || !nbSheetsFullError_(e)) throw e;   // one rollover per run
+      rollover(e);
+      active.f._write(n, c);
+    }
+  };
+  var dropArchived = function (layer, n) {
+    try { layer._dropTab(n); } catch (e) { if (stale.indexOf(n) < 0) stale.push(n); }
+  };
+  var fileObj = function (n, layer) {
+    return {
+      getName: function () { return n; },
+      getLastUpdated: function () { return layer._fileObj(n).getLastUpdated(); },
+      getBlob: function () { return layer._fileObj(n).getBlob(); },
+      setContent: function (c) {
+        var from = layer;
+        write(n, c);
+        if (from !== active.f) dropArchived(from, n);
+        layer = active.f;
+      },
+      setTrashed: function () {
+        if (layer === active.f) { active.f._trash(n); }
+        else { active.f._tombstone(n); dropArchived(layer, n); }
+      },
+    };
+  };
+  var iter = function (list) {
+    var i = 0;
+    return { hasNext: function () { return i < list.length; }, next: function () { return list[i++]; } };
+  };
+  return {
+    getId: function () { return active.ss.getId(); },
+    getFilesByName: function (n) { var l = resolve(n); return iter(l ? [fileObj(n, l)] : []); },
+    createFile: function (n, c) { write(n, c); },
+    getFiles: function () {
+      var names = {};
+      layers().forEach(function (l) { l._names().forEach(function (n) { names[n] = true; }); });
+      var out = [];
+      Object.keys(names).sort().forEach(function (n) { var l = resolve(n); if (l) out.push(fileObj(n, l)); });
+      return iter(out);
+    },
+    cellsUsedPct: function () { return active.f.cellsUsedPct(); },
+    rolledOver: function () { return rolled; },
+    staleArchive: function () { return stale.slice(); },
+  };
 }
 
 /**
@@ -785,7 +921,8 @@ function nbSheetsFolder_() {
  * getLastUpdated, setContent, setTrashed, getBlob().getDataAsString()), plus
  * cellsUsedPct(). A "file" is a tab; `_index` holds name -> last-written ms.
  */
-function nbSheetsFolderFor_(ss) {
+function nbSheetsFolderFor_(ss, opts) {
+  var tombstones = !!(opts && opts.tombstones);   // RO-1: only while archives exist
   var idxSheet = ss.getSheetByName(NB_SHEETS_INDEX_TAB_);
   if (!idxSheet) {
     idxSheet = ss.insertSheet(NB_SHEETS_INDEX_TAB_);
@@ -809,16 +946,17 @@ function nbSheetsFolderFor_(ss) {
     idxSheet.getRange(1, 1, rows.length, 2).setValues(rows);
     if (prevLast > rows.length) idxSheet.getRange(rows.length + 1, 1, prevLast - rows.length, 2).clearContent();
   };
-  var exists = function (name) { return (name in index) && !!ss.getSheetByName(name); };
+  var exists = function (name) { return (name in index) && index[name] >= 0 && !!ss.getSheetByName(name); };
+  var write = function (name, c) { nbSheetsWriteTab_(ss, name, c); index[name] = Date.now(); saveIndex(); };
+  var dropTab = function (name) { var sh = ss.getSheetByName(name); if (sh) ss.deleteSheet(sh); };
   var fileObj = function (name) {
     return {
       getName: function () { return name; },
       getLastUpdated: function () { return new Date(index[name] || 0); },
-      setContent: function (c) { nbSheetsWriteTab_(ss, name, c); index[name] = Date.now(); saveIndex(); },
+      setContent: function (c) { write(name, c); },
       setTrashed: function () {
-        var sh = ss.getSheetByName(name);
-        if (sh) ss.deleteSheet(sh);
-        delete index[name];
+        dropTab(name);
+        if (tombstones) index[name] = -1; else delete index[name];
         saveIndex();
       },
       getBlob: function () { return { getDataAsString: function () { return nbSheetsReadTab_(ss, name); } }; },
@@ -838,6 +976,15 @@ function nbSheetsFolderFor_(ss) {
       ss.getSheets().forEach(function (sh) { cells += sh.getMaxRows() * sh.getMaxColumns(); });
       return Math.round(cells / NB_SHEETS_CELL_CAP_ * 100);
     },
+    // RO-1 internals for nbSheetsChainFor_.
+    _entry: function (name) { return (name in index) ? index[name] : undefined; },
+    _hasTab: function (name) { return !!ss.getSheetByName(name); },
+    _names: function () { return Object.keys(index); },
+    _fileObj: fileObj,
+    _write: write,
+    _trash: function (name) { fileObj(name).setTrashed(true); },
+    _tombstone: function (name) { dropTab(name); index[name] = -1; saveIndex(); },
+    _dropTab: dropTab,
   };
 }
 
@@ -1126,7 +1273,7 @@ function nbScrubStores_() {
   var sid = props.getProperty('NEON_BACKUP_SS_ID');
   if (sid) {
     try {
-      out.stores.push({ label: 'sheets', folder: nbSheetsFolderFor_(SpreadsheetApp.openById(sid)),
+      out.stores.push({ label: 'sheets', folder: nbSheetsChainFor_(SpreadsheetApp.openById(sid), nbSheetsArchiveIds_(props, sid), props),   // RO-1
                         active: activeLabel === 'sheets' });
     } catch (e2) {
       out.errors.push('backup workbook ' + sid + ': ' + ((e2 && e2.message) ? e2.message : e2)
@@ -1188,6 +1335,13 @@ function nbScrubIds_(ids, todayIso) {
         res.files++;
         res.lines += removed;
       });
+      // RO-1: the scrubbed copy shadows an archive's, but if Sheets refused to
+      // delete the archive's stale tab the deleted rows are still in it.
+      var staleTabs = (typeof s.folder.staleArchive === 'function') ? s.folder.staleArchive() : [];
+      if (staleTabs.length) {
+        res.errors.push(s.label + ': deleted rows remain in an archived workbook (Sheets refused to delete its tab): '
+          + staleTabs.join(', '));
+      }
     } catch (e) {
       res.errors.push(s.label + ': ' + ((e && e.message) ? e.message : e));
     }

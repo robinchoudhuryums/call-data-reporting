@@ -850,7 +850,21 @@ When something looks wrong, before assuming a code bug, check:
     (`file | written`). Same names, same rotation/finality rules. Each tab
     is sized EXACTLY to its content (the 10M ALLOCATED-cell cap, #62) and a
     line longer than a cell's 50k-char limit continues in the next column;
-    a run warns once the workbook passes 80% of the cap. The outcome says
+    a run warns once the workbook passes 80% of the cap. **A FULL workbook
+    rolls over (RO-1, 2026-12-16):** Google also refuses writes past a size
+    limit that the cell count does not show ("The document cannot be
+    modified. Perhaps it has grown too large?" -- each backup cell holds up
+    to 45,000 characters). A write that fails that way starts "Dashboard
+    Neon Backups 2" (3, ...), makes it `NEON_BACKUP_SS_ID`, and keeps the full
+    one READ-ONLY in `NEON_BACKUP_SS_ARCHIVE` (newest first); the outcome
+    says `rollover: ...` once. The archives stay part of the store: their
+    finished months are skipped (never re-fetched -- their journeys may be
+    pruned from Neon) and restore reads them; a rewritten or trashed file's
+    newer copy (or tombstone) in the active workbook shadows the archive's.
+    **Keep the old workbooks** -- an archive that cannot be opened FAILS the
+    run; remove its id from `NEON_BACKUP_SS_ARCHIVE` only if it was deleted on
+    purpose. A scrub (ESC-D8) that cannot delete an archive's stale tab says
+    so on the scrub's Health row. The outcome says
     which store was used (`| store sheets (Drive unavailable: ...)`), and
     the Health section links the workbook. Set `NEON_BACKUP_STORE=sheets`
     to skip the Drive attempt entirely. **Once the workbook exists it STAYS
