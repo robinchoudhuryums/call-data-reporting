@@ -65,17 +65,17 @@ test('NTQ-1: the probe names the limit, confirms it runs, and lists the configur
   const log = [];
   let gated = false;
   h.ctx.assertAdmin_ = () => { gated = true; };
-  h.ctx.getDashboardNeonConn_ = () => fakeConn(100, log);
+  h.ctx.getDashboardNeonConn_ = () => fakeConn(20, log);
   const out = J(h.call('probeNeonQueryTimeout'));
   assert.ok(gated, 'admin-gated');
-  assert.equal(out.limit, 100);
+  assert.equal(out.limit, 20);
   assert.equal(out.kinds.plain.runs, 'ok');
   assert.equal(out.kinds.prepared.runs, 'ok');
-  assert.match(out.result, /^OK: setQueryTimeout accepts up to 100 s on a plain statement and 100 s on a prepared one \(refused from 101 s: Invalid argument\); 5 configured timeout\(s\) over it run unbounded today$/);
+  assert.match(out.result, /^OK: setQueryTimeout accepts up to 20 s on a plain statement and 20 s on a prepared one \(refused from 21 s: Invalid argument\); 5 configured timeout\(s\) over it run unbounded today$/);
   const over = out.configured.filter((c) => c.over).map((c) => c.s).sort((a, b) => a - b);
-  assert.deepEqual(over, [120, 120, 120, 120, 240]);
+  assert.deepEqual(over, [30, 30, 30, 30, 30]);
   assert.ok(out.configured.some((c) => /NEON_QUERY_TIMEOUT_S_/.test(c.where) && c.over), 'the dashboard wrapper is named');
-  for (const l of log.filter((x) => x !== 'closed')) assert.match(l, /^SELECT 1 @100$/, 'only SELECT 1, at the limit: ' + l);
+  for (const l of log.filter((x) => x !== 'closed')) assert.match(l, /^SELECT 1 @20$/, 'only SELECT 1, at the limit: ' + l);
   assert.equal(log[log.length - 1], 'closed', 'the connection is closed');
 });
 
@@ -95,4 +95,49 @@ test('NTQ-1: the sibling-project timeouts the probe reports match their source',
     assert.ok(v, m[3] + ' is still declared in ' + m[1] + '/' + m[2]);
     assert.equal(Number(v[1]), e.s, m[3] + ' moved; update NTQ_SIBLING_TIMEOUTS_');
   }
+});
+
+// NTQ-2 (owner 2026-12-16): the live probe found the platform's ceiling at
+// 30 s. Every larger request was refused -- dropped silently where a try/catch
+// wrapped it (the wrappers, the retention prune, the backfills), and THROWN
+// where none did (NC-1's delete, the Outlier Fix Neon rename, the merge's Neon
+// clean-up, probeOutboundCallMix), failing those paths on every run. Pinned
+// both ways: no literal or constant timeout over 30 anywhere, and the two
+// connection wrappers clamp a larger request instead of dropping it.
+const NTQ_MAX = 30;
+test('NTQ-2: no setQueryTimeout in the three projects asks for more than the 30 s the platform accepts', function () {
+  const bad = [];
+  for (const proj of ['department-dashboard', 'cdr-import', 'cdr-report', 'dqe-report']) {
+    const dir = path.join(ROOT, proj);
+    for (const f of fs.readdirSync(dir).filter((x) => /\.(gs|js|html)$/.test(x))) {
+      const src = fs.readFileSync(path.join(dir, f), 'utf8').replace(/(^|[^:])\/\/.*$/gm, '$1');   // comments may quote old values
+      const consts = {};
+      let m;
+      const reC = /var (\w*TIMEOUT_S_) = (\d+);/g;
+      while ((m = reC.exec(src)) !== null) consts[m[1]] = Number(m[2]);
+      const reCall = /setQueryTimeout\(\s*(\d+|[A-Z_][A-Z0-9_]*)\s*\)|queryTimeoutS:\s*(\d+|[A-Z_][A-Z0-9_]*)/g;
+      while ((m = reCall.exec(src)) !== null) {
+        const arg = m[1] || m[2];
+        const v = /^\d+$/.test(arg) ? Number(arg) : consts[arg];
+        if (typeof v === 'number' && v > NTQ_MAX) bad.push(proj + '/' + f + ': ' + m[0] + ' = ' + v);
+      }
+      for (const k of Object.keys(consts)) {
+        if (/QUERY_TIMEOUT_S_|STMT_TIMEOUT_S_/.test(k) && consts[k] > NTQ_MAX) bad.push(proj + '/' + f + ': ' + k + ' = ' + consts[k]);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], 'Apps Script JDBC refuses a query timeout over 30 s (probeNeonQueryTimeout, Operator State #103); '
+    + 'a refused value either throws or, inside a try/catch, leaves the statement UNBOUNDED');
+});
+
+test('NTQ-2: both connection wrappers clamp a larger request to 30 s instead of dropping it', function () {
+  const timeouts = [];
+  const stmt = function () { return { setQueryTimeout: function (s) { if (s > NTQ_MAX) throw new Error('Invalid argument'); timeouts.push(s); } }; };
+  const raw = { prepareStatement: stmt, createStatement: stmt, close: function () {} };
+  h.call('neonTimedConn_', raw, 240).createStatement();
+  h.call('neonTimedConn_', raw, 10).createStatement();
+  h.call('neonTimedConn_', raw, undefined).createStatement();
+  const c = loadGas({ project: 'cdr-report', files: ['dbHistorical.js'] });
+  c.call('cdrTimedConn_', raw, 240).prepareStatement('x');
+  assert.deepEqual(timeouts, [30, 10, 30, 30]);
 });

@@ -1144,7 +1144,7 @@ function scClearNeonMergeExtras_(keys) {
     var stmt = conn.prepareStatement('UPDATE dqe_history SET queue_split = NULL, '
       + 'after_hours_answered = NULL, after_hours_ttt = NULL '
       + 'WHERE call_date = ?::date AND agent_name = ?');
-    stmt.setQueryTimeout(60);
+    stmt.setQueryTimeout(30);   // NTQ-2: 60 was refused, so this clean-up always failed
     keys.forEach(function (k) {
       stmt.setString(1, k.date);
       stmt.setString(2, k.agent);

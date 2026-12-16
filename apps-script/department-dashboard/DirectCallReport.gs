@@ -1013,7 +1013,7 @@ function dcNeonHistoryRows_(from, to) {
   if (!conn) return null;
   try {
     var stmt = conn.createStatement();
-    try { stmt.setQueryTimeout(60); } catch (eT) { /* best-effort bound */ }
+    try { stmt.setQueryTimeout(30); } catch (eT) { /* best-effort bound */ }
     var rs = stmt.executeQuery("SELECT COALESCE(json_agg(json_build_object("
       + "'date', call_date::text, 'dept', department, 'agent', agent_name, "
       + "'ibIntAnswered', ib_int_answered, 'ibIntMissedFree', ib_int_missed_free, "
@@ -1405,7 +1405,7 @@ function dcVetPerCall_(conn, from, to, dept) {
     + ')::text AS j';
   try {
     var stmt = conn.createStatement();
-    try { stmt.setQueryTimeout(60); } catch (eT) { /* best-effort bound */ }
+    try { stmt.setQueryTimeout(30); } catch (eT) { /* best-effort bound */ }
     var rs = stmt.executeQuery(sql);
     var j = rs.next() ? rs.getString('j') : null;
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct-vetting');
@@ -1793,13 +1793,13 @@ function probeDirectLineNumbers() {
     // DLN-3: the DLN-2 run failed "at calls read (Invalid argument)" and this
     // was the step's one call no other read here makes unguarded -- every
     // other createStatement site wraps setQueryTimeout in try/catch. The
-    // connection's wrapper (neonTimedConn_) already asks for 120 s; a refusal
+    // connection's wrapper (neonTimedConn_) already asks for 30 s (NTQ-2: the platform maximum); a refusal
     // is logged, never fatal, so the next run says whether the platform
     // rejects this bound.
     var timeoutRefused = null;
-    try { if (typeof st.setQueryTimeout === 'function') st.setQueryTimeout(120); }
+    try { if (typeof st.setQueryTimeout === 'function') st.setQueryTimeout(30); }
     catch (eT) { timeoutRefused = String((eT && eT.message) || eT); }
-    if (timeoutRefused) Logger.log('[direct-numbers] setQueryTimeout(120) refused: ' + timeoutRefused);
+    if (timeoutRefused) Logger.log('[direct-numbers] setQueryTimeout(30) refused: ' + timeoutRefused);
     step = 'calls query';
     var rs = st.executeQuery(sql);
     step = 'calls fetch';

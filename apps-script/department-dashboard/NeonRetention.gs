@@ -75,7 +75,7 @@ var NEON_RETENTION_DEFAULTS_ = Object.freeze({ journeyDays: 90, callDays: 400, h
 var NEON_RETENTION_FLOORS_   = Object.freeze({ journeyDays: 30, callDays: 367, historyMonths: 25 });
 var NEON_RETENTION_BATCH_ROWS_ = 5000;
 var NEON_RETENTION_BUDGET_MS_  = 4 * 60 * 1000;   // under the 6-min ceiling with margin
-var NEON_RETENTION_STMT_TIMEOUT_S_ = 120;
+var NEON_RETENTION_STMT_TIMEOUT_S_ = 30;   // NTQ-2: the platform refuses more than 30
 var NEON_RETENTION_TRIGGER_HOUR_ = 3;              // Sunday, script TZ (backup runs Saturday)
 
 // ENG-2: the tables with no sheet primary, whose prune waits on a healthy

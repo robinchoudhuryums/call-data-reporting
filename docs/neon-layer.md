@@ -41,10 +41,11 @@ Health bullet; per-call table semantics are in
   all five builders and sweeps for unlisted `Jdbc.getConnection` callsites.
   Bound STATEMENTS with `stmt.setQueryTimeout(seconds)` (what
   `getReachableNeonConn_`'s 5 s probe already does) — the platform supports
-  that, UP TO A LIMIT: 120 s was refused ("Invalid argument", 2026-12-16), and
-  the wrappers swallow a refusal, so a value over the limit leaves the
-  statement unbounded. `probeNeonQueryTimeout` (Operator State #103) measures
-  the limit; keep every configured timeout at or under it. Dashboard-side, `getDashboardNeonConn_` memoizes a hard connect
+  that, UP TO **30 s** (measured 2026-12-16 by `probeNeonQueryTimeout`, Operator
+  State #103; 31 s and up are refused with "Invalid argument"). A refused value
+  THROWS where nothing catches it and leaves the statement UNBOUNDED where a
+  try/catch swallows it, so every timeout is at most 30 and both wrappers clamp
+  a larger request (NTQ-2; `neon-timeout-probe.test.js` fails on any value over 30). Dashboard-side, `getDashboardNeonConn_` memoizes a hard connect
   failure PER EXECUTION (`NEON_CONN_DOWN_MEMO_` -- ~54 callsites each paid
   their own 15-25s failed handshake in one Neon-down request; a fresh
   execution probes again, so recovery is never masked;

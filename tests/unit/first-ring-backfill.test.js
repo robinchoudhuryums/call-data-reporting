@@ -120,7 +120,7 @@ test('BF-1 PREVIEW: reads the direct-line population in date chunks, writes noth
   assert.match(q, /COALESCE\(x\.e->>'kind', ''\) <> 'queue'/);
   assert.match(q, /WITH ORDINALITY AS x\(e, ord\)/);
   assert.ok(!/caller_hash/.test(q), 'no caller hash is read');
-  assert.ok(log.timeouts.length >= 3 && log.timeouts.every((s) => s === 120), 'every query is bounded');
+  assert.ok(log.timeouts.length >= 3 && log.timeouts.every((s) => s === 30), 'every query is bounded');
   // PIPE-14: a preview takes no ACCESS EXCLUSIVE lock -- it asks the catalog instead.
   assert.equal(log.ddl.length, 0, 'the read-only preview runs no ALTER TABLE');
   assert.ok(log.queries.some((x) => /information_schema\.columns/.test(x)));

@@ -107,7 +107,7 @@ test('NC-1: Yes deletes only that date from dqe_history, in one committed transa
   assert.equal(cap.commits, 1);
   assert.equal(cap.rollbacks, 0);
   assert.equal(cap.closes, 1, 'the connection is closed');
-  assert.deepEqual(cap.timeouts, [60], 'the delete is bounded by setQueryTimeout (INV-56), never a URL property');
+  assert.deepEqual(cap.timeouts, [30], 'the delete is bounded by setQueryTimeout (INV-56), never a URL property');
   assert.match(out.alerts[0].msg, /3 DQE row\(s\)[\s\S]*Anna, Bob, Cal/, 'the confirmation names the exact rows');
   assert.equal(out.alerts[0].buttons, 'YN');
   assert.match(out.alerts[1].msg, /Company Holidays/, 'the done message points at the holiday tab');

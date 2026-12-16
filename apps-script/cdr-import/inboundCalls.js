@@ -1726,7 +1726,7 @@ var BF_RING_CHUNK_DAYS_ = 31;
 // The dashboard's misdial line (OutboundReport.gs OUTBOUND_BRIEF_RING_SEC_),
 // used here for the LOG only -- the dashboard applies its own at read time.
 var BF_RING_MISDIAL_SEC_ = 8;
-var BF_RING_QUERY_TIMEOUT_S_ = 120;
+var BF_RING_QUERY_TIMEOUT_S_ = 30;   // NTQ-2: the platform maximum
 
 /** EDITOR-RUN, read-only: what backfillFirstRingFromJourney() WOULD write. */
 function previewFirstRingBackfill() { return firstRingBackfill_(false); }
@@ -2825,7 +2825,7 @@ function previewInternalWaitStart(dateIso) {
       if (conn) {
         var isos = out.dates.map(function (d) { return d.iso; });
         var st = conn.createStatement();
-        try { st.setQueryTimeout(60); } catch (e) { /* best-effort */ }
+        try { st.setQueryTimeout(30); } catch (e) { /* best-effort */ }
         var rs = st.executeQuery("SELECT COALESCE(json_agg(json_build_array(call_date::text, call_id, wait_seconds)), '[]')::text "
           + "FROM inbound_calls WHERE COALESCE(is_internal, FALSE) AND call_date BETWEEN '"
           + isos[0] + "'::date AND '" + isos[isos.length - 1] + "'::date");
@@ -3109,7 +3109,7 @@ var PCR_TARGETS_ = [
   { table: 'inbound_calls',  column: 'origin_agent' },
 ];
 var PCR_JOURNEY_TABLES_ = ['inbound_calls', 'outbound_calls'];
-var PCR_QUERY_TIMEOUT_S_ = 120;
+var PCR_QUERY_TIMEOUT_S_ = 30;   // NTQ-2: the platform maximum
 
 /** EDITOR-RUN, read-only: what rewritePerCallAgentNames() WOULD change. */
 function previewPerCallAgentNameRewrite() { return perCallAgentRewrite_(false); }

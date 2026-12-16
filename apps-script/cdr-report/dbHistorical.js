@@ -29,15 +29,17 @@ function getNeonConn() {
 // overloaded Neon, a lock -- used to run until the execution ceiling killed the
 // run, and that kill SKIPS catch blocks, so the 9 AM Inbound / Outbound exports
 // and the insurer sync logged nothing at all. Bounded here, a hang becomes an
-// ordinary thrown error their catch blocks already report. 240 s leaves the
-// run time to report it inside the execution ceiling (measured per account,
-// Operator State #70 -- not a fixed 6 minutes; DOC-7). The wrapper forwards only
+// ordinary thrown error their catch blocks already report. NTQ-2: 30 s is the
+// platform MAXIMUM -- the 240 s this asked for until 2026-12-16 was refused
+// ("Invalid argument") and the try/catch dropped it, so nothing was bounded;
+// a larger request is clamped, never dropped. The wrapper forwards only
 // the six Connection methods this project's getNeonConn() callers use;
 // cdr-report-neon-timeout.test.js sweeps them and fails on a seventh.
 // (The dashboard twin is NeonRead.gs::neonTimedConn_, DL-3 -- another project.)
-var CDR_REPORT_QUERY_TIMEOUT_S_ = 240;
+var CDR_REPORT_QUERY_TIMEOUT_S_ = 30;   // NTQ-2: the platform maximum; 240 was refused, so nothing was bounded
 function cdrTimedConn_(conn, seconds) {
   if (!conn || conn.__cdrTimed) return conn;
+  seconds = Math.min(Number(seconds) || CDR_REPORT_QUERY_TIMEOUT_S_, 30);
   var bound = function (stmt) {
     try { if (stmt && typeof stmt.setQueryTimeout === 'function') stmt.setQueryTimeout(seconds); } catch (e) {}
     return stmt;

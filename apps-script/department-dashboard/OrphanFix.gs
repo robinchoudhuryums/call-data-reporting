@@ -1086,7 +1086,7 @@ function appendRosterEntry_(department, name, exts) {
  * succeeds. Returns { renamed, skipped } on success, or null when Neon
  * isn't configured / the write failed.
  */
-var ORPHAN_NEON_STMT_TIMEOUT_S_ = 60;   // S2B-3: bounds each rename statement
+var ORPHAN_NEON_STMT_TIMEOUT_S_ = 30;   // S2B-3: bounds each rename statement (NTQ-2: 60 was refused, so the mirror never ran)
 
 /** S2B-3/S2B-4: the Neon outcome in an Orphan Fix Log `neon-rename` row. */
 function orphanNeonNote_(res, isRetry) {
