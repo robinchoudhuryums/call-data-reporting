@@ -208,9 +208,29 @@ test('DLN-2: a failure names the step it happened at', function () {
     }),
     close() {},
   });
-  assert.equal(J(h.call('probeDirectLineNumbers')).result, 'FAILED at calls read (Invalid argument)');
+  assert.equal(J(h.call('probeDirectLineNumbers')).result, 'FAILED at calls query (Invalid argument)');
   calls = 1;   // the latest-date read is call 2 now
   assert.equal(J(h.call('probeDirectLineNumbers')).result, 'FAILED at latest-date read (Invalid argument)');
+});
+
+test('DLN-3: a refused setQueryTimeout on the calls read is logged and reported, never fatal', function () {
+  h.ctx.assertAdmin_ = () => {};
+  h.ctx.neonNoteEgress_ = () => {};
+  let calls = 0;
+  h.ctx.getDashboardNeonConn_ = () => ({
+    createStatement: () => ({
+      setQueryTimeout() { throw new Error('Invalid argument'); },
+      executeQuery: () => {
+        const v = ++calls === 1 ? '2026-12-10' : JSON.stringify({ main: [], rows: [] });
+        let n = 0; return { next: () => n++ === 0, getString: () => v, close() {} };
+      },
+      close() {},
+    }),
+    close() {},
+  });
+  const out = J(h.call('probeDirectLineNumbers'));
+  assert.match(out.result, /^INCONCLUSIVE/, 'the read still ran: ' + out.result);
+  assert.equal(out.timeoutRefused, 'Invalid argument');
 });
 
 test('DLN-1: Neon unreachable is a FAILED line, never a throw', function () {

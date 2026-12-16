@@ -1783,8 +1783,19 @@ function probeDirectLineNumbers() {
       +   'FROM k GROUP BY 1, 2, 3, 4) t))::text AS j';
     step = 'calls read';
     var st = conn.createStatement();
-    if (typeof st.setQueryTimeout === 'function') st.setQueryTimeout(120);
+    // DLN-3: the DLN-2 run failed "at calls read (Invalid argument)" and this
+    // was the step's one call no other read here makes unguarded -- every
+    // other createStatement site wraps setQueryTimeout in try/catch. The
+    // connection's wrapper (neonTimedConn_) already asks for 120 s; a refusal
+    // is logged, never fatal, so the next run says whether the platform
+    // rejects this bound.
+    var timeoutRefused = null;
+    try { if (typeof st.setQueryTimeout === 'function') st.setQueryTimeout(120); }
+    catch (eT) { timeoutRefused = String((eT && eT.message) || eT); }
+    if (timeoutRefused) Logger.log('[direct-numbers] setQueryTimeout(120) refused: ' + timeoutRefused);
+    step = 'calls query';
     var rs = st.executeQuery(sql);
+    step = 'calls fetch';
     var j = rs.next() ? rs.getString('j') : '{}';
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct-numbers');
     rs.close(); st.close();
@@ -1793,6 +1804,7 @@ function probeDirectLineNumbers() {
     var a = dlnAnalyze_(data.rows || [], labels, data.main || []);
     var out = {
       window: { from: from, to: to, anchorDate: anchor },
+      timeoutRefused: timeoutRefused,
       dialInLabels: labels.length,
       mainLinesFromMenus: (data.main || []).length,
       peopleWithOneNumber: a.single,
