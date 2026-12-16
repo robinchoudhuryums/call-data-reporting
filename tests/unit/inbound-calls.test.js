@@ -2000,3 +2000,26 @@ test('HOH-0: the log line names every class and no number', function () {
   assert.match(warm, /named a Transfer To call on 1, ended with Cause = Transfer on 0; flagged calls with a Transfer To link 1 \(decided through the link: answered after 1, unanswered after 0\)/);
   assert.ok(!/8115550123/.test(warm), 'no caller number in the line');
 });
+
+test('DID-5: a hand-over leg whose col Q is the outside party\'s OWN number never becomes the dial-in', function () {
+  // The owner's call 1796368772296 shape: an employee calls out (col Q N/A),
+  // then hands the outside party to a colleague -- 8x8 writes that leg with
+  // the outside party as CALLER and their own number (no +1) in col Q.
+  const recs = build([
+    leg({ callId: '880001', legId: 1, start: '06/04/2026 11:00:00', stop: '06/04/2026 11:03:00', direction: 'Outgoing', caller: '150', callee: '+19039167672', talk: '0:02:50', answered: 'Answered', dept: 'Sales' }),
+    leg({ callId: '880002', legId: 1, parent: '880001', start: '06/04/2026 11:03:00', stop: '06/04/2026 11:06:00', direction: 'Incoming', caller: '+19039167672', callee: '209', calleeName: 'Bob Smith', talk: '0:02:55', answered: 'Answered', dialIn: '9039167672', dept: 'Sales' }),
+  ]);
+  const r = rec(recs, '880001');
+  assert.ok(r, 'the hand-over tree is captured (whether it should be is a separate question)');
+  assert.equal(r.dialIn, null, 'the caller\'s own number is not a company line');
+  // A col Q under 10 digits (an extension) is never a dial-in either.
+  const s = rec(build([
+    leg({ callId: '880010', legId: 1, start: '06/04/2026 12:00:00', stop: '06/04/2026 12:02:00', direction: 'Incoming', caller: '12145550000', callee: '209', calleeName: 'Bob Smith', talk: '0:01:50', answered: 'Answered', dialIn: '248', dept: 'Sales' }),
+  ]), '880010');
+  assert.equal(s.dialIn, null);
+  // A real company line on the same shape still reads.
+  const ok = rec(build([
+    leg({ callId: '880020', legId: 1, start: '06/04/2026 12:00:00', stop: '06/04/2026 12:02:00', direction: 'Incoming', caller: '12145550000', callee: '209', calleeName: 'Bob Smith', talk: '0:01:50', answered: 'Answered', dialIn: '19722281820', dept: 'Sales' }),
+  ]), '880020');
+  assert.equal(ok.dialIn, '19722281820');
+});

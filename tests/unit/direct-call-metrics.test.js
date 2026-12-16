@@ -1170,3 +1170,109 @@ test('ADT-2: the busy-with label -- colleague, queue call, outside number / call
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'directCallMetrics.js'), 'utf8');
   assert.match(src, /ALTER TABLE direct_calls ADD COLUMN IF NOT EXISTS busy_with text/);
 });
+
+// ── DID-5 (owner 2026-12-16): a hand-over's col Q is the outside party's own number ──
+test('DID-5: an outside call an employee placed and handed to a colleague reads via=colleague with NO dial-in', function () {
+  // The owner's call 1796368772296: leg 1 an employee (ext 150, not rostered)
+  // calls out, col Q N/A; the hand-over leg has the outside party as CALLER,
+  // a roster agent as callee, and the outside party's OWN number in col Q.
+  const g = [
+    wideRow({ cid: 'H1', start: D + '10:00:00', dir: 'Outgoing', talk: '0:02:00', callTime: '0:02:05',
+      caller: '150', callee: '+19039167672', answered: true, dialIn: 'N/A', depts: 'Sales' }),
+    wideRow({ cid: 'H1c', parent: 'H1', start: D + '10:02:10', dir: 'Incoming', talk: '0:03:00', callTime: '0:03:05',
+      caller: '+19039167672', callee: '101', calleeName: 'Anna', answered: true, dialIn: '9039167672', depts: 'CSR' }),
+    // Extension-length col Q on an ordinary call: no dial-in, the route stays straight.
+    wideRow({ cid: 'X1', start: D + '11:00:00', dir: 'Incoming', talk: '0:01:00', callTime: '0:01:05',
+      caller: '+15551230009', callee: '101', calleeName: 'Anna', answered: true, dialIn: '248', depts: 'CSR' }),
+  ];
+  const gr = wideGrid(g);
+  const res = compute(gr, MAPS, { events: true });
+  const ann = J(h.call('dcDialInAnnotate_', gr, res.events, MAPS));
+  assert.ok(ann['H1|Anna'], 'the hand-over is one of Anna\'s outside direct calls: ' + JSON.stringify(ann));
+  assert.deepEqual(ann['H1|Anna'], { dialIn: '', via: 'colleague' });
+  assert.deepEqual(ann['X1|Anna'], { dialIn: '', via: 'straight' });
+  assert.ok(!JSON.stringify(ann).includes('9039167672'), 'the outside party\'s number is never a dial-in');
+  // The DID-1 fixture reads exactly as before.
+  const d1 = J(h.call('dcDialInAnnotate_', didGrid_(), compute(didGrid_(), MAPS, { events: true }).events, MAPS));
+  assert.deepEqual(d1['S1|Anna'], { dialIn: '12145550101', via: 'straight' });
+  assert.deepEqual(d1['M1|Anna'], { dialIn: '8005550100', via: 'menu' });
+  assert.deepEqual(d1['T1|Anna'], { dialIn: '2145550102', via: 'colleague' });
+});
+
+test('DID-5: the hand-over repair matches stored hashes in both capture forms, never hashes an extension', function () {
+  const tri = J(h.call('dcHandOverTriples_', ['9039167672', '19039167672', '248', '12x'], function (x) { return 'H(' + x + ')'; }));
+  assert.deepEqual(tri, [
+    ['9039167672', 'H(+9039167672)', 'H(+19039167672)'],
+    ['19039167672', 'H(+19039167672)', ''],
+  ]);
+});
+
+function handOverConn_(log, distinct) {
+  return {
+    setAutoCommit: function () {},
+    close: function () { log.closed = true; },
+    prepareStatement: function (q) {
+      const binds = [];
+      return {
+        setQueryTimeout: function (s) { log.timeouts.push(s); },
+        setString: function (i, v) { binds[i - 1] = v; },
+        executeQuery: function () {
+          let rows = [];
+          if (/SELECT DISTINCT/.test(q)) rows = (/FROM direct_calls/.test(q) ? distinct.direct : distinct.inbound).map((v) => [v]);
+          else if (/count\(\*\)/.test(q)) { log.counts.push({ q: q, binds: binds.slice() }); rows = [['2']]; }
+          let i = -1;
+          return { next: function () { i++; return i < rows.length; }, getString: function (n) { return rows[i][n - 1]; }, close: function () {} };
+        },
+        executeUpdate: function () { log.updates.push({ q: q, binds: binds.slice() }); return 4; },
+        close: function () {},
+      };
+    },
+  };
+}
+
+function runHandOver_(fn, distinct) {
+  const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'directCallMetrics.js'] });
+  hw.state.props.HMAC_SECRET = 'sekret';
+  const log = { updates: [], counts: [], timeouts: [] };
+  const lines = [];
+  hw.ctx.getReachableNeonConn_ = function () { return handOverConn_(log, distinct); };
+  hw.ctx.dcLog_ = function () { lines.push(Array.prototype.slice.call(arguments).join(' | ')); };
+  const out = J(hw.call(fn));
+  const hash = (x) => hw.call('cdrHashPhone_', x, 'sekret');
+  return { out, log, lines, hash };
+}
+
+test('DID-5: previewDialInHandOvers changes nothing, counts per table, and logs no number', function () {
+  const r = runHandOver_('previewDialInHandOvers', { direct: ['9039167672', '12145550101'], inbound: ['19722281820'] });
+  assert.equal(r.log.updates.length, 0, 'a preview never writes');
+  assert.deepEqual(r.out.tables.map((t) => [t.table, t.handOvers, t.shortDialIns, t.distinctChecked]),
+    [['direct_calls', 2, 2, 2], ['inbound_calls', 2, 2, 1]]);
+  // The match is on the row's OWN party hash, in both capture forms.
+  const c = r.log.counts[0];
+  assert.match(c.q, /FROM direct_calls t, \(VALUES \(\?, \?, \?\), \(\?, \?, \?\)\) v\(d, h1, h2\) WHERE t\.dial_in = v\.d AND t\.other_hash IN \(v\.h1, v\.h2\) AND t\.direction = 'in' AND t\.side = 'ext'/);
+  assert.deepEqual(c.binds.slice(0, 3), ['9039167672', r.hash('+9039167672'), r.hash('+19039167672')]);
+  assert.ok(r.log.timeouts.length && r.log.timeouts.every((s) => s === 30), 'every statement is bounded at the platform maximum');
+  assert.equal(r.log.closed, true);
+  const text = r.lines.join('\n');
+  assert.ok(!/9039167672|2145550101|9722281820/.test(text), 'no number in the log: ' + text);
+  assert.match(text, /Back up now/);
+});
+
+test('DID-5: repairDialInHandOvers sets via=colleague and clears the number on direct_calls, clears it on inbound_calls, and bumps updated_at', function () {
+  const r = runHandOver_('repairDialInHandOvers', { direct: ['9039167672'], inbound: ['9039167672'] });
+  const qs = r.log.updates.map((u) => u.q);
+  assert.equal(qs.length, 4);
+  assert.match(qs[0], /^UPDATE direct_calls t SET via = 'colleague', dial_in = NULL, updated_at = now\(\) FROM \(VALUES \(\?, \?, \?\)\) v\(d, h1, h2\) WHERE t\.dial_in = v\.d AND t\.other_hash IN/);
+  assert.match(qs[1], /^UPDATE direct_calls t SET dial_in = NULL, updated_at = now\(\) WHERE t\.dial_in IS NOT NULL AND length\(t\.dial_in\) < 10$/);
+  assert.match(qs[2], /^UPDATE inbound_calls t SET dial_in_number = NULL, updated_at = now\(\) FROM \(VALUES .*WHERE t\.dial_in_number = v\.d AND t\.caller_hash IN \(v\.h1, v\.h2\) AND TRUE$/);
+  assert.match(qs[3], /^UPDATE inbound_calls t SET dial_in_number = NULL, updated_at = now\(\) WHERE t\.dial_in_number IS NOT NULL AND length\(t\.dial_in_number\) < 10$/);
+  assert.deepEqual(r.out.tables.map((t) => [t.handOvers, t.shortDialIns]), [[4, 4], [4, 4]]);
+  qs.forEach((q) => assert.ok(!q.includes('?') || /VALUES/.test(q), 'only the VALUES list is bound: ' + q));
+});
+
+test('DID-5: the repair refuses to run without HMAC_SECRET (it could not match a stored hash)', function () {
+  const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'directCallMetrics.js'] });
+  delete hw.state.props.HMAC_SECRET;
+  hw.ctx.getReachableNeonConn_ = function () { throw new Error('should not connect'); };
+  assert.throws(() => hw.call('previewDialInHandOvers'), /HMAC_SECRET is not set/);
+});

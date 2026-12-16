@@ -2070,6 +2070,7 @@ items for anything it flags or doesn't cover.)
 101. `probeDirectLineNumbers` (DLN-1, dashboard, read-only): why a person shows more than one direct-line number -- labels each as shared line / someone else's / a number change / a second DID
 102. The monthly direct-line report import (DDR-1, cdr-import, CDR Tools -> Reports): one month's Direct Calls CSV -> outside calls per person into the owner's report tab; `DIRECT_DIAL_REPORT_DEST`
 103. `probeNeonQueryTimeout` (NTQ-1, dashboard, read-only): the largest `setQueryTimeout` the platform accepts, and which configured timeouts are over it -- those run unbounded, since every wrapper swallows the refusal
+104. A caller's own number stored as the dial-in (DID-5): on a call an employee placed and handed to a colleague, 8x8 puts the outside party's number in col Q; run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push
 
 ## Cycle Workflow Config
 
