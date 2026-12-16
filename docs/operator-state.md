@@ -5022,10 +5022,12 @@ When something looks wrong, before assuming a code bug, check:
     caller's (INV-62). Changes nothing; pinned by `direct-line-numbers.test.js`,
     incl. a drift pin on the report's own rule. A failure reads `FAILED at
     <step> (<message>)` (DLN-2): `connect` / `latest-date read` / `calls
-    read` are Neon, `window` is a bad `DIRECT_NUMBERS_FROM` / `_TO`. The first
-    live run (2026-12-15) read a bare "FAILED (Invalid argument)"; the query's
-    array slice was replaced, so re-run it after the dashboard push and report
-    the step if it fails again.
+    query` / `calls fetch` are Neon, `window` is a bad `DIRECT_NUMBERS_FROM` /
+    `_TO`. Live runs on 2026-12-15/16 read "Invalid argument" at the calls
+    read; the step's unguarded `setQueryTimeout(120)` is now try/caught
+    (DLN-3) and a refusal is logged and returned as `timeoutRefused`. If a run
+    shows `timeoutRefused`, the platform rejects that bound -- report it, since
+    the connection wrapper asks every dashboard read for the same 120 s.
 
 102. **The monthly direct-line report import (DDR-1, owner 2026-12-09;
     cdr-import, CDR Tools -> Reports -> "Direct-line calls: add a
