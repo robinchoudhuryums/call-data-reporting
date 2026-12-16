@@ -602,3 +602,31 @@ test('NB-1: a month written as parts, or a stale/edited file, is never reused bl
   files['escalation_activity-2026-12.jsonl'] = { content: '{"at":"2026-12-01T10:00:00+00:00"}', updated: 0 };
   assert.equal(h.call('nbPriorMonthText_', folder, { table: 'escalation_activity', dateCol: 'at', cast: 'timestamptz' }, '2026-12'), null);
 });
+
+// BO-1 (owner 2026-12-16): a live run spent its whole budget on the earlier
+// tables and reported `direct_calls not reached (run budget)` -- direct_calls
+// is last, so a busy month starved it every run. A table the previous run did
+// not reach (or left partial) now goes first.
+test('BO-1: a table the previous run did not reach is backed up FIRST on the next run', function () {
+  const specs = ['escalation_activity', 'inbound_calls', 'outbound_calls', 'direct_calls'].map(function (t) { return { table: t }; });
+  const order = function (r) { return h.call('nbMonthlyOrder_', specs, r).map(function (s) { return s.table; }); };
+  assert.deepEqual(order(''), ['escalation_activity', 'inbound_calls', 'outbound_calls', 'direct_calls']);
+  assert.deepEqual(order('ok | store drive | inbound_calls ok (1 month file(s) written, 2 closed skipped) | 9ms'),
+    ['escalation_activity', 'inbound_calls', 'outbound_calls', 'direct_calls'], 'a clean run keeps the usual order');
+  assert.deepEqual(order('PARTIAL | store sheets | escalations ok (6KB) | outbound_calls ok (4 month file(s) written, 5 closed skipped) '
+    + '| direct_calls not reached (run budget) | 351195ms'),
+    ['direct_calls', 'escalation_activity', 'inbound_calls', 'outbound_calls']);
+  assert.deepEqual(order('PARTIAL | inbound_calls partial (3 month file(s) written, 0 closed skipped, 2 older month(s) not reached -- run budget) '
+    + '| outbound_calls not reached (run budget) | direct_calls not reached (run budget)'),
+    ['inbound_calls', 'outbound_calls', 'direct_calls', 'escalation_activity']);
+
+  // End to end: the run that follows a starved one writes direct_calls before the others.
+  install();
+  inbound = days('2026-09-01', '2026-09-25');
+  h.state.props.NEON_BACKUP_LAST_RESULT = 'PARTIAL | inbound_calls ok (1 month file(s) written) | direct_calls not reached (run budget) | 1ms';
+  const seen = [];
+  const realMin = h.ctx.nbMinMonth_;
+  h.ctx.nbMinMonth_ = function (conn, table) { seen.push(table); return realMin.apply(null, arguments); };
+  try { runAt('2026-09-26'); } finally { h.ctx.nbMinMonth_ = realMin; }
+  assert.deepEqual(seen, ['direct_calls', 'escalation_activity', 'inbound_calls', 'outbound_calls'], 'pre-BO-1 direct_calls was always the last table: ' + seen.join(', '));
+});

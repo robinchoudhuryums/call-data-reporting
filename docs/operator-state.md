@@ -879,7 +879,9 @@ When something looks wrong, before assuming a code bug, check:
     otherwise restore access to it. (2) BU-3: a run has a 5-minute budget and
     writes the NEWEST months first; a run that stops on the budget records
     `PARTIAL` (Health warns) naming the months not reached, and the next run
-    picks them up. Every backup statement has a 240 s query timeout. (3)
+    picks them up; it starts with the tables the previous run did not reach
+    or left partial (BO-1), so the last table in the list is never starved.
+    Every backup statement has a 30 s query timeout (NTQ-2). (3)
     BU-2: a run whose only problem is a warning (e.g. the workbook past 80%
     of the cell cap) records `WARN`. Both `PARTIAL` and `WARN` hold the
     retention prune (#57), which runs only after an `ok` backup -- clear the
