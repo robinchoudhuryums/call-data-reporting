@@ -6,12 +6,18 @@
  * The owner downloads the dashboard's Direct Calls report CSV for one month
  * (all departments), imports it into a scratch spreadsheet, and runs
  * CDR Tools -> Reports -> "Direct-line calls: add a month…". Per agent the
- * figure is
+ * figure is the CSV's
  *
- *     IB ext answered + IB ext missed (free) + IB ext missed (busy)
+ *     IB ext on their direct line
  *
- * -- every outside call that rang the agent's own extension, answered or not
- * (the CSV's cols L + P + R). It goes into the report tab's column for that
+ * -- every outside call that came in on the agent's OWN number, answered or
+ * not (DDR-2, owner 2026-12-16; the dashboard's DID-2 split). Calls that came
+ * in on a main line (through its phone menu) or that a colleague handed over
+ * are NOT counted -- DDR-1 counted every outside call that rang the
+ * extension (cols L + P + R), which included both. Calls with no record of
+ * how they arrived ("IB ext before the split": dates captured before the
+ * split existed, or 8x8 recorded no dial-in) are not counted either, and the
+ * import says how many there were before it writes. It goes into the report tab's column for that
  * month: names in col A from row 2, month headers in row 1 ("Jan 26",
  * "Jan 2026", "2026-01", or a date in that month). A missing month column is
  * added at the right-hand end.
@@ -39,6 +45,7 @@ var DDR_DEST_PROP_ = 'DIRECT_DIAL_REPORT_DEST';
 var DDR_COLS_ = Object.freeze({
   agent: 'Agent', dept: 'Dept',
   answered: 'IB ext answered', missedFree: 'IB ext missed (free)', missedBusy: 'IB ext missed (busy)',
+  line: 'IB ext on their direct line', unsplit: 'IB ext before the split',
 });
 var DDR_MONTHS_ = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -85,13 +92,17 @@ function ddrMonthOfHeader_(s) {
 
 /**
  * PURE. The CSV, as imported into a sheet (getValues grid) -> { agents, month,
- * from, to, scope, allDepts, warnings[], error }. agents: [{ name, key,
- * total, depts[], blank }] with a name listed twice summed into one entry.
+ * from, to, scope, allDepts, warnings[], error, outside, unsplit }. agents:
+ * [{ name, key, total, depts[], blank }] with a name listed twice summed into
+ * one entry; total = "IB ext on their direct line" (DDR-2). outside = every
+ * outside call that rang an extension (L + P + R), unsplit = the calls with no
+ * record of how they arrived -- both for the confirmation, never written.
  * month: 'YYYY-MM' from the report's period line, or null when the CSV has no
  * period line (the header pasted alone) -- the caller asks.
  */
 function ddrParseReport_(grid) {
-  var out = { agents: [], month: null, from: null, to: null, scope: null, allDepts: false, warnings: [], error: null };
+  var out = { agents: [], month: null, from: null, to: null, scope: null, allDepts: false, warnings: [], error: null,
+    outside: 0, unsplit: 0 };
   var rows = grid || [];
   var hdr = -1;
   for (var r = 0; r < rows.length && r < 40; r++) {
@@ -112,9 +123,13 @@ function ddrParseReport_(grid) {
 
   var col = {};
   rows[hdr].forEach(function (h, i) { var k = String(h == null ? '' : h).trim(); if (k && col[k] == null) col[k] = i; });
-  var need = [DDR_COLS_.agent, DDR_COLS_.answered, DDR_COLS_.missedFree, DDR_COLS_.missedBusy];
+  var need = [DDR_COLS_.agent, DDR_COLS_.line, DDR_COLS_.unsplit];
   var missing = need.filter(function (k) { return col[k] == null; });
-  if (missing.length) { out.error = 'The CSV has no column ' + missing.map(function (k) { return '"' + k + '"'; }).join(', ') + '.'; return out; }
+  if (missing.length) {
+    out.error = 'The CSV has no column ' + missing.map(function (k) { return '"' + k + '"'; }).join(', ') + '.'
+      + (col[DDR_COLS_.agent] != null ? ' Download the month again from the dashboard\'s Direct Calls report -- older downloads do not say how each call arrived.' : '');
+    return out;
+  }
 
   if (out.from && out.to) {
     if (out.from.slice(0, 7) !== out.to.slice(0, 7)) {
@@ -128,14 +143,20 @@ function ddrParseReport_(grid) {
     }
   }
 
-  var byKey = {}, blanks = 0;
+  var num = function (v) { var n = Number(v); return (v === '' || v == null || !isFinite(n)) ? 0 : n; };
+  var byKey = {}, blanks = 0, rowsSeen = 0;
   for (var i = hdr + 1; i < rows.length; i++) {
     var row = rows[i];
     var name = String(row[col[DDR_COLS_.agent]] == null ? '' : row[col[DDR_COLS_.agent]]).replace(/^'/, '').trim();
     if (!name) continue;
-    var parts = [row[col[DDR_COLS_.answered]], row[col[DDR_COLS_.missedFree]], row[col[DDR_COLS_.missedBusy]]];
-    var blank = parts.some(function (v) { return v === '' || v == null; });
-    var total = parts.reduce(function (s, v) { var n = Number(v); return s + (isFinite(n) ? n : 0); }, 0);
+    rowsSeen++;
+    var lineCell = row[col[DDR_COLS_.line]];
+    var blank = lineCell === '' || lineCell == null;
+    var total = num(lineCell);
+    var outside = [DDR_COLS_.answered, DDR_COLS_.missedFree, DDR_COLS_.missedBusy]
+      .reduce(function (s, k) { return s + (col[k] != null ? num(row[col[k]]) : 0); }, 0);
+    out.outside += outside;
+    out.unsplit += blank ? outside : num(row[col[DDR_COLS_.unsplit]]);
     if (blank) blanks++;
     var key = ddrNameKey_(name);
     var e = byKey[key];
@@ -146,7 +167,17 @@ function ddrParseReport_(grid) {
     if (d && e.depts.indexOf(d) < 0) e.depts.push(d);
   }
   if (!out.agents.length) { out.error = 'The CSV lists no agents under its header row.'; return out; }
-  if (blanks) out.warnings.push(blanks + ' agent row(s) have a blank internal/external figure -- their totals count only what is filled in.');
+  if (blanks === rowsSeen) {
+    out.error = 'The "' + DDR_COLS_.line + '" column is blank on every row: the report could not read how calls arrived '
+      + 'when it was downloaded. Download the month again.';
+    return out;
+  }
+  if (blanks) out.warnings.push(blanks + ' agent row(s) have a blank "' + DDR_COLS_.line + '" figure -- they count as 0.');
+  if (out.unsplit > 0) {
+    out.warnings.push(out.unsplit + ' of ' + out.outside + ' outside call(s) this month have no record of how they arrived '
+      + '(dates captured before the split existed, or no dial-in number recorded) and are NOT counted. Re-importing those '
+      + 'dates (Operator State #56) fills them in; then download the month again.');
+  }
   return out;
 }
 

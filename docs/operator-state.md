@@ -5042,13 +5042,21 @@ When something looks wrong, before assuming a code bug, check:
     month…").** Download the dashboard's Direct Calls report CSV for ONE
     calendar month (All departments), import it into a scratch spreadsheet,
     then run the menu item from that spreadsheet. Per person it writes
-    IB ext answered + IB ext missed (free) + IB ext missed (busy) -- every
-    OUTSIDE call that rang their extension, whichever way it arrived (their
-    own number, a main line, or a colleague) -- into that month's column of
+    "IB ext on their direct line" -- every OUTSIDE call that came in on their
+    OWN number, answered or not (DDR-2, owner 2026-12-16; DDR-1 wrote every
+    outside call that rang the extension, main-line and colleague hand-overs
+    included) -- into that month's column of
     the report tab (names in col A from row 2, months in row 1; a missing
     month column is added at the end). The report spreadsheet and tab are
-    remembered in `DIRECT_DIAL_REPORT_DEST`. It refuses a CSV missing one of
-    those columns or spanning two months; a part month, a "Data runs
+    remembered in `DIRECT_DIAL_REPORT_DEST`. Calls with no record of how they
+    arrived ("IB ext before the split": dates captured before DID-1, or no
+    dial-in recorded) are not counted, and the import names how many before
+    it writes; months before November 2026 are mostly that, until those dates
+    are re-imported (#56). Re-running a month overwrites its column, so
+    months written under DDR-1 can be redone the same way. It refuses a CSV
+    missing the direct-line columns (an older download -- get it again) or
+    spanning two months, and one whose direct-line column is blank on every
+    row (the split could not be read); a part month, a "Data runs
     through" line or "Workdays with no data" is shown first and written only
     on a Yes; formula cells and "Total…" rows are never written; a person
     with calls who is not on the list is added only on a Yes. The CSV is the

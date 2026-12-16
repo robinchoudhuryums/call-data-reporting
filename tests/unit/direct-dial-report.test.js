@@ -2,8 +2,9 @@
 
 // DDR-1 (owner 2026-12-09): one month of the dashboard's Direct Calls report
 // CSV, dumped into a scratch spreadsheet, becomes one column of the owner's
-// "outside calls to each employee's direct line" report:
-// IB ext answered + IB ext missed (free) + IB ext missed (busy) per agent.
+// "outside calls to each employee's direct line" report. DDR-2 (owner
+// 2026-12-16): the figure is "IB ext on their direct line" -- calls on the
+// person's OWN number, not every outside call that rang the extension.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -22,10 +23,13 @@ const HEADER = ['Agent', 'Dept', 'IB answered', 'IB missed (free)', 'IB missed (
   'IB int missed (free)', 'IB ext missed (free)', 'IB int missed (busy)', 'IB ext missed (busy)',
   'OB int connected', 'OB ext connected', 'OB ATT sec (outside numbers)',
   'IB ext on their direct line', 'IB ext from a main line', 'IB ext via a colleague', 'IB ext before the split'];
-// The owner's sample row: L=10, P=5, R=1 -> 16.
+// The owner's sample row: L=10, P=5, R=1 -> 16 outside calls, 8 of them on their direct line.
 const HEM = ['Hem Raval', 'Power', 200, 51, 15, 79.7, 187, 78, 59, 253, 190, 10, 78, 138, 46, 5, 14, 1, 59, 135, 116, 8, 8, 0, 0];
-function agent(name, dept, l, p, r) {
-  const row = new Array(25).fill(0); row[0] = name; row[1] = dept; row[11] = l; row[15] = p; row[17] = r; return row;
+// line = "IB ext on their direct line" (col V); unsplit = "before the split" (col Y);
+// the outside total (L) defaults to line + unsplit.
+function agent(name, dept, line, unsplit, outside) {
+  const row = new Array(25).fill(0); row[0] = name; row[1] = dept; row[21] = line; row[24] = unsplit || 0;
+  row[11] = outside != null ? outside : (Number(line) || 0) + (unsplit || 0); return row;
 }
 function csv(from, to, scope, rows, extra) {
   const pad = (a) => a.concat(new Array(25 - a.length).fill(''));
@@ -34,13 +38,32 @@ function csv(from, to, scope, rows, extra) {
 }
 
 // ── the pure pieces ─────────────────────────────────────────────────────────
-test('DDR-1 parse: finds the header by name, sums L + P + R, reads the month from the period line', function () {
-  const p = plain(h.fn('ddrParseReport_')(csv('2026-01-01', '2026-01-31', 'All departments', [HEM, agent('Ana Ruiz', 'CSR', 3, 0, 2)])));
+test('DDR-2 parse: finds the header by name, takes "IB ext on their direct line", reads the month from the period line', function () {
+  const p = plain(h.fn('ddrParseReport_')(csv('2026-01-01', '2026-01-31', 'All departments', [HEM, agent('Ana Ruiz', 'CSR', 5, 0, 9)])));
   assert.equal(p.error, null);
   assert.equal(p.month, '2026-01');
   assert.equal(p.allDepts, true);
-  assert.deepEqual(p.agents.map((a) => [a.name, a.total]), [['Hem Raval', 16], ['Ana Ruiz', 5]]);
+  assert.deepEqual(p.agents.map((a) => [a.name, a.total]), [['Hem Raval', 8], ['Ana Ruiz', 5]],
+    'their own number only -- not the main-line or colleague calls that also rang the extension');
+  assert.equal(p.outside, 25);
   assert.deepEqual(p.warnings, []);
+});
+
+test('DDR-2 parse: calls with no record of how they arrived are named before writing, never counted', function () {
+  const p = plain(h.fn('ddrParseReport_')(csv('2026-09-01', '2026-09-30', 'All departments',
+    [agent('Hem Raval', 'Power', 2, 12), agent('Ana Ruiz', 'CSR', 0, 4)])));
+  assert.deepEqual(p.agents.map((a) => a.total), [2, 0]);
+  assert.equal(p.unsplit, 16);
+  assert.match(p.warnings[0], /16 of 18 outside call\(s\) this month have no record of how they arrived[\s\S]*NOT counted[\s\S]*#56/);
+  // A report that could not read the split at all (every line cell blank) is refused, never written as zeros.
+  const none = plain(h.fn('ddrParseReport_')(csv('2026-09-01', '2026-09-30', 'All departments',
+    [agent('Hem Raval', 'Power', '', 0, 7), agent('Ana Ruiz', 'CSR', '', 0, 3)])));
+  assert.match(none.error, /blank on every row[\s\S]*Download the month again/);
+  // One blank row among filled ones: counted 0, its outside calls named as unsplit.
+  const one = plain(h.fn('ddrParseReport_')([HEADER, HEM, agent('Bo Lee', 'CSR', '', 0, 3)]));
+  assert.equal(one.error, null);
+  assert.match(one.warnings[0], /1 agent row\(s\) have a blank "IB ext on their direct line" figure/);
+  assert.match(one.warnings[1], /3 of 19 outside call/);
 });
 
 test('DDR-1 parse: columns found by HEADER, not position -- a moved column still reads right; a missing one is refused', function () {
@@ -48,14 +71,17 @@ test('DDR-1 parse: columns found by HEADER, not position -- a moved column still
   // swap "IB ext answered" (L) with "Answer %" (F)
   [moved[5], moved[11]] = [moved[11], moved[5]]; [row[5], row[11]] = [row[11], row[5]];
   const g = [moved, row];
-  assert.equal(plain(h.fn('ddrParseReport_')(g)).agents[0].total, 16);
-  const cut = HEADER.slice(); cut[17] = 'Something else';
-  assert.match(plain(h.fn('ddrParseReport_')([cut, HEM])).error, /no column "IB ext missed \(busy\)"/);
+  assert.equal(plain(h.fn('ddrParseReport_')(g)).agents[0].total, 8);
+  const moved2 = HEADER.slice(); const row2 = HEM.slice();
+  [moved2[21], moved2[23]] = [moved2[23], moved2[21]]; [row2[21], row2[23]] = [row2[23], row2[21]];
+  assert.equal(plain(h.fn('ddrParseReport_')([moved2, row2])).agents[0].total, 8, 'the direct-line column is found by name');
+  const cut = HEADER.slice(); cut[21] = 'Something else';
+  assert.match(plain(h.fn('ddrParseReport_')([cut, HEM])).error, /no column "IB ext on their direct line"[\s\S]*Download the month again/);
   assert.match(plain(h.fn('ddrParseReport_')([['Name', 'x'], ['a', 1]])).error, /No header row starting with "Agent"/);
 });
 
 test('DDR-1 parse: an agent listed twice (two departments) is summed; the header pasted alone leaves the month to ask', function () {
-  const p = plain(h.fn('ddrParseReport_')([HEADER, agent('Ana Ruiz', 'Spanish', 1, 1, 0), agent(' ana  ruiz', 'CSR', 2, 0, 0)]));
+  const p = plain(h.fn('ddrParseReport_')([HEADER, agent('Ana Ruiz', 'Spanish', 2), agent(' ana  ruiz', 'CSR', 2)]));
   assert.equal(p.month, null);
   assert.equal(p.allDepts, false);
   assert.deepEqual(p.agents.map((a) => [a.name, a.total, a.depts]), [['Ana Ruiz', 4, ['Spanish', 'CSR']]]);
@@ -70,8 +96,6 @@ test('DDR-1 parse: two months refused; part of a month, a clamped end and missin
   assert.match(p.warnings[0], /2026-02-01 to 2026-02-20, not the whole month \(2026-02-01 to 2026-02-28\)/);
   assert.match(p.warnings[1], /stops at 2026-02-20 \(you asked through 2026-02-28\)/);
   assert.match(p.warnings[2], /2026-02-09 2026-02-10/);
-  const blank = agent('Bo Lee', 'CSR', 3, '', '');
-  assert.match(plain(h.fn('ddrParseReport_')([HEADER, blank])).warnings[0], /1 agent row\(s\) have a blank/);
 });
 
 test('DDR-1 month headers: the shapes a report row 1 holds, incl. a typed "Jan 26" that Sheets made a date', function () {
@@ -91,14 +115,14 @@ test('DDR-1 month headers: the shapes a report row 1 holds, incl. a typed "Jan 2
 
 test('DDR-1 plan: matches names loosely, finds the month column, never writes a formula or a Total row, 0 only for an all-dept CSV', function () {
   const parsed = h.fn('ddrParseReport_')(csv('2026-02-01', '2026-02-28', 'All departments',
-    [HEM, agent('ana ruiz', 'CSR', 2, 1, 0), agent('New Hire', 'Sales', 4, 0, 0), agent('Zero Guy', 'Sales', 0, 0, 0)]));
+    [HEM, agent('ana ruiz', 'CSR', 3), agent('New Hire', 'Sales', 4), agent('Zero Guy', 'Sales', 0)]));
   const headers = ['Agent', 'Jan 26', 'Feb 26', 'Mar 26'];
   const names = ['Hem Raval', 'Ana Ruiz', 'Gone Person', 'Formula Kid', 'Total'];
   const formulas = ['', '', '', '=1+1', '=SUM(C2:C5)'];
   const p = plain(h.fn('ddrPlan_')(parsed, '2026-02', names, formulas, headers));
   assert.equal(p.monthCol, 3);
   assert.equal(p.newColumn, false);
-  assert.deepEqual(p.writes, [{ row: 2, value: 16 }, { row: 3, value: 3 }, { row: 4, value: 0 }]);
+  assert.deepEqual(p.writes, [{ row: 2, value: 8 }, { row: 3, value: 3 }, { row: 4, value: 0 }]);
   assert.equal(p.zeroed, 1);
   assert.deepEqual(p.skippedFormula, ['Formula Kid']);
   assert.deepEqual(p.notListed, [{ name: 'New Hire', total: 4, depts: ['Sales'] }], 'a zero-call agent off the list is not news');
@@ -106,7 +130,7 @@ test('DDR-1 plan: matches names loosely, finds the month column, never writes a 
 
   const one = h.fn('ddrParseReport_')(csv('2026-02-01', '2026-02-28', 'Power', [HEM]));
   const p1 = plain(h.fn('ddrPlan_')(one, '2026-04', ['Hem Raval', 'Ana Ruiz'], [], headers));
-  assert.deepEqual(p1.writes, [{ row: 2, value: 16 }], 'a one-department CSV leaves other agents alone');
+  assert.deepEqual(p1.writes, [{ row: 2, value: 8 }], 'a one-department CSV leaves other agents alone');
   assert.equal(p1.newColumn, true);
   assert.equal(p1.monthCol, 5, 'a missing month goes after the last header');
 });
@@ -145,7 +169,7 @@ test('DDR-1 flow: writes the month column, keeps a formula, offers the off-list 
   const here = makeFakeSpreadsheet({ id: 'cdrImportSs00000000000000', name: 'CDR Import' });
   const scratch = makeFakeSpreadsheet({ id: 'scratchSsAAAAAAAAAAAAAAAA', name: 'Scratch',
     sheets: { 'direct-calls_2026-03-01_2026-03-31': csv('2026-03-01', '2026-03-31', 'All departments',
-      [HEM, agent('Ana Ruiz', 'CSR', 2, 1, 0), agent('New Hire', 'Sales', 4, 0, 0)]) } });
+      [HEM, agent('Ana Ruiz', 'CSR', 3), agent('New Hire', 'Sales', 4)]) } });
   const report = makeFakeSpreadsheet({ id: 'reportSsBBBBBBBBBBBBBBBBBB', name: 'Direct dial report',
     sheets: { Counts: [['Agent', 'Jan 26', 'Feb 26'], ['Hem Raval', 9, 7], ['Ana Ruiz', 1, 2], ['Total', '=SUM(B2:B3)', '=SUM(C2:C3)']] } });
   const others = { scratchSsAAAAAAAAAAAAAAAA: scratch, reportSsBBBBBBBBBBBBBBBBBB: report };
@@ -154,19 +178,19 @@ test('DDR-1 flow: writes the month column, keeps a formula, offers the off-list 
   assert.equal(cell(report, 'Counts', 1, 4), 'Mar 26');
   assert.deepEqual(plain(report.getSheetByName('Counts')._numberFormats),
     [{ startRow: 1, startCol: 4, numRows: 1, numCols: 1, format: '@' }], 'the new header is plain text, so "Mar 26" stays a label');
-  assert.equal(cell(report, 'Counts', 2, 4), 16);
+  assert.equal(cell(report, 'Counts', 2, 4), 8);
   assert.equal(cell(report, 'Counts', 3, 4), 3);
   assert.equal(cell(report, 'Counts', 4, 4), '', 'the Total row is never written');
   assert.equal(cell(report, 'Counts', 4, 2), '=SUM(B2:B3)', 'earlier months untouched');
   assert.equal(cell(report, 'Counts', 5, 1), 'New Hire', 'added below the list on Yes');
   assert.equal(cell(report, 'Counts', 5, 4), 4);
   assert.match(r.last.msg, /Mar 26 written to Direct dial report \/ Counts \(new column at the end\)/);
-  assert.match(r.last.msg, /Outside calls to their direct lines: 23\./);
+  assert.match(r.last.msg, /Outside calls to their direct lines: 15\./);
   assert.deepEqual(JSON.parse(h.state.props.DIRECT_DIAL_REPORT_DEST), { id: 'reportSsBBBBBBBBBBBBBBBBBB', name: 'Direct dial report', tab: 'Counts' });
 
   // Next month: blank = the remembered report; the existing column is overwritten in place.
   const scratch2 = makeFakeSpreadsheet({ id: 'scratchSsAAAAAAAAAAAAAAAA', name: 'Scratch',
-    sheets: { Sheet1: csv('2026-03-01', '2026-03-31', 'All departments', [agent('Hem Raval', 'Power', 1, 1, 1)]) } });
+    sheets: { Sheet1: csv('2026-03-01', '2026-03-31', 'All departments', [agent('Hem Raval', 'Power', 3)]) } });
   others.scratchSsAAAAAAAAAAAAAAAA = scratch2;
   const r2 = run(here, others, [LINK('scratchSsAAAAAAAAAAAAAAAA'), '', '']);
   assert.match(r2.seen.filter((s) => s.kind === 'prompt')[2].msg, /blank = Direct dial report \/ Counts/);
@@ -192,7 +216,7 @@ test('DDR-1 flow: a month with missing workdays asks first, and No writes nothin
   const r2 = run(here, others, [LINK('scratchSsAAAAAAAAAAAAAAAA'), 'CSV', 'may 2026', LINK('reportSsBBBBBBBBBBBBBBBBBB'), 'YES']);
   assert.match(r2.seen.find((s) => s.kind === 'alert' && /check May 26/.test(s.title)).msg,
     /as you typed it[\s\S]*not marked All departments/);
-  assert.equal(cell(report, 'Counts', 2, 2), 16);
+  assert.equal(cell(report, 'Counts', 2, 2), 8);
 });
 
 test('DDR-1 flow: a CSV that spans two months is refused before anything is asked about the report', function () {
@@ -214,7 +238,7 @@ test('DDR-1: every line and column it reads is still written by the dashboard\'s
   assert.ok(i >= 0, 'the Direct Calls CSV writer');
   const csv = src.slice(i, src.indexOf("(d.agents || []).forEach", i));
   const C = JSON.parse(JSON.stringify(h.ctx.DDR_COLS_));
-  for (const label of [C.agent, C.dept, C.answered, C.missedFree, C.missedBusy]) {
+  for (const label of [C.agent, C.dept, C.answered, C.missedFree, C.missedBusy, C.line, C.unsplit]) {
     assert.ok(csv.includes("'" + label + "'"), 'the CSV header carries "' + label + '"');
   }
   for (const line of ["'Scope'", "'All departments'", "'Data runs through'", "'Workdays with no data'", "meta.from + ' to ' + meta.to"]) {
