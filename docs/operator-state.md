@@ -5004,9 +5004,12 @@ When something looks wrong, before assuming a code bug, check:
     `DIAL_IN_LABELS` key, not seen with a menu step in 120 days) to every
     outside work-window call in Neon `direct_calls` -- so its numbers are the
     CSV's -- and labels each number of a person with two or more, first match
-    wins: **shared-line** (it reached 3+ people, or two with neither one
-    dominant: a company line ringing straight -- add it to `DIAL_IN_LABELS`,
-    #33, and its calls then count as "a main line"); **someone-else** (it
+    wins: **shared-line** (it reached two or more people with nobody taking
+    most of its calls: a company line ringing straight -- add it to
+    `DIAL_IN_LABELS`, #33, and its calls then count as "a main line"; NEVER
+    add someone's own DID, which would move their own calls to "a main
+    line". DLN-4: a personal DID that colleagues cover now and then has a
+    dominant owner and is not shared); **someone-else** (it
     mostly reached another, named person, 2x their calls: that person's line
     reaching this one -- 8x8 forwarding leaves no colleague leg, so the import
     reads it as straight; check that person's forwarding); **own** (their
@@ -5027,7 +5030,12 @@ When something looks wrong, before assuming a code bug, check:
     read; the step's unguarded `setQueryTimeout(120)` is now try/caught
     (DLN-3) and a refusal is logged and returned as `timeoutRefused`. If a run
     shows `timeoutRefused`, the platform rejects that bound -- report it, since
-    the connection wrapper asks every dashboard read for the same 120 s.
+    the connection wrapper asks every dashboard read for the same 120 s. The
+    2026-12-16 run did (`timeoutRefused: Invalid argument`), which is what
+    #103 measures. Read its single-call numbers with care: most of the
+    "changed" / "second" entries that run listed were one call each on
+    numbers that do not look like company DIDs (toll-free, 10-digit, 3-digit),
+    so check a sample call's dial-in column before treating one as a DID.
 
 102. **The monthly direct-line report import (DDR-1, owner 2026-12-09;
     cdr-import, CDR Tools -> Reports -> "Direct-line calls: add a
@@ -5047,3 +5055,21 @@ When something looks wrong, before assuming a code bug, check:
     dashboard's (`script-9-inbound-direct.html`), so its labels are pinned
     from this side by `direct-dial-report.test.js`. Push cdr-import from main
     so the menu item stays.
+
+103. **`probeNeonQueryTimeout` -- the largest statement timeout the platform
+    accepts (NTQ-1, owner 2026-12-16; dashboard, admin, editor-run,
+    READ-ONLY).** #101's live run logged `setQueryTimeout(120) refused:
+    Invalid argument`. Every connection wrapper (`neonTimedConn_`,
+    cdr-report's `cdrTimedConn_`) and nearly every other timeout call
+    try/catches `setQueryTimeout`, so a value over the platform's limit is
+    dropped SILENTLY and that statement runs unbounded until the execution
+    ceiling (#70), whose kill skips the fallbacks. The probe tries a range of
+    values on a real Neon statement, plain and prepared, narrows to the exact
+    largest accepted value, runs `SELECT 1` at it, and lists every configured
+    timeout in the three projects with `OVER` or `ok` against it (the
+    dashboard's live, the sibling projects' pinned to their source by
+    `neon-timeout-probe.test.js`). Run it once from the editor and send the
+    first log line: `OK` / `CHECK` (a refusal below an accepted value, or the
+    limit did not run -- read the per-value lines) / `INCONCLUSIVE` / `FAILED`.
+    Nothing is changed by it; lowering the OVER values to the measured limit
+    is the follow-up.

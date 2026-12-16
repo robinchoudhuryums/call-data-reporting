@@ -19,7 +19,7 @@ const WINDOW_LINES = 26;
 // file -> enclosing function names that are exempt, each a scalar probe.
 const EXEMPT = {
   'NeonKeepWarm.gs':  ['keepNeonWarm_'],          // SELECT 1
-  'NeonRead.gs':      ['neonGetMaxDqeDate_', 'neonGetMinDqeDate_'],
+  'NeonRead.gs':      ['neonGetMaxDqeDate_', 'neonGetMinDqeDate_', 'probeNeonQueryTimeout'],   // NTQ-1: SELECT 1 at the measured limit
   'QCDReport.gs':     ['neonGetMaxQcdDate_', 'neonGetMinQcdDate_', 'neonQcdMaxDate_'],
   'NeonBackup.gs':    ['nbMinMonth_'],
   'NeonCoverage.gs':  ['ncNeonMinDate_'],

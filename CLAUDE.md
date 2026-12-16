@@ -2067,6 +2067,7 @@ items for anything it flags or doesn't cover.)
 100. Releasing the Insights brief to managers (BRF-1) -- Health → "Released to managers" sets `INSIGHTS_BRIEF_MANAGERS`; presentation only, View-as follows it; unset = admin trial
 101. `probeDirectLineNumbers` (DLN-1, dashboard, read-only): why a person shows more than one direct-line number -- labels each as shared line / someone else's / a number change / a second DID
 102. The monthly direct-line report import (DDR-1, cdr-import, CDR Tools -> Reports): one month's Direct Calls CSV -> outside calls per person into the owner's report tab; `DIRECT_DIAL_REPORT_DEST`
+103. `probeNeonQueryTimeout` (NTQ-1, dashboard, read-only): the largest `setQueryTimeout` the platform accepts, and which configured timeouts are over it -- those run unbounded, since every wrapper swallows the refusal
 
 ## Cycle Workflow Config
 
