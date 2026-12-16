@@ -147,6 +147,12 @@ function runNeonBackup_() {
       // either -- the P5 lesson, applied as the capture ships.
       { table: 'direct_calls',        dateCol: 'call_date', cast: 'date',        orderBy: 'call_date, call_id, agent_name, direction' },
     ];
+    // BO-1 (owner 2026-12-16): the run budget cuts the LAST tables, so a
+    // table the previous run did not reach (or left partial) goes first --
+    // or a busy month on the earlier tables starves direct_calls every run.
+    var lastBackup = '';
+    try { lastBackup = PropertiesService.getScriptProperties().getProperty('NEON_BACKUP_LAST_RESULT') || ''; } catch (eLb) {}
+    monthlies = nbMonthlyOrder_(monthlies, lastBackup);
     var journeyDays = nbJourneyDays_();
     for (var m = 0; m < monthlies.length; m++) {
       var spec = monthlies[m];
@@ -345,6 +351,23 @@ function runNeonBackup_() {
 }
 
 // ── Internals ─────────────────────────────────────────────────────────
+
+/**
+ * PURE. BO-1: the monthly tables in run order -- every table the previous
+ * run's outcome names as `<table> not reached` or `<table> partial (` first,
+ * in their usual order, then the rest. An unreadable or clean outcome keeps
+ * the usual order.
+ */
+function nbMonthlyOrder_(specs, lastResult) {
+  var res = String(lastResult || '');
+  var behind = function (t) {
+    // Anchored on the ' | ' separator, so one table's name inside another's never matches.
+    var at = function (tail) { return res.indexOf('| ' + t + tail) >= 0 || res.indexOf(t + tail) === 0; };
+    return at(' not reached') || at(' partial (');
+  };
+  return specs.filter(function (s) { return behind(s.table); })
+    .concat(specs.filter(function (s) { return !behind(s.table); }));
+}
 
 // OPS-4: per-file size budget. Drive setContent has historically
 // failed/truncated around ~10MB; stay comfortably under. Months whose

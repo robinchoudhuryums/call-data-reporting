@@ -431,7 +431,8 @@ tests/
                               per-call steps HELD -- PARTIAL, not ok --
                               without a clean backup in 15 days, unless
                               NEON_RETENTION_WITHOUT_BACKUP=true),
-                              neon-backup (ENG-1: the closed-month rule,
+                              neon-backup (BO-1: a table the previous run
+                              did not reach goes first; ENG-1: the closed-month rule,
                               driven through the REAL runNeonBackup_ over
                               an in-memory Drive -- a month is rewritten
                               until a run lands >= 3 days after it closed,
