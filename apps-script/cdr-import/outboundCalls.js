@@ -408,7 +408,7 @@ function writeOutboundCallsToNeon(rawRows, opts) {
     }
   } catch (e) {
     Logger.log('writeOutboundCallsToNeon failed (best-effort): ' + (e && e.message ? e.message : e));
-    return { inserted: 0, skipped: 0, error: true };
+    return { inserted: 0, skipped: 0, error: true, errorMessage: icWriterErrorReason_(e) };
   }
 }
 
@@ -527,7 +527,7 @@ function backfillOutboundCalls(fromIso, toIso, force) {
       if (!legs.length) { skippedEmpty++; continue; }
       var res = writeOutboundCallsToNeon(legs, { authoritative: true, expectedDateIso: c.iso });
       if (res && res.error) {
-        failures.push(c.iso);
+        failures.push(c.iso + (res.errorMessage ? ' (' + res.errorMessage + ')' : ''));   // NR-1
       } else if (res && (res.allStray || res.allUnparsed)) {
         // C-1/C-6: mislabeled/wrong-day sheet or all-unparseable dates --
         // the writer refused; count as a failure.

@@ -3155,13 +3155,15 @@ if (!skipCDR && obcHD) {
             status: 'failure',
             rows: null,
             durationMs: Date.now() - inboundStart,
-            notes: dateObj.toDateString() + ' | writer reported error (see cdr-import execution log)',
+            notes: dateObj.toDateString() + ' | writer reported error: '   // NR-1
+              + (inboundRes.errorMessage || '(see cdr-import execution log)'),
           });
         } catch (logErr) { /* best-effort */ }
         try {
           notifyNeonWriteFailure('processIntegratedHistory:Inbound (' + dateObj.toDateString() + ')',
             'writeInboundCallsToNeon reported an error; inbound_calls was NOT refreshed for this date. '
-            + 'See the cdr-import execution log for the underlying exception. '
+            + (inboundRes.errorMessage ? 'Error: ' + inboundRes.errorMessage + '. '   // NR-1
+              : 'See the cdr-import execution log for the underlying exception. ')
             + 'Re-import the date (or run backfillInboundCalls) once fixed.');
         } catch (notifyErr) { /* best-effort */ }
       } else if (inboundRes && inboundRes.unreachable) {
@@ -3299,13 +3301,15 @@ if (!skipCDR && obcHD) {
             status: 'failure',
             rows: null,
             durationMs: Date.now() - outboundStart,
-            notes: dateObj.toDateString() + ' | writer reported error (see cdr-import execution log)',
+            notes: dateObj.toDateString() + ' | writer reported error: '   // NR-1
+              + (outboundRes.errorMessage || '(see cdr-import execution log)'),
           });
         } catch (logErr) { /* best-effort */ }
         try {
           notifyNeonWriteFailure('processIntegratedHistory:Outbound (' + dateObj.toDateString() + ')',
             'writeOutboundCallsToNeon reported an error; outbound_calls was NOT refreshed for this date. '
-            + 'See the cdr-import execution log for the underlying exception. '
+            + (outboundRes.errorMessage ? 'Error: ' + outboundRes.errorMessage + '. '   // NR-1
+              : 'See the cdr-import execution log for the underlying exception. ')
             + 'Re-import the date (or run backfillOutboundCalls) once fixed.');
         } catch (notifyErr) { /* best-effort */ }
       } else if (outboundRes && outboundRes.unreachable) {

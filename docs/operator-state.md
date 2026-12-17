@@ -2512,7 +2512,8 @@ When something looks wrong, before assuming a code bug, check:
     (paid tier vs shorter `NEON_RETENTION_*` horizons) has its inputs on
     the page. Unset, it is informational (muted). Set `NEON_STORAGE_CAP_MB`
     to the plan's allowance (the free tier is 512) and it warns at 80% --
-    at 100% every Neon WRITE fails while every read still says "reachable".
+    at 100% every Neon WRITE fails while every read still says "reachable" -- the
+    capture failure rows then name the database's refusal (NR-1).
     Two things to know when reading it: it is a FLOOR (the console figure
     also counts Neon's history retention, which no query inside the
     database can see), and a DELETE -- the weekly prune in (b) included --

@@ -179,6 +179,9 @@ tests/
                               forwarded-method sweep), inbound-calls /
                               outbound-calls (the two per-call captures:
                               builder gates + authoritative/P-1/hash pins,
+                              NR-1: a refused write's reason reaches the
+                              backfill FAILED entry + the daily failure row,
+                              phone-shaped runs masked,
                               plus the shared-leg-tree scoping: originator-
                               scoped `answered`, the abandon-leg fallback,
                               and the queue-leg originator identity;

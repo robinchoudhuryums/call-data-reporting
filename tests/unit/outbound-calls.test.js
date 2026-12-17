@@ -565,3 +565,88 @@ test('NX-2: the inbound side\'s outbound-busy index sees the call too (an inboun
   const idx = JSON.parse(JSON.stringify(h.call('icBusyIndexes_', groups, {})));
   assert.equal(idx.outboundBusy.length, 1, 'the call with an Incoming recording leg is an outbound call to every index');
 });
+
+// NR-1: a refused Neon write used to reach Pipeline Health, the watchdog email
+// and the backfill summary as a bare "FAILED: <date>" -- the reason lived only
+// in the execution log (the 2026-12-17 storage-cap episode). The writers now
+// return a safe one-line `errorMessage`, and every consumer shows it.
+const NR1_ERR = 'ERROR: could not extend file because project size limit (512 MB) has been exceeded';
+function nr1ThrowingConn(cap) {
+  cap.rollbacks = 0;
+  return {
+    setAutoCommit: function () {},
+    createStatement: function () {
+      return { execute: function (sql) { if (/^INSERT|^DELETE/.test(sql)) throw new Error(NR1_ERR); return true; },
+        executeQuery: function () { throw new Error(NR1_ERR); }, close: function () {} };
+    },
+    commit: function () {}, rollback: function () { cap.rollbacks++; }, close: function () {},
+  };
+}
+
+test('NR-1: a refused write returns the database error as errorMessage (both writers)', function () {
+  const saved = h.ctx.getReachableNeonConn_;
+  try {
+    delete h.state.props.HMAC_SECRET;
+    const capOut = {};
+    h.ctx.getReachableNeonConn_ = function () { return nr1ThrowingConn(capOut); };
+    const out = h.call('writeOutboundCallsToNeon', OB_ROWS, { authoritative: true, expectedDateIso: '2026-07-22' });
+    assert.equal(out.error, true);
+    assert.match(out.errorMessage, /project size limit \(512 MB\) has been exceeded/);
+    assert.equal(capOut.rollbacks, 1, 'the transaction rolled back, so the stored rows stand');
+
+    const capIn = {};
+    h.ctx.getReachableNeonConn_ = function () { return nr1ThrowingConn(capIn); };
+    const inb = h.call('writeInboundCallsToNeon', F2_INBOUND_ONLY, { authoritative: true, expectedDateIso: '2026-07-22' });
+    assert.equal(inb.error, true);
+    assert.match(inb.errorMessage, /project size limit \(512 MB\) has been exceeded/);
+  } finally {
+    h.ctx.getReachableNeonConn_ = saved;
+  }
+});
+
+test('NR-1: the reason is one line, capped, and never carries a phone-number-shaped run', function () {
+  const r = h.call('icWriterErrorReason_', new Error('Failing row contains (1762242202191, 12145550123,\n  2145550199, +12145550188)'));
+  assert.ok(!/\n/.test(r), 'one line');
+  assert.match(r, /1762242202191/, 'a 13-digit call id survives');
+  assert.ok(!/2145550123|2145550199|2145550188/.test(r), 'no 10/11-digit number survives: ' + r);
+  assert.equal(h.call('icWriterErrorReason_', new Error('x'.repeat(500))).length, 200);
+  assert.equal(h.call('icWriterErrorReason_', 'plain string'), 'plain string');
+});
+
+test('NR-1: a backfill FAILED entry names the writer\'s reason (both backfills)', function () {
+  const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
+  const saved = { im: h.ctx.icFetchMirroredDates_, om: h.ctx.ocFetchMirroredDates_,
+                  iw: h.ctx.writeInboundCallsToNeon, ow: h.ctx.writeOutboundCallsToNeon,
+                  log: h.ctx.logPipelineHealthWithFallback_ };
+  const rows = [];
+  h.ctx.icFetchMirroredDates_ = function () { return {}; };
+  h.ctx.ocFetchMirroredDates_ = function () { return {}; };
+  h.ctx.writeInboundCallsToNeon = function () { return { inserted: 0, skipped: 0, error: true, errorMessage: 'size limit exceeded' }; };
+  h.ctx.writeOutboundCallsToNeon = function () { return { inserted: 0, skipped: 0, error: true, errorMessage: 'size limit exceeded' }; };
+  h.ctx.logPipelineHealthWithFallback_ = function (ss, ev) { rows.push(ev); };
+  try {
+    h.state.props.HMAC_SECRET = 's3cret';
+    for (const [fn, step] of [['backfillInboundCalls', 'inboundBackfill'], ['backfillOutboundCalls', 'outboundBackfill']]) {
+      rows.length = 0;
+      h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Call_Legs_2026-09-01': [['CALL ID'], ['1']] } });
+      const res = h.call(fn, null, null, false);
+      assert.equal(res.failures, 1, fn);
+      const row = rows.filter(function (r) { return r.step === step; })[0];
+      assert.equal(row.status, 'failure', fn);
+      assert.match(row.notes, /FAILED: 2026-09-01 \(size limit exceeded\)/, fn);
+    }
+  } finally {
+    delete h.state.props.HMAC_SECRET;
+    h.ctx.icFetchMirroredDates_ = saved.im; h.ctx.ocFetchMirroredDates_ = saved.om;
+    h.ctx.writeInboundCallsToNeon = saved.iw; h.ctx.writeOutboundCallsToNeon = saved.ow;
+    h.ctx.logPipelineHealthWithFallback_ = saved.log;
+  }
+});
+
+test('NR-1: the daily import\'s :Inbound / :Outbound failure row and email carry the reason', function () {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../../apps-script/cdr-import/autoImport.js'), 'utf8');
+  for (const t of ['inbound', 'outbound']) {
+    assert.ok(src.includes("' | writer reported error: '   // NR-1\n              + (" + t + "Res.errorMessage"), t + ' Pipeline Health note');
+    assert.ok(src.includes('(' + t + "Res.errorMessage ? 'Error: ' + " + t + 'Res.errorMessage'), t + ' admin email');
+  }
+});
