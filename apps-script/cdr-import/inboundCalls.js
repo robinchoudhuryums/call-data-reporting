@@ -407,6 +407,18 @@ function icSqlHash_(h) { return (typeof h === 'string' && /^[0-9a-f]{64}$/.test(
  * being marked done with the phantoms still in place. A missing table is a
  * clean no-op (nothing to delete yet).
  */
+// NR-1: the writer's error, made safe to put in a Pipeline Health note, an
+// admin email or a backfill summary. The full text still goes to the execution
+// log; this copy is one line, capped, and any standalone 10-11 digit run (the
+// shape of a phone number) is masked, so a database error that echoes a value
+// can never carry a caller's number out (INV-62). Call ids (13 digits) survive.
+function icWriterErrorReason_(e) {
+  var msg = (e && e.message) ? e.message : String(e);
+  msg = msg.replace(/\s+/g, ' ').trim()
+    .replace(/(^|[^\d])1?\d{10}(?!\d)/g, '$1[number]');
+  return msg.length > 200 ? msg.slice(0, 197) + '...' : msg;
+}
+
 function icDeleteDateOnly_(table, dateIso, label) {
   var conn = null;
   try {
@@ -433,7 +445,7 @@ function icDeleteDateOnly_(table, dateIso, label) {
       return { inserted: 0, skipped: 0, cleared: true };
     }
     Logger.log('%s: zero-record cleanup for %s failed (best-effort): %s', label, dateIso, msg);
-    return { inserted: 0, skipped: 0, error: true };
+    return { inserted: 0, skipped: 0, error: true, errorMessage: icWriterErrorReason_(e) };
   } finally {
     if (conn) { try { conn.close(); } catch (ce) {} }
   }
@@ -1702,7 +1714,7 @@ function writeInboundCallsToNeon(rawRows, opts) {
     }
   } catch (e) {
     Logger.log('writeInboundCallsToNeon failed (best-effort): ' + (e && e.message ? e.message : e));
-    return { inserted: 0, skipped: 0, error: true };
+    return { inserted: 0, skipped: 0, error: true, errorMessage: icWriterErrorReason_(e) };
   }
 }
 
@@ -2026,7 +2038,7 @@ function backfillInboundCalls(fromIso, toIso, force) {
       // the previous day inside Call_Legs_<iso> must not delete that day.
       var res = writeInboundCallsToNeon(legs, { authoritative: true, expectedDateIso: c.iso });
       if (res && res.error) {
-        failures.push(c.iso);
+        failures.push(c.iso + (res.errorMessage ? ' (' + res.errorMessage + ')' : ''));   // NR-1
       } else if (res && (res.allStray || res.allUnparsed)) {
         // C-1/C-6: the sheet's contents are ALL dated outside its own
         // name-derived date (mislabeled sheet) or ALL unparseable (format
