@@ -47,8 +47,8 @@ function legsTab(start) {
 
 // ── RB-1 + RB-7: the bulk queue ────────────────────────────────────────────────
 
-function bulkHarness() {
-  const h = loadGas({ project: 'cdr-import', files: ['buildDQEHistoricalData.js', 'autoImport.js'] });
+function bulkHarness(extraFiles) {
+  const h = loadGas({ project: 'cdr-import', files: ['buildDQEHistoricalData.js', 'autoImport.js'].concat(extraFiles || []) });
   h.ctx.writeDQERowsToNeon = function () { return { skipped: 0 }; };
   h.ctx.notifyNeonWriteFailure = function () {};
   function leg(o) {
@@ -154,6 +154,46 @@ test('PCC-2: a bulk date whose Pending Archive queue throws keeps its existing r
   const fin = b.alerts[b.alerts.length - 1][1];
   assert.match(fin, /2026-07-09/);
   assert.ok(!/✅ 2026-07-09/.test(fin), 'the failed date is not reported a success');
+});
+
+// HST-1 (cycle 262, H1): the closing alert used to be the only record of a bulk
+// date that failed. Driven through the REAL bulk run: a source pin on the call
+// text cannot see a guard that has been switched off.
+test('HST-1: a bulk date that failed stays on the failed list after the run closes; a rebuilt one leaves it', function () {
+  const b = bulkHarness(['historyStatus.js']);
+  b.h.ctx.processBatchArchive = function () { return { cdrCount: 0, qpathCount: 0, qcdCount: 0, csrCount: 0 }; };
+  const published = [];
+  b.h.ctx.historyStatusPublishSafe_ = function (source, ss) {
+    published.push({ source: source, ss: ss, queueOpen: b.h.state.props.bulkQueue !== undefined });
+    return null;
+  };
+  // 07-07 failed in an EARLIER run and rebuilds cleanly in this one.
+  b.h.state.props.BULK_FAILED_DATES = JSON.stringify({ '2026-07-07': { at: '2026-07-10T12:00:00.000Z', why: 'failed: earlier run' } });
+  b.h.call('processBulkQueue');
+
+  const kept = JSON.parse(b.h.state.props.BULK_FAILED_DATES);
+  assert.deepEqual(Object.keys(kept), ['2026-07-08'], 'only the date this run did not rebuild; the rebuilt one is gone');
+  assert.match(kept['2026-07-08'].why, /^not fully rebuilt: DQE Historical Data was NOT rebuilt/);
+  assert.match(kept['2026-07-08'].at, /^\d{4}-\d{2}-\d{2}T/, 'stamped, so a later rebuild can be told from an earlier one');
+  assert.equal(published.length, 1, 'one publish, when the run closes');
+  assert.equal(published[0].source, 'bulk run closed');
+  assert.equal(published[0].ss, b.target, 'handed the target workbook it already has open');
+  assert.equal(published[0].queueOpen, false, 'after the queue is closed, so the tab does not show a finished run as waiting');
+});
+
+test('HST-1: a bulk date that THREW and was continued past is kept too', function () {
+  const b = bulkHarness(['historyStatus.js']);
+  b.h.ctx.processBatchArchive = function () { return { cdrCount: 0, qpathCount: 0, qcdCount: 0, csrCount: 0 }; };
+  b.h.ctx.historyStatusPublishSafe_ = function () { return null; };
+  const realQueue = b.h.ctx.queueToPendingArchive;
+  b.h.ctx.queueToPendingArchive = function (ss, results, dateObj) {
+    if (dateObj.getDate() === 9) throw new Error('Service Spreadsheets failed');
+    return realQueue.apply(null, arguments);
+  };
+  b.h.call('processBulkQueue');
+  const kept = JSON.parse(b.h.state.props.BULK_FAILED_DATES);
+  assert.deepEqual(Object.keys(kept).sort(), ['2026-07-08', '2026-07-09']);
+  assert.equal(kept['2026-07-09'].why, 'failed: Service Spreadsheets failed');
 });
 
 test('PCC-2: the bulk queue runs ahead of the force delete, and P-7 appends before it deletes', function () {

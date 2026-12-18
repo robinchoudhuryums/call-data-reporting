@@ -296,6 +296,29 @@ test('HST-1: every path that changes what a date is owed republishes the tab', f
   assert.match(SRC('cdr-import/CDR Tools.js'), /addItem\("Refresh History Status", "refreshHistoryStatus"\)/);
 });
 
+// Driven, not read: the prune's publish sits OUTSIDE its try/catch on purpose,
+// so the tab is refreshed on the night the prune itself failed -- the night an
+// operator most needs it.
+test('HST-1: the nightly prune republishes the tab -- on a clean run and on a failed one', function () {
+  const p = loadGas({ project: 'cdr-import', files: ['DeleteOldSheets.js'] });
+  const seen = [];
+  const health = [];
+  p.ctx.historyStatusPublishSafe_ = function (source) { seen.push(source); return null; };
+  p.ctx.logPipelineHealthWithFallback_ = function (ss, row) { health.push(row.status); };
+  p.ctx.deleteOldCDRSheets = function () { return { deleted: 2, kept: 12 }; };
+  p.call('runRetentionPrune_');
+  assert.deepEqual(seen, ['nightly prune']);
+  assert.deepEqual(health, ['success']);
+  p.ctx.deleteOldCDRSheets = function () { throw new Error('Service Spreadsheets timed out'); };
+  p.call('runRetentionPrune_');
+  assert.deepEqual(seen, ['nightly prune', 'nightly prune'], 'a prune that threw still refreshes the tab');
+  assert.deepEqual(health, ['success', 'failure']);
+  // and a project copy without the status file (a partial push) prunes as before
+  delete p.ctx.historyStatusPublishSafe_;
+  p.ctx.deleteOldCDRSheets = function () { return { deleted: 0, kept: 14 }; };
+  assert.doesNotThrow(function () { p.call('runRetentionPrune_'); });
+});
+
 // ── the publish, end to end ─────────────────────────────────────────────────
 
 const TAGS = {};
