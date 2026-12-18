@@ -741,6 +741,13 @@ INV-16 keeps the two `buildDQEHistoricalData.js` copies
 (cdr-import + cdr-report) byte-identical -- any edit to one is
 a two-file edit.
 
+**What is a date missing?** cdr-import publishes a `History Status` tab in
+the CDR Report workbook -- one row per recent date with what it holds, what it
+is still owed and what to run next -- and the dashboard's Health page reads it
+(the "History: dates owed something" row). Start there before re-importing
+anything; Operator State #105 describes every column, #56 the re-import
+itself.
+
 **Extending history backwards (older pre-pipeline data).** The trend
 charts only reach as far back as `DQE Historical Data` does. To extend
 them with older rows you already have in another spreadsheet (same

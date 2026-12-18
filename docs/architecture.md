@@ -77,7 +77,7 @@ External CDR system (telephony provider)
 
 | Layer | Apps Script project | Files (representative) | This repo path |
 |---|---|---|---|
-| CSV ingest | CDR Import | `autoImport.js`, `importBulkCSVsFromDrive.js` (pending Drive auth), `AbandonedFilter.js` + `AbandonedFilterDialog.html` (the abandoned-call filter dialog, AF-1), `CDR Tools.js`, `DeleteOldSheets.js`, `neonWrite.js`, `inboundCalls.js` (per-call inbound capture -> Neon `inbound_calls` + `backfillInboundCalls`), `outboundCalls.js` (per-call outbound capture -> Neon `outbound_calls` + `backfillOutboundCalls`, Option B), `directCallMetrics.js` (direct-extension call metrics, cdr-import-only), `NeonMirror.js` (the deferred Neon mirror queue drain), `queueSplitSample.js`, `qcdDqeDiagnostic.js` (read-only QCD-vs-DQE gate diagnostic, Operator State #66), `execCeilingProbe.js` (execution-ceiling probe, #70), `propRegistry.js` (the cdr-import Script Property registry), `buildStamp.js`, `appsscript.json` | `apps-script/cdr-import/` |
+| CSV ingest | CDR Import | `autoImport.js`, `importBulkCSVsFromDrive.js` (pending Drive auth), `AbandonedFilter.js` + `AbandonedFilterDialog.html` (the abandoned-call filter dialog, AF-1), `CDR Tools.js`, `DeleteOldSheets.js`, `neonWrite.js`, `inboundCalls.js` (per-call inbound capture -> Neon `inbound_calls` + `backfillInboundCalls`), `outboundCalls.js` (per-call outbound capture -> Neon `outbound_calls` + `backfillOutboundCalls`, Option B), `directCallMetrics.js` (direct-extension call metrics, cdr-import-only), `NeonMirror.js` (the deferred Neon mirror queue drain), `queueSplitSample.js`, `qcdDqeDiagnostic.js` (read-only QCD-vs-DQE gate diagnostic, Operator State #66), `execCeilingProbe.js` (execution-ceiling probe, #70), `bulkNeonFinish.js` (the bulk run's own Neon copy, BM-1 / BRS-1), `splitMultiDay.js` (splits a multi-day export into per-day tabs), `transferFilter.js` + `TransferShapesDialog.html` (the read-only transfer-shape probe), `queueSplitTalkProbe.js` (F41-0, #97), `directDialReport.js` (the monthly direct-line report import, DDR-1, #102), `ringCentralAdapter.js` (the RingCentral Call Records -> 8x8 Raw Data converter; step 1, NOT wired into the import -- [ringcentral-migration-plan.md](ringcentral-migration-plan.md)), `historyStatus.js` (publishes the `History Status` tab, HST-1 -- see "History Status" below), `propRegistry.js` (the cdr-import Script Property registry), `buildStamp.js`, `appsscript.json` | `apps-script/cdr-import/` |
 | Per-agent aggregation + downstream tooling | CDR Report | `buildDQEHistoricalData.js`, `DQEdrilldown.js`, `DQEDrilldownSidebar.html`, `dashboardCDR.js`, `dataFilters.js` (extraction sidebar), `dbHistorical.js`, `emailDailyReport.js`, `neonWrite.js`, `neonbackfill.js`, `inboundCallsExport.js` (Neon `inbound_calls` -> "Inbound Calls" fallback tab), `insuranceNumbers.js` (insurer-number hashing -> Neon `insurance_numbers`), `outboundCallsExport.js` (Neon `outbound_calls` -> "Outbound Calls" fallback tab), `sheetRepairs.js` (the DQE coercion repairs, the duplicate merge, the date-column census + Phase 1 normalize, the Phase 2 nightly sort check), `sheetSpace.js` (workbook cell-space trim, Operator State #62), `neonEgress.js`, `queueOverlapAudit.js`, `propRegistry.js` (the cdr-report Script Property registry), `buildStamp.js`, `CDR Tools menu.js`, `appsscript.json` | `apps-script/cdr-report/` |
 | Manager dashboard | Department Dashboard (standalone) | `Code.gs`, `Auth.gs`, `Data.gs`, `DayQuickView.gs` (QV-2: the day quick view's one request), `Config.gs`, `BuildStamp.gs`, `Setup.gs`, `Util.gs`, `Diagnostics.gs`, `MissedCallsReport.gs`, `IndividualReport.gs`, `InsightsReport.gs`, `InboundReport.gs`, `DirectCallReport.gs`, `OutboundReport.gs`, `AgentHome.gs`, `AgentDay.gs` (the 6d agent-day interaction view), `Coaching.gs`, `CallerLookup.gs`, `CompanyOverview.gs`, `QCDReport.gs`, `Alerts.gs`, `Notifications.gs` (Step 5: alert history, test send, the stricter-only manager layer), `AlertReasons.gs` (Step 5c: the admin-trial alert reasons), `Digest.gs`, `OrphanFix.gs`, `DeptConfig.gs`, `Escalations.gs`, `NeonRead.gs`, `NeonKeepWarm.gs`, `CacheWarm.gs`, `IngestWatchdog.gs`, `PipelineWatch.gs`, `NeonBackup.gs`, `NeonCoverage.gs`, `NeonRetention.gs`, `SheetCoverage.gs`, `SystemHealth.gs`, `SmokeCheck.gs`, `QueueReportEmail.gs`, `EmailKit.gs`, `DeptSummaryEmail.gs`, `DqeSilenceWatch.gs`, `dashboard.html`, `styles.html`, `script.html` (an ASSEMBLER -- it splices the `script-N-*.html` fragments into ONE IIFE), `agent.html` + `agentApp.html` (the separate agent-role page), `access_denied.html`, `appsscript.json` | `apps-script/department-dashboard/` |
 | Postgres mirror | shared lib used by both CDR Import and CDR Report | `neonWrite.js` (duplicated across both projects, currently identical) | see [known-issues.md](known-issues.md) |
@@ -144,6 +144,13 @@ several of these — see [known-issues.md](known-issues.md)).
    timezone (in `appsscript.json`) is `America/Chicago`. These don't match
    but the dashboard works around it. See `known-issues.md` if you ever
    touch this.
+7. **The `History Status` tab is a three-project contract (HST-1).**
+   cdr-import writes it, the dashboard's Health row reads it by tab name,
+   `Format` number and column NAMES, and cdr-import reads the export tabs'
+   pending dates back out of cdr-report's Pipeline Health note by the fixed
+   phrase "still to export:". Change one side and the row reads "unknown
+   layout" or the pending dates silently stop showing;
+   `tests/unit/history-status.test.js` pins all three.
 
 ## Pipeline reads the roster for name canonicalization
 
@@ -231,6 +238,38 @@ dashboard leaves the day out when it reads.
 Operator State #81 has the full list of surfaces, the admin "include them"
 switch and the engines' behaviour on such a day; Regression Scenario S68
 walks it.
+
+## History Status: what each date holds and is owed
+
+Correcting history spans two workbooks, six history sheets, seven Neon tables
+and several pending lists, each with its own signal. cdr-import's
+`historyStatus.js` (HST-1, Operator State #105) gathers them into ONE tab,
+`History Status`, in the CDR Report workbook: a row per date for yesterday
+back 30 days, plus any date still on a list.
+
+- **Reads (nothing else is written):** the six history sheets' date columns,
+  QCD call totals, one grouped count per Neon table, the `Build Ledger`,
+  the last 6000 `Pipeline Health` rows, the `Call_Legs_*` tabs in the CDR
+  Import workbook, and every pending list -- the bulk queue, `Pending
+  Archive`, the import retry ledger, the bulk run's Neon copy (queued, held,
+  failed or stalled), the `Neon Mirror Queue`, both export tabs' pending
+  dates, and `BULK_FAILED_DATES` (bulk dates that failed, kept after the
+  closing alert).
+- **Says, per date:** what it holds, what it is owed (from evidence, never
+  from absence alone -- a weekend's empty sheets are not owed), whether it
+  needs a person (`you`) or is clearing on its own (`auto`), and the next
+  action.
+- **Published by:** the nightly retention prune (the guaranteed refresh), a
+  completed daily import when time is left, a bulk run's close, the bulk Neon
+  copy's finish / stop / give-up, and CDR Tools -> Refresh History Status.
+  The publish never throws into the path it rides on.
+- **Read by:** the dashboard's `history-owed` Health row
+  (`SystemHealth.gs::healthHistoryOwedVerdict_`). The dashboard never writes
+  the tab (INV-01).
+
+It is a status view, not a third ledger: it holds no state of its own beyond
+`BULK_FAILED_DATES`, and the tab is rebuilt whole on every publish. It holds
+dates, counts and list names only -- never a caller's number or hash.
 
 ## Cross-project writes from the dashboard
 

@@ -140,7 +140,7 @@ npm run lint:gas
 # Unit tests (regression harness). Zero deps -- Node's built-in test
 # runner loads the real .gs/.js files into a vm with mocked Apps Script
 # globals (dashboard + the sibling cdr-report / cdr-import projects).
-# Non-zero exit on failure. ~180 suites pin the invariants, the report
+# Non-zero exit on failure. ~200 suites pin the invariants, the report
 # builders, the pipeline build, the Neon writers/readers, and every
 # flag-gated engine -- THE SUITE-BY-SUITE COVERAGE MAP LIVES IN
 # tests/README.md (its designated home; this block stopped enumerating
@@ -693,10 +693,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   (CRT-2, `sheet-repairs-merge.test.js`); every authoritative per-date writer
   deletes the date first, so Neon simply matches the sheet (F10).
   **The pipeline always WRITES this column; whether any dashboard surface USES
-  it is a separate switch** -- `QUEUE_SPLIT_SCOPE`, default `off` (Operator
-  State #42). So keep deploying and backfilling the split on its own urgency
-  (the 14-day window closes regardless); the reader gate does not slow that
-  down, and turning the gate on later costs nothing extra.
+  it is a separate switch** -- `QUEUE_SPLIT_SCOPE` (code default `off`; `dept`
+  in production, Operator State #42). Backfilling the split stays on its own
+  14-day clock either way.
 - **The work-window FLOOR is per QUEUE, the ceiling is not (R49).** The CSR
   family -- `DQE_EARLY_QUEUES` = `A_Q_CSR` / `A_Q_Intake` / `Backup CSR` /
   `A_Q_Spanish` -- starts at 6:00 AM PST (8:00 CST); every other queue keeps
@@ -974,19 +973,15 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `</script>`-in-scriptlet escape.
 - **Team-Insights volume gating on a length mismatch.**
   `Util.gs::buildTeamInsights_` takes an optional `opts.excludeVolume`;
-  Insights (`computeInsights_`) passes (and the retired Compare Ranges
-  passed) `{ excludeVolume: lengthMismatch }` so a different-length comparison
-  DROPS the raw cumulative-volume insights (answered / missed COUNTS --
-  apples-to-oranges across unequal windows) while keeping the
-  length-independent ones (answer rate %, avg talk time per-call).
-  Separately, the Insights at-a-glance HEADLINE
-  tone is neutralized (no green/orange "On track"/"Watch" banner -- falls
-  back to neutral) when the two windows differ by more than 7 days, so a
-  shaky comparison doesn't read as a false alarm (the sentences still
-  render). NOTE: these change `teamInsights` output without an INV-30 cache
-  bump -- the cache key already encodes the prior window (so the result is
-  deterministic per key); the only effect is a ≤6 h stale callout on
-  mismatched windows right after deploy.
+  Insights (`computeInsights_`) passes `{ excludeVolume: lengthMismatch }` so
+  a different-length comparison DROPS the raw cumulative-volume insights
+  (answered / missed COUNTS -- apples-to-oranges across unequal windows) while
+  keeping the length-independent ones (answer rate %, avg talk time per-call);
+  the client also neutralizes the at-a-glance HEADLINE tone when the two
+  windows differ by more than 7 days. **Since CA-2 the Insights client always
+  sends the preceding same-workday window (INV-28), so only a request with an
+  explicit `priorFrom`/`priorTo` reaches this path** -- the server logic stays,
+  pinned by `insights-report.test.js` (INV-35).
 - **Chart.js CDN-failure fallback (`safeChart_`).** Every chart is created
   through `safeChart_(target, config)` (script-1-core), NOT `new Chart(...)`
   directly. It's a transparent pass-through when `Chart` is defined (common
@@ -1580,7 +1575,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   top 5 tables (neon-retention.test.js). Every other row is described in its Operator State item
   (`build-stamp` / `deploy-currency` #2, `retention-risk` #40/#43, `workbook-cells` #62,
   `backup-scrub` #28, `fallback-inbound` / `fallback-outbound` #49/#50, `queue-unmapped` #41,
-  `percall-ledger` #35, `rule-register` #96, the Release readiness section #63/#95, ...).
+  `percall-ledger` #35, `rule-register` #96, `history-owed` #105, the Release readiness section #63/#95, ...).
   **Install readiness: a trigger being
   installed does NOT mean its engine runs.** Eight engines gate their handler
   BODY on an `*_ENABLED` Script Property (`NEON_KEEPWARM`, `INGEST_WATCHDOG`,
@@ -1776,7 +1771,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   INV-53, diagnostics and the totals inherit it unchanged. **Read the gate
   before reasoning about any dept's numbers:** the narrowing runs only when
   the `QUEUE_SPLIT_SCOPE` Script Property is `dept` (unset/anything else =
-  `off`, the default). Every DQE reader narrows through this ONE helper --
+  `off`, the code default; production runs `dept`, #42). Every DQE reader narrows through this ONE helper --
   Missed (counts + the K..AC timeline via per-queue `mt`), IR, Insights,
   Overview (tiles/trends; the company HERO stays all-queue on purpose),
   Alerts, digests, the agent app -- so the flip is one property per
@@ -1840,11 +1835,6 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   a caller wanting the legacy floater-inclusive view can still
   pass `'both'`. `scope` is in every cache key, so the flip can't
   serve stale rows.
-- **DQE Report Legacy is FROZEN and the migration is COMPLETE.** All four
-  legacy reports (Individual / Performance / Compare Ranges / Missed
-  Calls) plus the Low Answer Rate Alerts engine are in the dashboard.
-  Awaiting decommission of the spreadsheet; meanwhile accepts only
-  cleanup deletions.
 - **Multi-page architecture + View-as-Manager -- the full text lives in
   [`docs/client-ui-conventions.md`](docs/client-ui-conventions.md) "Moved from
   CLAUDE.md (DX-6)".** The rules that bite from outside: `setPage(name)` owns
@@ -2214,8 +2204,8 @@ S14 | Insights team rollup: current vs prior deltas + PR-absorbed views | Subsys
 S15 | Pipeline canonicalizes paren-variant agent names | Subsystem: CDR DQE Pipeline
 S16 | Export menu captures all chart tabs | Subsystem: Department Dashboard
 S17 | RETIRED (Compare Ranges deleted -- CR->Insights consolidation). Per-dept gating for the replacement is covered by S37's console negative test. | Subsystem: Department Dashboard
-S18 | RETIRED (CA-2, 2026-12-15: Insights always compares against the immediately-preceding same-workday window, INV-28, so a different-length comparison can no longer be set up; the INV-35 length-mismatch logic stays pinned by insights-report.test.js) | Subsystem: Department Dashboard
-S19 | RETIRED (CA-2, 2026-12-15: Insights has no custom or year-ago comparison any more -- every run compares against the preceding period; IR keeps its own comparison choice) | Subsystem: Department Dashboard
+S18 | RETIRED (CA-2: Insights always compares against the preceding same-workday window, INV-28; the INV-35 length-mismatch logic stays pinned by insights-report.test.js) | Subsystem: Department Dashboard
+S19 | RETIRED (CA-2: Insights has no custom or year-ago comparison; IR keeps its own comparison choice) | Subsystem: Department Dashboard
 S20 | Alerts preview + send flow | Subsystem: Department Dashboard
 S21 | Alerts daily trigger install/uninstall | Subsystem: Department Dashboard
 S22 | setup() creates all dashboard-managed sheets idempotently | Subsystem: Department Dashboard
@@ -2233,7 +2223,7 @@ S33 | Pipeline Health per-output rows | Subsystem: CDR Import + Department Dashb
 S34 | Integrated DQE build runs inside autoImport | Subsystem: CDR Import + CDR DQE Pipeline + Department Dashboard
 S35 | Phase D totals parity (roster-only floater exclusion) | Subsystem: Department Dashboard
 S36 | Dept Config modal: auto-discovery, validation, override round-trip | Subsystem: Department Dashboard
-S37 | Insights report end-to-end (comparison modes + CR-ported analytics) | Subsystem: Department Dashboard
+S37 | Insights report end-to-end (preceding-period comparison + CR-ported analytics) | Subsystem: Department Dashboard
 S38 | Inbound capture -> Inbound report -> insurer labeling end-to-end | Subsystem: Department Dashboard + CDR Import + CDR Reporting Tools
 S39 | Keyboard-only walk of the primary drill paths (F13) | Subsystem: Department Dashboard
 S40 | Escalation overdue count agrees with the flagged cards (F3) | Subsystem: Department Dashboard
@@ -2272,6 +2262,7 @@ S72 | Paper, a phone, dark mode and a screen reader: print with a modal open, mo
 S73 | Partial days: an admin marks a part day, the per-day pace changes and says why, nothing else moves (P7) | Subsystem: Department Dashboard
 S74 | Callback worklist: one caller's number at a time, logged first, gone when the window closes (P11) | Subsystem: Department Dashboard
 S75 | Outbound / direct reporting paused for managers: "under construction" in place of the data (RP-1) | Subsystem: Department Dashboard
+S76 | History Status: one tab says what each date holds and is owed, and the Health row reads it (HST-1) | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
 
 ### Frozen Subsystems
 - DQE Report Legacy — manager-facing reports in `apps-script/dqe-report/`. Frozen because migration to Department Dashboard is complete: Individual Report, Performance Report, Compare Ranges, Missed Calls Report, and Low Answer Rate Alerts all live in the dashboard. Replacement: Department Dashboard. Awaiting decommission of the legacy spreadsheet. Unfreeze only if a bug is found in legacy that affects production decisions before the spreadsheet is retired.
