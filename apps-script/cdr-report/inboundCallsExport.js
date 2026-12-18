@@ -451,7 +451,8 @@ function exportInboundCalls(fromIso, toIso) {
         props.setProperty('INBOUND_EXPORT_PENDING', JSON.stringify(plan.now.slice(ci + 1).concat(plan.later)));
       }
     }
-    result = { written: written, replaced: replaced, changedDates: changedDone, pendingDates: changedLater.length };
+    result = { written: written, replaced: replaced, changedDates: changedDone, pendingDates: changedLater.length,
+               pendingList: changedLater.slice() };   // HST-1
   } catch (eRun) {
     runErr = eRun || new Error('exportInboundCalls failed');
   }
@@ -518,6 +519,20 @@ function ic_pruneOldRows_(sheet) {
   return n;
 }
 
+/**
+ * HST-1: PURE. The tail of an export run's success note naming the older
+ * changed dates it left for the next run ('' when none). cdr-import's History
+ * Status reads it back by the phrase "still to export:", so keep the phrase.
+ */
+var EXPORT_PENDING_NOTE_MAX_ = 20;
+function exportPendingNote_(list) {
+  var dates = (list || []).map(String).filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); });
+  if (!dates.length) return '';
+  return '; ' + dates.length + ' older changed date(s) still to export: '
+    + dates.slice(0, EXPORT_PENDING_NOTE_MAX_).join(', ')
+    + (dates.length > EXPORT_PENDING_NOTE_MAX_ ? ' …' : '');
+}
+
 /** Trigger handler: incremental export + prune, one Pipeline Health row. */
 function runInboundCallsExport_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -531,7 +546,7 @@ function runInboundCallsExport_() {
       logPipelineHealth_(ss, {
         step: 'inboundExport', status: 'success', rows: res.written,
         durationMs: Date.now() - t0,
-        notes: res.replaced + ' replaced, ' + pruned + ' pruned',
+        notes: res.replaced + ' replaced, ' + pruned + ' pruned' + exportPendingNote_(res.pendingList),
       });
     }
   } catch (e) {

@@ -98,6 +98,7 @@ function onOpen() {
   ui.createMenu("CDR Tools")
     .addItem("Manual Export", "runManualExport")
     .addItem("Make a date whole…", "makeDateWhole")   // G1: only what the date is missing, never deletes
+    .addItem("Refresh History Status", "refreshHistoryStatus")   // HST-1: what each date holds and is owed
     .addSubMenu(bulkSubMenu)
     .addSubMenu(filterSubMenu)
     .addSeparator()

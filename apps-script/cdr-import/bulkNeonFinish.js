@@ -215,6 +215,7 @@ function bnStopped_(why, copied, remaining) {
     + 'nightly prune until then.');
   bnHealth_('failure', copied || 0, 'stopped: ' + String(why).slice(0, 400)
     + ' -- run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run"');
+  if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk Neon copy stopped', null, { neon: false });   // HST-1
   return { stopped: true, why: String(why), copied: copied || 0, remaining: remaining };
 }
 
@@ -775,6 +776,7 @@ function bnUnreachable_(st, opts, copied) {
       + '\n\nOnce Neon is back, run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run".');
     bnHealth_('failure', copied || 0, 'Neon unreachable ' + st.unreachableRuns + ' runs in a row; ' + st.dates.length
       + ' date(s) still queued -- run "Finish Neon copy for the last bulk run" once Neon is back');
+    if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk Neon copy gave up', null, { neon: false });   // HST-1
   }
   return { unreachable: true, retrying: retrying, copied: copied, remaining: st.dates.length };
 }
@@ -831,5 +833,7 @@ function bnFinish_(st, copied) {
   st.dates = [];
   st.emailed = 0;
   bnStateWrite_(st);
+  // HST-1: the copied dates leave the History Status tab's owed list (failed ones stay named).
+  if (total && typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk Neon copy');
   return { copied: copied, done: total, failed: failedDates.length };
 }

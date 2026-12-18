@@ -48,6 +48,7 @@ var CDR_IMPORT_PROP_REGISTRY_ = Object.freeze({
     DIRECT_DIAL_REPORT_DEST: 'engine',                                 // DDR-1: the report spreadsheet + tab, remembered
     SPLIT_TABS_CREATED: 'engine',                                      // SPL-1: tabs the multi-day split wrote, for its cleanup
     PENDING_IMPORT_FAILURES: 'engine',                                 // PIPE-1: failed-import ledger (attempts / parked dates)
+    BULK_FAILED_DATES: 'engine',                                       // HST-1: dates a bulk run closed as failed, until rebuilt
     DIRECT_UPSERT_RESUME: 'engine',                                    // backfillDirectCallToNeon pointer
     EXEC_CEILING_PROBE_STARTED: 'engine', EXEC_CEILING_PROBE_LAST_MS: 'engine',
     EXEC_CEILING_PROBE_FINISHED: 'engine',                             // #70: the probe's record

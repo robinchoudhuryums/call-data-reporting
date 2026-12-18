@@ -67,6 +67,14 @@
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -664,6 +672,14 @@
     "status": "muted",
     "value": "build ledger not started",
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
+   },
+   {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
    },
    {
     "section": "neon",
@@ -1321,6 +1337,14 @@
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -1926,6 +1950,14 @@
     "status": "muted",
     "value": "build ledger not started",
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
+   },
+   {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
    },
    {
     "section": "neon",
@@ -2597,6 +2629,14 @@
     "status": "muted",
     "value": "build ledger not started",
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
+   },
+   {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
    },
    {
     "section": "neon",
@@ -3275,6 +3315,14 @@
     "status": "muted",
     "value": "build ledger not started",
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
+   },
+   {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
    },
    {
     "section": "neon",

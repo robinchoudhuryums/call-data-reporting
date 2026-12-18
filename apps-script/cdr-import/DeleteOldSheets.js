@@ -530,6 +530,9 @@ function runRetentionPrune_() {
       }
     } catch (logErr) { /* best-effort */ }
   }
+  // HST-1: the nightly run is the History Status tab's guaranteed refresh (the
+  // prune's own catch-ups just changed what several dates are owed). Never throws.
+  if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('nightly prune');
 }
 
 /** Menu/editor wrapper (the runNeonMirrorNow naming precedent). */

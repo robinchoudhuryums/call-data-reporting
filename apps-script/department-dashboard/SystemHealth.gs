@@ -259,6 +259,7 @@ function getSystemHealth(req) {
     healthInv16SkewRow_(add, ctx);
     healthDeployCurrencyRow_(add, ctx);   // G4
     healthRuleRegisterRow_(add);   // ST3
+    healthHistoryOwedRow_(add);    // HST-1
     healthNeonConfigRows_(add, ctx);
   }
   if (part !== 'fast') healthNeonLiveRows_(add, ctx);
@@ -1681,6 +1682,118 @@ function healthRuleRegisterRow_(add) {
       + 'the ~14-day Call_Legs window it is a plain re-import, an older date needs its source re-imported first. '
       + before + '.' + unrecHint);
   } catch (e) { add('pipeline', 'rule-register', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+// HST-1 (broad-scan cycle 262, Expansion H1 / G2): what history is still OWED.
+// cdr-import publishes the `History Status` tab -- a row per recent date (and
+// every date on a pending list) with what it holds, what it is owed, who has
+// to act and the next action. Its lists live in cdr-import's Script Properties
+// and workbook, which this project cannot read, so the tab is the only place
+// the dashboard can see a bulk Neon copy HELD for a person, a bulk date that
+// failed, or a parked import. This row reads the tab; it computes nothing.
+// The sheet name, the format number and the column NAMES are pinned against
+// cdr-import's by history-status.test.js. Operator State #105.
+var HEALTH_HISTORY_STATUS_SHEET_ = 'History Status';
+var HEALTH_HISTORY_STATUS_FORMAT_ = 1;
+var HEALTH_HISTORY_STATUS_STALE_DAYS_ = 3;   // the nightly prune publishes daily; past this nothing is publishing
+var HEALTH_HISTORY_STATUS_SHOW_ = 4;
+
+/**
+ * HST-1 (PURE): the row's verdict from the tab's display grid.
+ * grid[0] = meta key/value pairs, grid[1] = headers, grid[2..] = one date each.
+ * Returns { status, value, hint }.
+ */
+function healthHistoryOwedVerdict_(grid, todayIso) {
+  var where = 'the "' + HEALTH_HISTORY_STATUS_SHEET_ + '" tab in the CDR Report workbook (Operator State #105)';
+  var refresh = 'CDR Import → CDR Tools → Refresh History Status republishes it now.';
+  if (!grid || grid.length < 2) {
+    return { status: 'warn', value: 'tab is empty', hint: 'Nothing has been published into ' + where + '. ' + refresh };
+  }
+  var meta = {};
+  for (var i = 0; i + 1 < grid[0].length; i += 2) {
+    var k = String(grid[0][i] || '').trim();
+    if (k) meta[k] = String(grid[0][i + 1] || '').trim();
+  }
+  if (String(meta.Format || '') !== String(HEALTH_HISTORY_STATUS_FORMAT_)) {
+    return { status: 'warn', value: 'layout not recognised (format ' + (meta.Format || 'missing') + ')',
+      hint: 'The tab was written by a different version of cdr-import than this dashboard reads. Push cdr-import and '
+        + 'deploy the dashboard from the same commit, then ' + refresh };
+  }
+  var head = grid[1].map(function (h) { return String(h || '').trim(); });
+  var col = function (name) { return head.indexOf(name); };
+  var cDate = col('Date'), cOwed = col('Owed'), cNeeds = col('Needs'), cNext = col('Next action');
+  if (cDate < 0 || cOwed < 0 || cNeeds < 0 || cNext < 0) {
+    return { status: 'warn', value: 'layout not recognised (a column is missing)',
+      hint: 'Expected Date / Owed / Needs / Next action in row 2 of ' + where + '. ' + refresh };
+  }
+  var you = [], auto = 0, dates = 0;
+  for (var r = 2; r < grid.length; r++) {
+    var iso = String(grid[r][cDate] || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+    dates++;
+    var needs = String(grid[r][cNeeds] || '').trim();
+    if (needs === 'you') you.push({ iso: iso, owed: String(grid[r][cOwed] || ''), next: String(grid[r][cNext] || '') });
+    else if (needs === 'auto') auto++;
+  }
+  var published = String(meta.Published || '');
+  var pubIso = published.slice(0, 10);
+  var age = -1;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(pubIso) && /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))) {
+    var a = pubIso.split('-').map(Number), b = String(todayIso).split('-').map(Number);
+    age = Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
+  }
+  var stale = age < 0 || age > HEALTH_HISTORY_STATUS_STALE_DAYS_;
+  var neonUnchecked = String(meta.Neon || '').indexOf('checked') !== 0;
+  var notRead = String(meta['Not read'] || '');
+  var notShown = Number(meta['Dates not shown']) || 0;
+  var tail = ' Published ' + (published || 'at an unknown time') + (meta.By ? ' (' + meta.By + ')' : '') + '.'
+    + (neonUnchecked ? ' Neon was ' + meta.Neon + ' at that publish, so its seven columns read "?" and no Neon gap is judged.' : '')
+    + (notShown ? ' ' + notShown + ' older date(s) that owe nothing are not shown.' : '');
+  if (stale) {
+    return { status: 'warn',
+      value: (age < 0 ? 'publish time unreadable' : 'last published ' + age + ' days ago (' + pubIso + ')')
+        + (you.length ? ' · ' + you.length + ' date(s) needed action then' : ''),
+      hint: 'The tab is refreshed by cdr-import\'s nightly retention prune, after each daily import and at the end of a '
+        + 'bulk run, so a tab this old means none of those is running (is the prune trigger installed? Operator State #43). '
+        + refresh };
+  }
+  if (you.length) {
+    var shown = you.slice(0, HEALTH_HISTORY_STATUS_SHOW_);
+    return { status: 'warn',
+      value: you.length + ' date(s) need action — ' + shown.map(function (y) { return y.iso + ' (' + y.owed + ')'; }).join(', ')
+        + (you.length > shown.length ? ' …' : '') + (auto ? ' · ' + auto + ' more clearing on their own' : ''),
+      hint: shown.map(function (y) { return y.iso + ': ' + y.next; }).join(' ')
+        + ' Every date and its next action is in ' + where + '.' + tail
+        + (notRead ? ' NOT READ at that publish: ' + notRead + '.' : '') };
+  }
+  if (notRead) {
+    return { status: 'warn', value: 'a pending list could not be read',
+      hint: notRead + '. Dates on that list are not shown as owed until it reads again; see ' + where + '.' + tail };
+  }
+  return { status: 'ok',
+    value: 'nothing waiting on a person across ' + dates + ' date(s)' + (auto ? ' · ' + auto + ' clearing on their own' : '')
+      + (neonUnchecked ? ' · Neon not checked' : ''),
+    hint: 'Per date: the Call_Legs tab, the six history sheets, the seven Neon tables, the import rules version and '
+      + 'every pending list (bulk queue, Pending Archive, the bulk run\'s Neon copy, the mirror queue, failed imports, '
+      + 'failed bulk dates, the export tabs) — ' + where + '.' + tail };
+}
+
+/** HST-1: Health row -- dates history still owes something (reads the tab cdr-import publishes). */
+function healthHistoryOwedRow_(add) {
+  var label = 'History: dates owed something';
+  try {
+    var ss = openSpreadsheet_();
+    var sh = ss ? ss.getSheetByName(HEALTH_HISTORY_STATUS_SHEET_) : null;
+    if (!sh) {
+      add('pipeline', 'history-owed', label, 'muted', 'not published yet',
+        'cdr-import writes the `' + HEALTH_HISTORY_STATUS_SHEET_ + '` tab from its first nightly prune or daily import '
+        + 'after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one '
+        + 'place, what each date holds and is still owed (Operator State #105).');
+      return;
+    }
+    var v = healthHistoryOwedVerdict_(sh.getDataRange().getDisplayValues(), Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'));
+    add('pipeline', 'history-owed', label, v.status, v.value, v.hint);
+  } catch (e) { add('pipeline', 'history-owed', label, 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
 /**

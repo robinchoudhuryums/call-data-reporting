@@ -338,7 +338,8 @@ function exportOutboundCalls(fromIso, toIso) {
           props.setProperty('OUTBOUND_EXPORT_PENDING', JSON.stringify(plan.now.slice(ci + 1).concat(plan.later)));
         }
       }
-      result = { written: written, replaced: replaced, changedDates: changedDone, pendingDates: changedLater.length };
+      result = { written: written, replaced: replaced, changedDates: changedDone, pendingDates: changedLater.length,
+                 pendingList: changedLater.slice() };   // HST-1
     }
   } catch (eRun) {
     runErr = eRun || new Error('exportOutboundCalls failed');
@@ -395,7 +396,8 @@ function runOutboundCallsExport_() {
         step: 'outboundExport', status: 'success', rows: res.written,
         durationMs: Date.now() - t0,
         notes: res.replaced + ' replaced, ' + pruned + ' pruned'
-               + (res.skipped ? (' (' + res.skipped + ')') : ''),
+               + (res.skipped ? (' (' + res.skipped + ')') : '')
+               + (typeof exportPendingNote_ === 'function' ? exportPendingNote_(res.pendingList) : ''),   // HST-1
       });
     }
   } catch (e) {

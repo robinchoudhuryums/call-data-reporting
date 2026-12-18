@@ -93,6 +93,7 @@ function onChange(e) {
     // trigger either found the NEWEST sheet already processed ("ALREADY
     // PROCESSED") or lost the script lock. Each date still runs through the
     // unchanged daily path (processNewImport, force=false).
+    const importStart = Date.now();
     const outcome = processPendingImports_();
     // processNewImport already shows step toasts and a Step 7 completion toast,
     // but those show on the source SS. This confirms the trigger fired and succeeded.
@@ -105,6 +106,15 @@ function onChange(e) {
       SpreadsheetApp.getActiveSpreadsheet().toast(
         "Sheet already processed — no action taken.", "ℹ️ Auto-Export", 5
       );
+    }
+    // HST-1: the day's import is when most of what a date is owed changes, so
+    // the History Status tab is refreshed after it -- last, after the toast,
+    // never throwing, only when something was imported, and not at all when
+    // the import already used the run's time budget (the nightly prune
+    // refreshes it regardless).
+    if (outcome && String(outcome).indexOf('DONE') === 0 && typeof historyStatusPublishSafe_ === 'function'
+        && Date.now() - importStart < bulkTimeLimitMs_()) {
+      historyStatusPublishSafe_('daily import');
     }
   } finally {
     lock.releaseLock();
@@ -469,10 +479,13 @@ function processBulkQueue() {
         // deleted and not rebuilt.
         report.push(`❌ ${dateStr}: NOT fully rebuilt — ${result.split(" | ").slice(1).join("; ")}. `
           + `Re-run this date before trusting it.`);
+        // HST-1: kept after the closing alert, so History Status can still name it.
+        if (typeof hsBulkFailedNote_ === 'function') hsBulkFailedNote_(dateStr, 'not fully rebuilt: ' + result.split(" | ").slice(1).join("; "));
         } else if (result.startsWith("DONE")) {
         const time = result.split(" | ")[0].split(": ")[1];
         const counts = result.includes(" | ") ? ` — ${result.split(" | ").slice(1).join(" | ")}` : "";
         report.push(`✅ ${dateStr}: Success (${time}${counts})`);
+        if (typeof hsBulkFailedClear_ === 'function') hsBulkFailedClear_(dateStr);   // HST-1
         } else {
         report.push(`⚠️ ${dateStr}: ${result}`);
       }
@@ -481,6 +494,7 @@ function processBulkQueue() {
       const userChoice = ui.alert("❌ Error on " + dateStr, `${e.message}\n\nContinue?`, ui.ButtonSet.YES_NO);
       if (userChoice == ui.Button.YES) {
         report.push(`❌ ${dateStr}: Failed (${e.message})`);
+        if (typeof hsBulkFailedNote_ === 'function') hsBulkFailedNote_(dateStr, 'failed: ' + e.message);   // HST-1
       } else {
         props.setProperty("bulkIndex",  String(index));
         saveBulkReport_(props, report);   // R8-B3: capped + non-fatal
@@ -576,6 +590,9 @@ function processBulkQueue() {
   props.deleteProperty("bulkReport");
   const sortNote = sortHistoryAfterArchive_(targetSS, batchStartTime + TIME_LIMIT);
   if (sortNote) report.push("ℹ️ " + sortNote);
+  // HST-1: the run is closed -- say on the History Status tab what it left owed
+  // (failed dates, a Neon copy queued or HELD for a person). Never throws.
+  if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk run closed', targetSS);
 
   // RB-1 / RB-7: a run with failed dates must not close under a plain "Complete".
   ui.alert(tally.failed
@@ -1971,6 +1988,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
             const neonLines = bulkNeonQueueDates_(bQueue);
             if (neonLines && neonLines.length) console.log(neonLines.join(' '));
           }
+          if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk run closed (archive)', targetSS);   // HST-1
         }
       }
     } catch (eDone) { /* best-effort: the archive itself is complete */ }
@@ -4439,6 +4457,7 @@ function makeDateWhole_(iso, targetSS) {
     const fails = pendingImportFailsRead_();
     if (fails[iso]) { delete fails[iso]; pendingImportFailsWrite_(fails); actions.push('cleared from the failed-import ledger'); }
     if (after.source) rememberProcessedSheet_('Call_Legs_' + iso);
+    if (typeof hsBulkFailedClear_ === 'function') hsBulkFailedClear_(iso);   // HST-1
   }
   const report = dateWholeReport_(before, after, actions, owedOpts);
   console.log(report);

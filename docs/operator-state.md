@@ -2266,7 +2266,7 @@ When something looks wrong, before assuming a code bug, check:
     column and the insurance block; nothing reads column U or any hyperlink on
     the sheet. (Verified across all four projects 2026-09-03 when `Sales MWC`
     took column U -- see docs/known-issues.md "Sales MWC".)
-56. **Reprocessing historical dates.** **Start with CDR Tools -> Make a date
+56. **Reprocessing historical dates.** (To see WHICH dates are owed something, and what to run for each, read the `History Status` tab first -- #105.) **Start with CDR Tools -> Make a date
     whole… (G1, 2026-10-15)** when a date is MISSING something rather than
     WRONG: it reads a per-date ledger (the Call_Legs tab, the date's rows in
     the six history sheets, its row count in the six Neon tables), runs only
@@ -5154,3 +5154,62 @@ When something looks wrong, before assuming a code bug, check:
     reading on their own. **Still open:** the inbound capture records such a
     hand-over as an inbound call at all (it has an Incoming leg); whether it
     should is a separate question for the owner.
+
+105. **The `History Status` tab -- what each date holds and is still owed
+    (HST-1, cdr-import; Health row `history-owed`).** Correcting history
+    used to mean opening every tool to learn where a date stood: the bulk
+    queue, Pending Archive, the bulk run's Neon copy, the mirror queue, the
+    failed-import ledger, the export tabs' pending lists. cdr-import now
+    publishes ONE view of all of it into the `History Status` tab of the CDR
+    Report workbook: a row per date for the last 30 days, plus every date on
+    one of those lists and every `Call_Legs_*` tab held. Per date: the source
+    tab, the six history sheets (`yes` / `—`), the seven Neon tables' row
+    counts (`?` = not counted, `n/a` = Neon not configured), the import-rules
+    version the Build Ledger recorded (#96), the lists the date is on, the
+    **Owed** codes, **Needs** (`you` = a person has to act, `auto` = it is
+    clearing on its own) and the **Next action** in words. Row 1 holds the
+    publish time, whether Neon was checked and the two totals.
+    **Where to look:** the dashboard's Health page, row "History: dates owed
+    something" -- it names the first dates that need a person and what to run
+    for each; the tab has the rest.
+    **Reading Owed.** `list:<name>` = the date is on that pending list
+    (`bulk-queue`, `pending-archive`, `bulk-neon(queued|held|failed|stalled)`,
+    `mirror-queue`, `import-retry(n/3)`, `import-parked`, `bulk-failed`,
+    `inbound-export`, `outbound-export`). `import` = a tab nothing was built
+    from. `sheet:<CDR|QPath|QCD|CSR|DQE|Direct>` = that history sheet lacks the
+    date AND there is evidence it should hold it (a failed build on record;
+    calls in QCD with no DQE build on record; DQE rows with no Direct build on
+    record). `neon:<table>` = the table holds no row for a date its source
+    holds (for the per-call tables, which have no sheet behind them: only
+    with evidence of calls -- queue calls that day for `inbound_calls`, ten or
+    more ANSWERED queue calls for `outbound_calls` -- and on a weekday, unless
+    the capture is on record as failed). **Owed is narrower than missing on purpose:** a weekend with a tab
+    has no CDR / CSR / DQE / Direct rows and is not owed them, and a date with
+    no tab and nothing in any sheet is an EMPTY day, which the sheet coverage
+    check (#52) owns -- not this view.
+    **What it newly shows.** A bulk Neon copy held by `BULK_HOLD_NEON` (#56)
+    used to log nothing anywhere: it now reads `bulk-neon(held)`, Needs `you`.
+    The dates a bulk run closed as failed (❌) used to exist only in its
+    closing alert: they are kept in the `BULK_FAILED_DATES` property and shown
+    as `bulk-failed` until a newer DQE build for the date is on record. A
+    daily Direct write that missed Neon shows as `neon:direct_call_history` /
+    `neon:direct_calls`. An older changed date an export run left for its next
+    run shows as `inbound-export` / `outbound-export` (cdr-report's
+    `inboundExport` / `outboundExport` Pipeline Health note now names them --
+    push cdr-report for that part).
+    **When it is published:** the nightly retention prune (#43 -- the
+    guaranteed daily refresh, so install that trigger), after each daily
+    import, when a bulk run closes, when the bulk Neon copy ends, and on
+    demand from **CDR Import → CDR Tools → Refresh History Status**. A publish
+    never fails the path it rides on; the Health row warns when the tab is
+    more than 3 days old.
+    **Limits.** It is a VIEW: it repairs nothing, and nothing reads it back to
+    decide a write. With Neon unreachable at publish time the seven Neon
+    columns read `?` and no Neon gap is judged until the next publish (the row
+    says so). A Neon zero older than 365 days is not judged (the retention
+    prune, #57, may have removed it). Per-date build outcomes come from the
+    newest 6,000 Pipeline Health rows; a date older than that is not judged on
+    a missing row. The Rules column is informational -- the `rule-register`
+    Health row (#96) stays the authority on dates built under older rules.
+    The tab is rewritten whole on each publish and kept trimmed to its own
+    size (#62), so do not keep notes in it.
