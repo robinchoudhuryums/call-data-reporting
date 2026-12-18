@@ -1,12 +1,12 @@
 # Cycle State — resume note
 
 ## Current
-Cycle: 261
-Phase: implement
-Scope: broad (/broad-scan, whole codebase)
+Cycle: 262
+Phase: audit
+Scope: broad (/broad-scan, whole codebase) (sections below still describe Cycle 261)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-12-14
+Updated: 2026-12-17
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -14,15 +14,15 @@ counter starts at 0 here because no earlier count was kept.)
 
 ## Open follow-on items
 (One line each: ID | where -- what | -> disposition. Rule: the FOLLOW-ON IDS step of the implement commands, since the 2026-11-23 command sync. Older follow-ons are still prose inside the entries below and carry no IDs.)
-- FO-261-1 | Data.gs computeSummary_ (+ IR / Insights): the prior / trend window still takes the CURRENT window's queue-split verdict, so a mapping that changed mid-span narrows the prior to zero; a per-window verdict needs one pass per window | -> next audit
+- FO-261-1 | Data.gs computeSummary_ (+ IR / Insights): the prior / trend window still takes the CURRENT window's queue-split verdict, so a mapping that changed mid-span narrows the prior to zero; a per-window verdict needs one pass per window | confirmed as F8 (Cycle 262)
 - FO-261-3 | cdr-import autoImport.js processIntegratedHistory block 6: a daily Direct write that misses Neon is still not put in the pending ledger; the retention prune (day 15) is the backstop since PCC-1, so with no prune trigger (#43) nothing catches it | -> next audit
 - FO-261-4 | script-6-ir.html resolveComparisonWindow_ 'prevPeriod' preview: the client mirror of computePriorWindow_ reads all-department exception days only, so the hint can differ by a day from the server's PE-5 window on a one-department day (the request sends priorMode; results are right) | -> next audit
-- FO-261-8 | TransferRetries.gs getTransferRetries: the admin case list neither leaves out nor marks an exception day (EXC-2 says a call-level view marks one) | -> next audit
-- FO-261-11 | SystemHealth.gs healthRuleRegisterRow_ (ST3): a date after the ledger's start with no row (a failed ledger write) reads like pre-ledger history; compare DQE's dates since the ledger began and name the unrecorded ones | -> next audit
+- FO-261-8 | TransferRetries.gs getTransferRetries: the admin case list neither leaves out nor marks an exception day (EXC-2 says a call-level view marks one) | confirmed as F33 (Cycle 262)
+- FO-261-11 | SystemHealth.gs healthRuleRegisterRow_ (ST3): a date after the ledger's start with no row (a failed ledger write) reads like pre-ledger history; compare DQE's dates since the ledger began and name the unrecorded ones | confirmed as F34 (Cycle 262)
 - FO-261-17 | cdr-report neonbackfill.js: `backfillDQEHistory` (DO NOTHING) and `backfillQCDHistory` still bind every value per row; the INV-68 inline switch would speed them up | -> next audit
 - FO-261-24 | NeonBackup.gs NB-1: a month written as parts (> 8 MB) still re-downloads every window each run; reuse could split parts by window too | -> next audit
 - FO-261-26 | tools/ui-harness drive-brief-release.js: the fixture dept has its own answer target, so the "Default target" chip never renders in the harness; its manager wording is pinned by brief-release.test.js only | -> next audit
-- FO-261-18 | cdr-report backfillDQEHistoryUpsert: the resume pointer is not keyed on the DQE_UPSERT_SINCE/UNTIL window, so a window change mid-run resumes at the old index (documented only) | -> next audit
+- FO-261-18 | cdr-report backfillDQEHistoryUpsert: the resume pointer is not keyed on the DQE_UPSERT_SINCE/UNTIL window, so a window change mid-run resumes at the old index (documented only) | confirmed as F35 (Cycle 262)
 
 ## OPEN NOW (read this first)
 - **2026-12-17 -- NR-1 (owner).** Neon hit its storage cap mid re-import; the backfill failures said only `FAILED: <date>`. The per-call writers now return the database error (`errorMessage`, masked + capped) and the backfills, the daily :Inbound/:Outbound failure row and its admin email show it.
