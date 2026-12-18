@@ -50,8 +50,22 @@
 //     list read it. A date whose tab is gone keeps its old direct_calls rows
 //     (the summary says "no Call_Legs tab"); the counts are still replaced.
 //
-// State lives in one Script Property, BULK_NEON_PENDING (engine state, never
-// set by hand): {dates, failed, results, unreachableRuns, queuedAt}.
+// State is engine state, never set by hand: {dates, failed, results,
+// unreachableRuns, queuedAt, emailed}, kept as JSON in BULK_NEON_PENDING. A
+// Script Property VALUE is capped near 9 KB, and a run of about 60 dates used
+// to pass it: the write threw, the pass had already deleted its own trigger,
+// and nothing ran or reported again (BRS-1, broad-scan 2026-12-18). So:
+//   - a state past one value is split across BULK_NEON_PENDING,
+//     BULK_NEON_PENDING_2, ... written in ONE setProperties call (a state that
+//     fits one value is stored exactly as before);
+//   - the per-date results are emailed in parts of BULK_NEON_RESULTS_FLUSH_
+//     dates and dropped from the state, so no result is ever cut silently;
+//   - a state that cannot be saved or read, or any other unexpected stop,
+//     emails, logs a `bulkNeonCopy` FAILURE row to Pipeline Health and leaves
+//     the dates queued for the menu item. A clean finish logs a success row,
+//     so the Health page's "Recent pipeline step failures" follows the pass.
+// The retention prune keeps the Call_Legs tab of every date still queued here
+// (BRS-2, retentionOwedIsos_).
 // =============================================================================
 
 var BULK_NEON_STATE_PROP_ = 'BULK_NEON_PENDING';
@@ -61,7 +75,14 @@ var BULK_NEON_HANDLER_ = 'runBulkNeonFinish_';
 // (the per-call captures and the Direct list compute dominate); the pass reschedules itself for the rest.
 var BULK_NEON_BUDGET_MS_ = 270000;
 var BULK_NEON_MAX_UNREACHABLE_ = 8;
-var BULK_NEON_RESULTS_CAP_ = 120;   // keeps the state property well under its ~9 KB value cap
+// BRS-1: one property value holds at most ~9 KB. The JSON is ASCII-escaped, so
+// characters are bytes and 8000 leaves room for the head's "~parts~length~".
+var BULK_NEON_CHUNK_CHARS_ = 8000;
+// BRS-1: results are emailed in parts of this many dates and then dropped from the
+// state (the old cap of 120 cut the oldest results out of the summary instead).
+var BULK_NEON_RESULTS_FLUSH_ = 150;
+var BULK_NEON_ERR_CHARS_ = 300;     // one step's error text, as kept in the state
+var BULK_NEON_HEALTH_STEP_ = 'bulkNeonCopy';
 
 // FO-261-22: Logger.log formats a NUMBER in a %s slot as a Java Double
 // ("1.0 date(s)"), so substitute here and hand it one finished string (dcLog_'s rule).
@@ -71,10 +92,48 @@ function bnLog_(fmt) {
   Logger.log(String(fmt).replace(/%s/g, function () { return i < a.length ? String(a[i++]) : '%s'; }));
 }
 
+/** BRS-1: the stored JSON, joined from its parts. null when nothing is stored; throws when a part is missing. */
+function bnStateRaw_(props) {
+  var head = props.getProperty(BULK_NEON_STATE_PROP_);
+  if (!head) return null;
+  var m = /^~(\d+)~(\d+)~/.exec(head);
+  if (!m) return head;   // one value: plain JSON, the format before BRS-1 too
+  var parts = Number(m[1]), len = Number(m[2]);
+  var json = head.slice(m[0].length);
+  for (var i = 2; i <= parts; i++) json += (props.getProperty(BULK_NEON_STATE_PROP_ + '_' + i) || '');
+  if (json.length !== len) {
+    throw new Error('part of it is missing (' + json.length + ' of ' + len + ' characters)');
+  }
+  return json;
+}
+
+/** How many properties the stored state spans (0 when none). */
+function bnStateParts_(props) {
+  var head = props.getProperty(BULK_NEON_STATE_PROP_);
+  if (!head) return 0;
+  var m = /^~(\d+)~/.exec(head);
+  return m ? Number(m[1]) : 1;
+}
+
+/**
+ * The pending state. THROWS when a state is stored but cannot be read (BRS-1): an
+ * unreadable queue used to read as "nothing queued", and the next write then
+ * deleted it -- the dates were dropped with no word. The callers report it and
+ * leave the property for a person to look at.
+ */
 function bnStateRead_() {
   var st = null;
-  try { st = JSON.parse(PropertiesService.getScriptProperties().getProperty(BULK_NEON_STATE_PROP_) || 'null'); }
-  catch (e) { st = null; }
+  var raw;
+  try {
+    raw = bnStateRaw_(PropertiesService.getScriptProperties());
+    st = JSON.parse(raw || 'null');
+  } catch (e) {
+    throw new Error('the bulk Neon queue (' + BULK_NEON_STATE_PROP_ + ') could not be read: '
+      + (e && e.message ? e.message : e));
+  }
+  if (raw && (!st || typeof st !== 'object')) {
+    throw new Error('the bulk Neon queue (' + BULK_NEON_STATE_PROP_ + ') could not be read: not a queue');
+  }
   if (!st || typeof st !== 'object') st = {};
   return {
     dates: Array.isArray(st.dates) ? st.dates.filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); }) : [],
@@ -82,28 +141,98 @@ function bnStateRead_() {
     results: Array.isArray(st.results) ? st.results : [],
     unreachableRuns: Number(st.unreachableRuns) || 0,
     queuedAt: st.queuedAt || null,
+    emailed: Number(st.emailed) || 0,   // BRS-1: dates already reported in an earlier part of the summary
   };
 }
 
+/**
+ * Save the state, split across as many properties as it needs (BRS-1). All parts
+ * go in ONE setProperties call, so a run cut short cannot leave half a state;
+ * parts a shorter state no longer uses are deleted after.
+ */
 function bnStateWrite_(st) {
   var props = PropertiesService.getScriptProperties();
+  var had = bnStateParts_(props);
+  var drop = function (from) {
+    for (var i = Math.max(2, from); i <= had; i++) props.deleteProperty(BULK_NEON_STATE_PROP_ + '_' + i);
+  };
   if (!st.dates.length && !Object.keys(st.failed).length && !st.results.length) {
     props.deleteProperty(BULK_NEON_STATE_PROP_);
+    drop(2);
     return;
   }
-  if (st.results.length > BULK_NEON_RESULTS_CAP_) st.results = st.results.slice(-BULK_NEON_RESULTS_CAP_);
-  props.setProperty(BULK_NEON_STATE_PROP_, JSON.stringify(st));
+  // ASCII-only, so a character is a byte against the per-value cap.
+  var json = JSON.stringify(st).replace(/[\u007f-\uffff]/g, function (c) {
+    return '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4);
+  });
+  if (json.length <= BULK_NEON_CHUNK_CHARS_) {
+    props.setProperty(BULK_NEON_STATE_PROP_, json);
+    drop(2);
+    return;
+  }
+  var chunks = [];
+  for (var at = 0; at < json.length; at += BULK_NEON_CHUNK_CHARS_) chunks.push(json.slice(at, at + BULK_NEON_CHUNK_CHARS_));
+  var set = {};
+  set[BULK_NEON_STATE_PROP_] = '~' + chunks.length + '~' + json.length + '~' + chunks[0];
+  for (var c = 1; c < chunks.length; c++) set[BULK_NEON_STATE_PROP_ + '_' + (c + 1)] = chunks[c];
+  props.setProperties(set);
+  drop(chunks.length + 1);
 }
 
-/** The dates still waiting for the end-pass (queued or failed), for the split-tab guard. */
-function bulkNeonPendingDates_() {
+/** Save with one retry. Returns null when saved, else the error text (BRS-1: the caller stops and reports). */
+function bnStateSave_(st) {
+  var msg = null;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    try { bnStateWrite_(st); return null; }
+    catch (e) { msg = (e && e.message) ? e.message : String(e); }
+  }
+  return msg;
+}
+
+/** One row on the Pipeline Health sheet for the pass's outcome (best-effort; never throws). */
+function bnHealth_(status, rows, notes) {
   try {
-    var st = bnStateRead_();
-    var out = {};
-    st.dates.forEach(function (d) { out[d] = true; });
-    Object.keys(st.failed).forEach(function (d) { out[d] = true; });
-    return out;
-  } catch (e) { return {}; }
+    if (typeof logPipelineHealthWithFallback_ === 'function') {
+      logPipelineHealthWithFallback_(null, { step: BULK_NEON_HEALTH_STEP_, status: status, rows: rows, notes: notes });
+    }
+  } catch (e) { /* the log line and the email carry it */ }
+}
+
+/**
+ * BRS-1: the pass stopped on something it cannot work past (the queue could not
+ * be saved or read, or an unexpected error). Emails, logs a failure row, and
+ * does NOT reschedule -- a loop that cannot save its progress would redo the
+ * same date forever. The dates stay queued for the menu item.
+ */
+function bnStopped_(why, copied, remaining) {
+  bnLog_('[bulk-neon] STOPPED: %s', why);
+  bnNotify_('[CDR Import] Bulk Neon copy stopped',
+    'The background Neon copy for the last bulk run stopped: ' + why + '\n\n'
+    + (copied ? copied + ' date(s) were copied in this run before it stopped. ' : '')
+    + (remaining != null ? remaining + ' date(s) are still queued. ' : 'The queued dates were not changed. ')
+    + '\n\nCopying a date again is safe. Once the cause is fixed, run CDR Tools -> Bulk Export -> '
+    + '"Finish Neon copy for the last bulk run". The Call_Legs tabs of the queued dates are kept by the '
+    + 'nightly prune until then.');
+  bnHealth_('failure', copied || 0, 'stopped: ' + String(why).slice(0, 400)
+    + ' -- run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run"');
+  return { stopped: true, why: String(why), copied: copied || 0, remaining: remaining };
+}
+
+/**
+ * The dates still waiting for the end-pass (queued or failed). THROWS when the
+ * queue cannot be read -- the retention prune's reader (BRS-2): no proof, no delete.
+ */
+function bulkNeonPendingDatesStrict_() {
+  var st = bnStateRead_();
+  var out = {};
+  st.dates.forEach(function (d) { out[d] = true; });
+  Object.keys(st.failed).forEach(function (d) { out[d] = true; });
+  return out;
+}
+
+/** The same, for the split-tab guard: an unreadable queue reads as empty there (it is a person's click, and it says what it removes). */
+function bulkNeonPendingDates_() {
+  try { return bulkNeonPendingDatesStrict_(); } catch (e) { return {}; }
 }
 
 function bnHoldOn_() {
@@ -168,6 +297,10 @@ function runBulkNeonFinish_() {
   if (!lock.tryLock(30000)) { bnSchedule_(5); return { busy: true }; }
   try {
     return bnRun_(bnStateRead_(), {});
+  } catch (e) {
+    // BRS-1: this run already deleted its own trigger, so an error that escaped
+    // used to end the pass with no trigger, no email and no Health row.
+    return bnStopped_((e && e.message) ? e.message : String(e), 0, null);
   } finally {
     lock.releaseLock();
   }
@@ -178,26 +311,35 @@ function runBulkNeonFinish_() {
  * failed dates too, and resets the unreachable count.
  */
 function finishBulkNeonMirror() {
-  var st = bnStateRead_();
-  var retry = Object.keys(st.failed);
-  if (retry.length) {
-    var seen = {};
-    st.dates.concat(retry).forEach(function (d) { seen[d] = true; });
-    st.dates = Object.keys(seen).sort();
-    st.failed = {};
-  }
-  st.unreachableRuns = 0;
   var res;
-  if (!st.dates.length && !st.results.length) {
-    res = { nothing: true };
-    bnLog_('[bulk-neon] nothing is waiting for a Neon copy.');
+  // BRS-5: the queue is read UNDER the lock. Read before it, a background run
+  // that finished a date in the meantime was overwritten by this stale copy
+  // and its dates were copied a second time.
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    res = { busy: true };
+    bnLog_('[bulk-neon] another import is running -- try again when it finishes.');
   } else {
-    var lock = LockService.getScriptLock();
-    if (!lock.tryLock(30000)) {
-      res = { busy: true };
-      bnLog_('[bulk-neon] another import is running -- try again when it finishes.');
-    } else {
-      try { res = bnRun_(st, { manual: true }); } finally { lock.releaseLock(); }
+    try {
+      var st = bnStateRead_();
+      var retry = Object.keys(st.failed);
+      if (retry.length) {
+        var seen = {};
+        st.dates.concat(retry).forEach(function (d) { seen[d] = true; });
+        st.dates = Object.keys(seen).sort();
+        st.failed = {};
+      }
+      st.unreachableRuns = 0;
+      if (!st.dates.length && !st.results.length) {
+        res = { nothing: true };
+        bnLog_('[bulk-neon] nothing is waiting for a Neon copy.');
+      } else {
+        res = bnRun_(st, { manual: true });
+      }
+    } catch (e) {
+      res = bnStopped_((e && e.message) ? e.message : String(e), 0, null);   // BRS-1
+    } finally {
+      lock.releaseLock();
     }
   }
   try {
@@ -247,6 +389,9 @@ function dropFailedBulkNeonDates() {
     st.failed = {};
     bnStateWrite_(st);
     bnLog_('[bulk-neon] dropped %s failed date(s) -- Neon keeps what it holds for them:\n%s', failed.length, listing);
+    // The failure row the pass logged for these dates is answered here, so the
+    // Health page stops showing a failure a person has already dealt with.
+    bnHealth_('success', 0, failed.length + ' failed date(s) dropped by hand; Neon keeps what it holds for: ' + failed.join(', '));
     if (ui) ui.alert('Drop failed Neon-copy dates', 'Dropped ' + failed.length + ' date(s): ' + failed.join(', ') + '.', ui.ButtonSet.OK);
     return { dropped: failed };
   } finally {
@@ -302,7 +447,20 @@ function clearEmptyDqeDateFromNeon() {
     var ss = SpreadsheetApp.openById(getTargetSsId_());
     var set = {};
     set[iso] = true;
-    var sheetRows = bnRowsForDates_(ss.getSheetByName('DQE Historical Data'), 2, 37, set)[iso] || [];
+    // BRS-6 (broad-scan 2026-12-18): "the sheet holds no rows for the date" must
+    // be read FROM the sheet. A missing or empty DQE Historical Data (a wrong
+    // TARGET_SS_ID, a renamed tab) used to read the same way, and the delete
+    // was then offered for a date the real sheet still holds.
+    var dqeSheet = ss.getSheetByName('DQE Historical Data');
+    if (!dqeSheet || dqeSheet.getLastRow() < 2) {
+      bnLog_('[neon-clear] refused %s: DQE Historical Data %s in the target workbook.', iso,
+        dqeSheet ? 'holds no rows at all' : 'was not found');
+      ui.alert(TITLE, 'DQE Historical Data ' + (dqeSheet ? 'holds no rows at all' : 'was not found')
+        + ' in the CDR Report workbook, so nothing shows that ' + iso + ' is empty. Nothing was cleared. '
+        + 'Check TARGET_SS_ID (Operator State #15).', ui.ButtonSet.OK);
+      return { refused: 'no-dqe-sheet', iso: iso };
+    }
+    var sheetRows = bnRowsForDates_(dqeSheet, 2, 37, set)[iso] || [];
     if (sheetRows.length) {
       bnLog_('[neon-clear] refused %s: DQE Historical Data holds %s row(s) for it.', iso, sheetRows.length);
       ui.alert(TITLE, 'DQE Historical Data holds ' + sheetRows.length + ' row(s) for ' + iso
@@ -365,6 +523,9 @@ function bnResultText_(res) {
   if (!res) return 'Nothing ran.';
   if (res.nothing) return 'Nothing is waiting for a Neon copy.';
   if (res.busy) return 'Another import is running. Try again when it finishes.';
+  if (res.stopped) return 'The Neon copy stopped: ' + res.why + '\n\n'
+    + (res.copied ? res.copied + ' date(s) were copied first. ' : '')
+    + 'The dates still queued are kept; fix the cause and run this again.';
   if (res.unreachable) return 'Neon could not be reached. The dates stay queued'
     + (res.retrying ? ' and the copy retries in 15 minutes.' : '; run this again once Neon is back.');
   if (res.remaining) return res.copied + ' date(s) copied; ' + res.remaining
@@ -447,7 +608,7 @@ function bnDirectEvents_(iso, configSheet) {
  */
 function bnMirrorDate_(conn, iso, dqeRows, directRows, configSheet) {
   var out = { date: iso, errors: [] };
-  var msgOf = function (e) { return (e && e.message) ? e.message : String(e); };
+  var msgOf = function (e) { return String((e && e.message) ? e.message : e).slice(0, BULK_NEON_ERR_CHARS_); };
 
   var perCall = function (label, fn) {
     try {
@@ -573,9 +734,20 @@ function bnRun_(st, opts) {
       st.results.push(r);
       if (r.errors.length) st.failed[iso] = r.errors.join('; ');
       st.unreachableRuns = 0;
-      bnStateWrite_(st);
       bnLog_('[bulk-neon] %s', bnLine_(r));
       copied++;
+      // BRS-1: a long run reports in parts, so the state stays small and no
+      // date's result is cut from the summary.
+      if (st.dates.length && st.results.length >= BULK_NEON_RESULTS_FLUSH_) {
+        bnEmailResults_(st.results, [], { part: true, before: st.emailed, left: st.dates.length });
+        st.emailed += st.results.length;
+        st.results = [];
+      }
+      var saveErr = bnStateSave_(st);
+      if (saveErr) {
+        return bnStopped_('its progress could not be saved (' + saveErr + ') after copying ' + iso
+          + '; that date will be copied again on the next run, which is safe', copied, st.dates.length);
+      }
     }
   } finally {
     try { conn.close(); } catch (ce) {}
@@ -601,33 +773,63 @@ function bnUnreachable_(st, opts, copied) {
       'The background Neon copy for the last bulk run could not reach Neon ' + st.unreachableRuns
       + ' times in a row and has stopped retrying.\n\nStill queued: ' + st.dates.join(', ')
       + '\n\nOnce Neon is back, run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run".');
+    bnHealth_('failure', copied || 0, 'Neon unreachable ' + st.unreachableRuns + ' runs in a row; ' + st.dates.length
+      + ' date(s) still queued -- run "Finish Neon copy for the last bulk run" once Neon is back');
   }
   return { unreachable: true, retrying: retrying, copied: copied, remaining: st.dates.length };
+}
+
+/**
+ * The summary email for a set of per-date results. opts.part: an interim part
+ * of a long run (BRS-1) -- `before` dates were reported earlier, `left` remain.
+ */
+function bnEmailResults_(results, failedDates, opts) {
+  opts = opts || {};
+  var sum = function (k, f) { return results.reduce(function (a, r) { return a + ((r[k] && r[k][f]) || 0); }, 0); };
+  var lines = results.map(bnLine_);
+  var before = Number(opts.before) || 0;
+  var lead = opts.part
+    ? 'The bulk run\'s Neon copy is still running. This part covers ' + results.length + ' date(s)'
+      + (before ? ' (' + before + ' were reported earlier)' : '') + '; ' + opts.left + ' are left and another email follows.\n\n'
+    : 'The bulk run\'s Neon copy is done: ' + (before + results.length) + ' date(s)'
+      + (before ? ' (' + before + ' were reported in earlier emails; this one lists the last ' + results.length + ')' : '') + '.\n\n';
+  var body = lead
+    + 'Per date, Neon\'s rows before -> after. "Stale removed" counts agents Neon had for the date '
+    + 'that the rebuilt sheet no longer has.\n\n'
+    + lines.join('\n') + '\n\n'
+    + 'Totals' + (before || opts.part ? ' for these ' + results.length + ' date(s)' : '') + ': DQE ' + sum('dqe', 'before') + ' -> ' + sum('dqe', 'after') + ' (' + sum('dqe', 'removed') + ' stale removed); '
+    + 'Direct ' + sum('direct', 'before') + ' -> ' + sum('direct', 'after') + ' (' + sum('direct', 'removed') + ' stale removed).\n'
+    + (failedDates.length
+      ? '\nFAILED, Neon not fully updated for: ' + failedDates.join(', ')
+        + '. Run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run" to retry them, '
+        + 'or "Drop failed Neon-copy dates" to stop retrying a date that keeps failing (Neon keeps what it holds).\n'
+      : '');
+  bnNotify_('[CDR Import] Bulk Neon copy '
+    + (opts.part ? 'in progress: ' + results.length + ' more date(s)'
+      : (failedDates.length ? 'finished with failures' : 'done') + ': ' + (before + results.length) + ' date(s)'), body);
 }
 
 function bnFinish_(st, copied) {
   var results = st.results;
   var failedDates = Object.keys(st.failed).sort();
+  var total = (Number(st.emailed) || 0) + results.length;
   if (results.length) {
-    var sum = function (k, f) { return results.reduce(function (a, r) { return a + ((r[k] && r[k][f]) || 0); }, 0); };
-    var lines = results.map(bnLine_);
-    var body = 'The bulk run\'s Neon copy is done: ' + results.length + ' date(s).\n\n'
-      + 'Per date, Neon\'s rows before -> after. "Stale removed" counts agents Neon had for the date '
-      + 'that the rebuilt sheet no longer has.\n\n'
-      + lines.join('\n') + '\n\n'
-      + 'Totals: DQE ' + sum('dqe', 'before') + ' -> ' + sum('dqe', 'after') + ' (' + sum('dqe', 'removed') + ' stale removed); '
-      + 'Direct ' + sum('direct', 'before') + ' -> ' + sum('direct', 'after') + ' (' + sum('direct', 'removed') + ' stale removed).\n'
-      + (failedDates.length
-        ? '\nFAILED, Neon not fully updated for: ' + failedDates.join(', ')
-          + '. Run CDR Tools -> Bulk Export -> "Finish Neon copy for the last bulk run" to retry them, '
-          + 'or "Drop failed Neon-copy dates" to stop retrying a date that keeps failing (Neon keeps what it holds).\n'
-        : '');
-    bnNotify_('[CDR Import] Bulk Neon copy ' + (failedDates.length ? 'finished with failures' : 'done') + ': '
-      + results.length + ' date(s)', body);
-    bnLog_('[bulk-neon] complete: %s date(s); %s failed.', results.length, failedDates.length);
+    bnEmailResults_(results, failedDates, { before: st.emailed });
+    bnLog_('[bulk-neon] complete: %s date(s); %s failed.', total, failedDates.length);
+  }
+  if (total) {
+    // The pass's outcome on the Pipeline Health sheet (BRS-1): failed dates keep
+    // it red until they are retried clean or dropped by hand.
+    if (failedDates.length) {
+      bnHealth_('failure', total, failedDates.length + ' of ' + total + ' date(s) were not fully copied to Neon: '
+        + failedDates.join(', ').slice(0, 400) + ' -- retry with "Finish Neon copy for the last bulk run" or drop them');
+    } else {
+      bnHealth_('success', total, total + ' date(s) copied to Neon');
+    }
   }
   st.results = [];
   st.dates = [];
+  st.emailed = 0;
   bnStateWrite_(st);
-  return { copied: copied, done: results.length, failed: failedDates.length };
+  return { copied: copied, done: total, failed: failedDates.length };
 }

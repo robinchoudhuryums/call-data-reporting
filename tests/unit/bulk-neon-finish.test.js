@@ -405,3 +405,283 @@ test('BM-1: the callers -- the bulk close, the archive that closes a bulk run, t
   assert.match(menu, /'Finish Neon copy for the last bulk run', 'finishBulkNeonMirror'/);
   assert.match(menu, /'Drop failed Neon-copy dates', 'dropFailedBulkNeonDates'/, 'FO-261-21');
 });
+
+// ---------------------------------------------------------------------------
+// BRS-1 / BRS-5 / BRS-6 (broad-scan 2026-12-18). The queue used to live in ONE
+// property; past about 60 dates its results outgrew the per-value cap, the
+// save threw after the date was copied, and the run -- which had already
+// deleted its own trigger -- ended with no email and no Health row.
+// ---------------------------------------------------------------------------
+function daysFrom(startIso, n) {
+  const out = [];
+  const d = new Date(startIso + 'T12:00:00Z');
+  for (let i = 0; i < n; i++) { out.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); }
+  return out;
+}
+function fullState() { return h.call('bnStateRead_'); }
+function stateKeys() { return Object.keys(h.state.props).filter(function (k) { return /^BULK_NEON_PENDING/.test(k); }).sort(); }
+function healthRows() {
+  const rows = [];
+  h.ctx.logPipelineHealthWithFallback_ = function (ss, p) { rows.push({ ss: ss, step: p.step, status: p.status, rows: p.rows, notes: p.notes }); };
+  return rows;
+}
+// Every date fails each step with a long error: the worst case for state size.
+function wireAllFail(cap) {
+  wire(cap, {
+    inbound: function () { throw new Error('inbound refused ' + 'x'.repeat(600)); },
+    dqe: function () { return { inserted: 0 }; },
+  });
+}
+
+test('BRS-1: 365 queued dates copy to the end -- the state spans several properties and no date is lost', function () {
+  install();
+  const rows = healthRows();
+  const dates = daysFrom('2025-01-01', 365);
+  const lines = h.call('bulkNeonQueueDates_', dates);
+  assert.match(lines[0], /365 date\(s\) are copied to Neon in the background/);
+  assert.equal(fullState().dates.length, 365);
+  const cap = newCap();
+  wire(cap);
+  let maxParts = 0, maxValue = 0, runs = 0, res;
+  const seenState = h.ctx.bnStateSave_;
+  h.ctx.bnStateSave_ = function (st) {
+    const out = seenState(st);
+    maxParts = Math.max(maxParts, stateKeys().length);
+    stateKeys().forEach(function (k) { maxValue = Math.max(maxValue, h.state.props[k].length); });
+    return out;
+  };
+  try {
+    do { res = h.call('runBulkNeonFinish_'); runs++; } while (res.remaining && runs < 5);
+  } finally { h.ctx.bnStateSave_ = seenState; }
+  assert.deepEqual(plain(res), { copied: 365, done: 365, failed: 0 });
+  assert.ok(maxParts >= 2, 'the state really was split (parts: ' + maxParts + ')');
+  assert.ok(maxValue <= 9 * 1024, 'no part is over the per-value cap (largest ' + maxValue + ')');
+  assert.deepEqual(stateKeys(), [], 'head and every overflow part are cleared at the end');
+  assert.equal(cap.log.filter(function (l) { return /^inbound /.test(l); }).length, 365, 'each date copied exactly once');
+  const subjects = h.state.sentEmails.map(function (m) { return m.subject; });
+  assert.deepEqual(subjects, [
+    '[CDR Import] Bulk Neon copy in progress: 150 more date(s)',
+    '[CDR Import] Bulk Neon copy in progress: 150 more date(s)',
+    '[CDR Import] Bulk Neon copy done: 365 date(s)',
+  ]);
+  assert.match(h.state.sentEmails[1].body, /150 were reported earlier\); 65 are left/);
+  assert.match(h.state.sentEmails[2].body, /365 date\(s\) \(300 were reported in earlier emails; this one lists the last 65\)/);
+  const listed = h.state.sentEmails.map(function (m) { return (m.body.match(/^20\d\d-\d\d-\d\d/gm) || []).length; });
+  assert.deepEqual(listed, [150, 150, 65], 'every date has its own line in exactly one email');
+  assert.deepEqual(plain(rows.map(function (r) { return [r.step, r.status, r.rows]; })), [['bulkNeonCopy', 'success', 365]]);
+  assert.equal(rows[0].ss, null, 'logged through the open-by-id fallback (no bound workbook in a trigger run)');
+});
+
+test('BRS-1: the worst case -- every date failing with long errors -- still saves, and the summary names every failed date', function () {
+  install();
+  const rows = healthRows();
+  const dates = daysFrom('2025-03-01', 120);
+  h.call('bulkNeonQueueDates_', dates);
+  const cap = newCap();
+  wireAllFail(cap);
+  const res = h.call('runBulkNeonFinish_');
+  assert.deepEqual(plain(res), { copied: 120, done: 120, failed: 120 });
+  const st = fullState();
+  assert.equal(Object.keys(st.failed).length, 120, 'every failed date is kept for the retry');
+  assert.ok(stateKeys().length >= 2, 'the failed map alone needs more than one property');
+  Object.keys(st.failed).forEach(function (d) { assert.ok(st.failed[d].length < 1500, 'error text is capped per step'); });
+  assert.match(h.state.sentEmails[0].subject, /finished with failures: 120 date\(s\)/);
+  assert.ok(h.state.sentEmails[0].body.indexOf(dates[119]) > 0 && h.state.sentEmails[0].body.indexOf(dates[0]) > 0);
+  assert.equal(rows[rows.length - 1].status, 'failure');
+  assert.match(rows[rows.length - 1].notes, /120 of 120 date\(s\) were not fully copied/);
+
+  // Dropping them by hand clears the red row and every part.
+  const dropped = h.call('dropFailedBulkNeonDates');
+  assert.equal(dropped.dropped.length, 120);
+  assert.deepEqual(stateKeys(), []);
+  assert.equal(rows[rows.length - 1].status, 'success');
+});
+
+test('BRS-1: a small state is still ONE plain-JSON property (the format before the split)', function () {
+  install();
+  h.call('bulkNeonQueueDates_', ['2026-09-08', '2026-09-09']);
+  assert.deepEqual(stateKeys(), ['BULK_NEON_PENDING']);
+  assert.deepEqual(JSON.parse(h.state.props.BULK_NEON_PENDING).dates, ['2026-09-08', '2026-09-09']);
+  // ...and a state written by the old code reads back.
+  h.state.props.BULK_NEON_PENDING = JSON.stringify({ dates: ['2026-09-08'], failed: { '2026-09-07': 'x' }, results: [] });
+  assert.deepEqual(plain(Object.keys(h.call('bulkNeonPendingDatesStrict_')).sort()), ['2026-09-07', '2026-09-08']);
+});
+
+test('BRS-1: a shrinking state deletes the parts it no longer uses', function () {
+  install();
+  h.call('bulkNeonQueueDates_', daysFrom('2024-01-01', 900));
+  const parts = stateKeys().length;
+  assert.ok(parts >= 2);
+  const st = fullState();
+  st.dates = st.dates.slice(0, 700);
+  h.call('bnStateWrite_', st);
+  assert.ok(stateKeys().length < parts || parts === 2, 'fewer parts after shrinking');
+  assert.equal(fullState().dates.length, 700);
+  st.dates = st.dates.slice(0, 3);
+  h.call('bnStateWrite_', st);
+  assert.deepEqual(stateKeys(), ['BULK_NEON_PENDING'], 'back to one plain property');
+  assert.equal(h.state.props.BULK_NEON_PENDING.charAt(0), '{');
+});
+
+test('BRS-1: a queue that cannot be read is REPORTED and left alone -- never read as "nothing queued"', function () {
+  install();
+  const rows = healthRows();
+  h.call('bulkNeonQueueDates_', daysFrom('2024-01-01', 900));
+  const before = stateKeys();
+  delete h.state.props.BULK_NEON_PENDING_2;   // a part lost
+  assert.throws(function () { h.call('bulkNeonPendingDatesStrict_'); }, /could not be read: part of it is missing/);
+  assert.deepEqual(plain(h.call('bulkNeonPendingDates_')), {}, 'the split-tab guard (a person\'s click) reads it as empty');
+  const cap = newCap();
+  wire(cap);
+  const res = h.call('runBulkNeonFinish_');
+  assert.equal(res.stopped, true);
+  assert.match(res.why, /could not be read/);
+  assert.equal(cap.log.length, 0, 'nothing was copied');
+  assert.deepEqual(stateKeys(), before.filter(function (k) { return k !== 'BULK_NEON_PENDING_2'; }), 'the stored parts are left for a person to look at');
+  assert.equal(h.state.sentEmails.length, 1);
+  assert.match(h.state.sentEmails[0].subject, /Bulk Neon copy stopped/);
+  assert.deepEqual(plain(rows.map(function (r) { return [r.step, r.status]; })), [['bulkNeonCopy', 'failure']]);
+  assert.deepEqual(handlers(), [], 'no retry loop on a queue it cannot read');
+  // Queueing more dates onto it is refused too (the caller prints the hand-run reminders).
+  assert.equal(h.call('bulkNeonQueueDates_', ['2026-09-08']), null);
+
+  // Not JSON at all.
+  install();
+  h.state.props.BULK_NEON_PENDING = '{"dates":["2026-09-08"';
+  assert.throws(function () { h.call('bnStateRead_'); }, /could not be read/);
+  assert.equal(h.state.props.BULK_NEON_PENDING, '{"dates":["2026-09-08"', 'untouched');
+});
+
+test('BRS-1: progress that cannot be saved stops the pass with an email and a failure row, and does not reschedule', function () {
+  install();
+  const rows = healthRows();
+  h.call('bulkNeonQueueDates_', ['2026-09-08', '2026-09-09']);
+  const cap = newCap();
+  wire(cap);
+  let saves = 0, res;
+  const realSave = h.ctx.bnStateSave_;
+  h.ctx.bnStateSave_ = function () { saves++; return 'Argument too large: value'; };
+  try { res = h.call('runBulkNeonFinish_'); } finally { h.ctx.bnStateSave_ = realSave; }
+  assert.equal(res.stopped, true);
+  assert.equal(res.copied, 1);
+  assert.equal(saves, 1, 'stops at the first date it cannot record');
+  assert.deepEqual(cap.log.filter(function (l) { return /^inbound /.test(l); }), ['inbound 2026-09-08'], 'the second date is not started');
+  assert.deepEqual(stateOf().dates, ['2026-09-08', '2026-09-09'], 'the stored queue still names both dates');
+  assert.deepEqual(handlers(), [], 'no trigger: a loop that cannot save would redo the same date forever');
+  assert.match(h.state.sentEmails[0].body, /progress could not be saved \(Argument too large: value\) after copying 2026-09-08/);
+  assert.match(h.state.sentEmails[0].body, /Copying a date again is safe/);
+  assert.deepEqual(plain(rows.map(function (r) { return [r.step, r.status, r.rows]; })), [['bulkNeonCopy', 'failure', 1]]);
+  assert.match(h.call('bnResultText_', res), /stopped/i);
+});
+
+test('BRS-1: bnStateSave_ retries once and returns the error text instead of throwing', function () {
+  install();
+  const real = h.ctx.bnStateWrite_;
+  let calls = 0;
+  try {
+    h.ctx.bnStateWrite_ = function (st) { calls++; if (calls === 1) throw new Error('transient'); return real(st); };
+    assert.equal(h.call('bnStateSave_', { dates: ['2026-09-08'], failed: {}, results: [], unreachableRuns: 0, queuedAt: null, emailed: 0 }), null);
+    assert.equal(calls, 2);
+    h.ctx.bnStateWrite_ = function () { throw new Error('still down'); };
+    assert.equal(h.call('bnStateSave_', { dates: ['2026-09-08'], failed: {}, results: [] }), 'still down');
+  } finally { h.ctx.bnStateWrite_ = real; }
+});
+
+test('BRS-1: an unexpected error inside the pass is reported, not lost with the deleted trigger', function () {
+  install();
+  const rows = healthRows();
+  h.call('bulkNeonQueueDates_', ['2026-09-08']);
+  const cap = newCap();
+  wire(cap);
+  const realDdl = h.ctx.dcEnsureNeonTable_;
+  h.ctx.dcEnsureNeonTable_ = function () { throw new Error('DDL refused'); };
+  let res;
+  try { res = h.call('runBulkNeonFinish_'); } finally { h.ctx.dcEnsureNeonTable_ = realDdl; }
+  assert.equal(res.stopped, true);
+  assert.match(h.state.sentEmails[0].body, /DDL refused/);
+  assert.equal(rows[0].status, 'failure');
+  assert.deepEqual(stateOf().dates, ['2026-09-08'], 'still queued for the menu item');
+});
+
+test('BRS-1: giving up on an unreachable Neon logs a failure row; a retrying run does not', function () {
+  install();
+  const rows = healthRows();
+  h.call('bulkNeonQueueDates_', ['2026-09-08']);
+  const cap = newCap();
+  wire(cap, { conn: function () { return null; } });
+  h.call('runBulkNeonFinish_');
+  assert.equal(rows.length, 0, 'still retrying: nothing to flag yet');
+  const st = stateOf(); st.unreachableRuns = 7; h.state.props.BULK_NEON_PENDING = JSON.stringify(st);
+  h.call('runBulkNeonFinish_');
+  assert.deepEqual(plain(rows.map(function (r) { return [r.step, r.status]; })), [['bulkNeonCopy', 'failure']]);
+  assert.match(rows[0].notes, /Neon unreachable 8 runs in a row; 1 date\(s\) still queued/);
+});
+
+test('BRS-1: the overflow parts are registered engine state, and the Health step ages like any step with a success row', function () {
+  const reg = loadGas({ project: 'cdr-import', files: ['propRegistry.js'] });
+  assert.equal(reg.call('cdrImportPropRegistryGroup_', 'BULK_NEON_PENDING'), 'engine');
+  assert.equal(reg.call('cdrImportPropRegistryGroup_', 'BULK_NEON_PENDING_2'), 'engine');
+  assert.equal(reg.call('cdrImportPropRegistryGroup_', 'BULK_NEON_PENDING_17'), 'engine');
+  assert.equal(reg.call('cdrImportPropRegistryGroup_', 'BULK_NEON_PENDING_x'), null, 'only numbered parts');
+  const health = fs.readFileSync(path.join(DIR, '..', 'department-dashboard', 'SystemHealth.gs'), 'utf8');
+  const list = health.slice(health.indexOf('var HEALTH_FAILURE_ONLY_STEPS_ = ['), health.indexOf('function healthFailureOnlyStep_'));
+  assert.doesNotMatch(list, /bulkNeonCopy/, 'it logs success rows, so it is NOT failure-only: a failed copy stays red until retried or dropped');
+});
+
+test('BRS-5: the menu run reads the queue UNDER the lock, so it cannot overwrite a background run\'s progress', function () {
+  install();
+  h.call('bulkNeonQueueDates_', ['2026-09-08', '2026-09-09']);
+  const cap = newCap();
+  wire(cap);
+  // The background run finishes 09-08 while the menu click waits for the lock.
+  const lockSvc = h.ctx.LockService;
+  const realGet = lockSvc.getScriptLock;
+  lockSvc.getScriptLock = function () {
+    const lock = realGet.call(lockSvc);
+    const tryLock = lock.tryLock;
+    lock.tryLock = function (ms) {
+      const st = stateOf(); st.dates = ['2026-09-09']; st.results = [{ iso: '2026-09-08', errors: [] }];
+      h.state.props.BULK_NEON_PENDING = JSON.stringify(st);
+      return tryLock.call(lock, ms);
+    };
+    return lock;
+  };
+  try {
+    const res = h.call('finishBulkNeonMirror');
+    assert.equal(res.copied, 1, 'only the date still queued');
+    assert.deepEqual(cap.log.filter(function (l) { return /^inbound /.test(l); }), ['inbound 2026-09-09'], '09-08 is not copied a second time');
+  } finally {
+    lockSvc.getScriptLock = realGet;
+  }
+  const src = fs.readFileSync(path.join(DIR, 'bulkNeonFinish.js'), 'utf8');
+  const fn = src.slice(src.indexOf('function finishBulkNeonMirror'), src.indexOf('function dropFailedBulkNeonDates'));
+  assert.ok(fn.indexOf('tryLock(') > 0 && fn.indexOf('tryLock(') < fn.indexOf('bnStateRead_()'), 'source order: lock, then read');
+});
+
+test('BRS-6: clearing an "empty" date refuses when DQE Historical Data is missing or empty -- nothing proves the date is empty', function () {
+  install();
+  const cap = newCap();
+  wire(cap);
+  h.state.props.BULK_NEON_PENDING = JSON.stringify({ dates: [], failed: { '2026-09-08': 'dqe: nothing in the sheet' }, results: [] });
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Direct Call History': [DIRECT_HEADERS].concat(DIRECT_ROWS) } });
+  let alerts = [];
+  const ui = { ButtonSet: { OK: 'OK', YES_NO: 'YES_NO' }, Button: { OK: 'OK', YES: 'YES', NO: 'NO' },
+    prompt: function () { return { getSelectedButton: function () { return 'OK'; }, getResponseText: function () { return '2026-09-08'; } }; },
+    alert: function (t, m) { alerts.push(m); return 'YES'; } };
+  const realUi = h.ctx.SpreadsheetApp.getUi;
+  h.ctx.SpreadsheetApp.getUi = function () { return ui; };
+  try {
+    const res = h.call('clearEmptyDqeDateFromNeon');
+    assert.deepEqual(plain(res), { refused: 'no-dqe-sheet', iso: '2026-09-08' });
+    assert.match(alerts[alerts.length - 1], /was not found[\s\S]*Nothing was cleared/);
+    assert.equal(cap.log.length, 0, 'Neon was never asked');
+
+    alerts = [];
+    h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'DQE Historical Data': [new Array(37).fill('h')] } });
+    const res2 = h.call('clearEmptyDqeDateFromNeon');
+    assert.equal(res2.refused, 'no-dqe-sheet');
+    assert.match(alerts[alerts.length - 1], /holds no rows at all/);
+  } finally {
+    h.ctx.SpreadsheetApp.getUi = realUi;
+  }
+});

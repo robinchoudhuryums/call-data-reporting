@@ -1046,12 +1046,15 @@ function dcRosterCanonicalizer_(configSheet) {
     if (typeof canonicalizeAgentNameWith_ === 'function' && typeof loadRosterCanonicalNames_ === 'function'
         && configSheet && typeof configSheet.getParent === 'function') {
       const rc = loadRosterCanonicalNames_(configSheet);
+      // BRS-3: a read that failed is said once on Pipeline Health (`perCall:roster`).
+      if (typeof icNoteRosterFailure_ === 'function') icNoteRosterFailure_('direct-call capture', rc, null);
       if (rc && (Object.keys(rc.canonicalSet || {}).length || Object.keys(rc.aliasMap || {}).length)) {
         return function (n) { return n ? canonicalizeAgentNameWith_(rc, n) : n; };
       }
     }
   } catch (e) {
     dcLog_('dcRosterCanonicalizer_: roster names unavailable, names must match exactly: ' + (e && e.message ? e.message : e));
+    if (typeof icNoteRosterFailure_ === 'function') icNoteRosterFailure_('direct-call capture', null, e);
   }
   return function (n) { return n; };
 }

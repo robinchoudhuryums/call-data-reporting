@@ -1332,6 +1332,7 @@ function icAgentCanonicalizer_() {
     if (typeof canonicalizeAgentNameWith_ === 'function' && typeof loadRosterCanonicalNames_ === 'function') {
       var ss = SpreadsheetApp.openById(getTargetSsId_());
       var rc = ss ? loadRosterCanonicalNames_(ss) : null;
+      icNoteRosterFailure_('inbound / outbound capture', rc, null);   // BRS-3
       if (rc && (Object.keys(rc.canonicalSet || {}).length || Object.keys(rc.aliasMap || {}).length)) {
         fn = function (n) { return n ? canonicalizeAgentNameWith_(rc, n) : n; };
       }
@@ -1339,9 +1340,41 @@ function icAgentCanonicalizer_() {
   } catch (e) {
     Logger.log('icAgentCanonicalizer_: roster unavailable, agent names stored as captured: '
       + (e && e.message ? e.message : e));
+    icNoteRosterFailure_('inbound / outbound capture', null, e);   // BRS-3
   }
   IC_AGENT_CANON_MEMO_ = fn;
   return fn;
+}
+
+// BRS-3 (broad-scan 2026-12-18): the DQE build says so when the roster or the
+// alias sheet could not be read (CAP-2, `buildDQE:roster`). The per-call
+// writers swallowed the same failure -- raw feed names went into
+// inbound_calls / outbound_calls / the Direct tables under a plain success,
+// and those agents then matched nothing on the dashboard. This logs ONE
+// failure-only `perCall:roster` Pipeline Health row per execution (INV-44),
+// whichever writer hits it first. Never throws; the capture still runs.
+var IC_ROSTER_FAIL_MEMO_ = false;
+function icNoteRosterFailure_(who, rc, err) {
+  try {
+    var why = err ? 'the roster could not be opened (' + (err && err.message ? err.message : err)
+        + ') -- agent names were stored AS RECEIVED, not matched to the roster'
+      : (rc && rc.readError) ? 'the DO NOT EDIT! roster could not be read (' + rc.readError
+        + ') -- agent names were stored AS RECEIVED, not matched to the roster'
+      : (rc && rc.aliasError) ? 'the Agent Alias Overrides sheet could not be read (' + rc.aliasError
+        + ') -- alias overrides were NOT applied'
+      : null;
+    if (!why) return false;
+    if (IC_ROSTER_FAIL_MEMO_) return true;
+    IC_ROSTER_FAIL_MEMO_ = true;
+    if (typeof logPipelineHealthWithFallback_ === 'function') {
+      logPipelineHealthWithFallback_(null, {
+        step: 'perCall:roster', status: 'failure',
+        notes: who + ': ' + why + '. The per-call rows written in this run carry those names; '
+          + 're-import the date(s) once the sheet reads again (Operator State #56).',
+      });
+    }
+    return true;
+  } catch (e) { return false; }
 }
 /** PC-1: canonicalize the agent names of one journey (queue legs untouched). Returns #changed. */
 function icCanonicalizeJourneyNames_(journey, canon) {
@@ -1993,9 +2026,16 @@ function backfillInboundCalls(fromIso, toIso, force) {
   // run with no secret REFUSES each already-mirrored date (a FAILED entry,
   // which keeps a deferred-mirror date queued and loud) and still writes a
   // date Neon has never seen, exactly as the PC-10 daily path does.
-  var hashlessGuard = {};
+  // BRS-4 (broad-scan 2026-12-18): the guard's own read can fail, and "could not
+  // check" used to read as "nothing is mirrored" -- so the refusal vanished
+  // exactly when it could not be proven safe. Now an unreachable Neon stops
+  // the run as unreachable, and a failed read refuses every date.
+  var hashlessGuard = {}, hashlessUnknown = null;
   if (force && !PropertiesService.getScriptProperties().getProperty('HMAC_SECRET')) {
-    hashlessGuard = icFetchMirroredDates_();
+    var mirroredNow = icFetchMirroredDates_(true);
+    if (mirroredNow === false) hashlessUnknown = 'unreachable';
+    else if (!mirroredNow) hashlessUnknown = 'error';
+    else hashlessGuard = mirroredNow;
     Logger.log('backfillInboundCalls: HMAC_SECRET not set -- force will NOT rewrite already-mirrored dates '
       + '(their stored caller hashes would become NULL). Set HMAC_SECRET (Operator State #17) and re-run.');
   }
@@ -2020,6 +2060,15 @@ function backfillInboundCalls(fromIso, toIso, force) {
     }
     var c = candidates[i];
     if (doneDates[c.iso]) { skippedDone++; continue; }
+    if (hashlessUnknown === 'unreachable') {   // BRS-4
+      unreachable = true;
+      stoppedEarly = 'Neon unreachable at ' + c.iso + ' — re-run once Neon is up';
+      break;
+    }
+    if (hashlessUnknown) {   // BRS-4
+      failures.push(c.iso + ' (refused without HMAC_SECRET: could not check whether it is already mirrored)');
+      continue;
+    }
     if (hashlessGuard[c.iso]) {   // PIPE-15
       failures.push(c.iso + ' (already mirrored; refused without HMAC_SECRET -- it would NULL the stored caller hashes)');
       continue;
@@ -2115,22 +2164,36 @@ function backfillInboundCalls(fromIso, toIso, force) {
  * Best-effort: missing table / unreachable Neon / any error -> {} so the
  * backfill simply attempts every date (idempotent either way).
  */
-function icFetchMirroredDates_() {
+/**
+ * The dates inbound_calls already holds. By default a read that cannot be made
+ * reads as "none" (the per-date writer copes). With `strict` (BRS-4, broad-scan
+ * 2026-12-18) it says so instead: `false` = Neon unreachable, `null` = the read
+ * failed -- the no-secret guard must not take "could not check" for "not
+ * mirrored" and let a force run put NULL over stored caller hashes. A table
+ * that does not exist yet holds no dates in either mode.
+ */
+function icFetchMirroredDates_(strict) {
+  return icMirroredDatesOf_('inbound_calls', 'backfill:inbound-dates', strict, 'icFetchMirroredDates_');
+}
+function icMirroredDatesOf_(table, egressLabel, strict, who) {
   var out = {};
   var conn = null;
   try {
     conn = getReachableNeonConn_();
-    if (!conn) return out;
+    if (!conn) return strict ? false : out;
     var stmt = conn.createStatement();
     var rs = stmt.executeQuery(
-      "SELECT COALESCE(json_agg(DISTINCT call_date::text), '[]')::text AS j FROM inbound_calls");
+      "SELECT COALESCE(json_agg(DISTINCT call_date::text), '[]')::text AS j FROM " + table);
     var json = rs.next() ? rs.getString('j') : '[]';
     rs.close(); stmt.close();
-    if (json && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(json.length, 'backfill:inbound-dates');   // EG-1
+    if (json && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(json.length, egressLabel);   // EG-1
     JSON.parse(json || '[]').forEach(function (d) { out[String(d)] = true; });
   } catch (e) {
-    Logger.log('icFetchMirroredDates_: ' + (e && e.message ? e.message : e)
-      + ' — treating no dates as mirrored.');
+    var msg = String(e && e.message ? e.message : e);
+    var noTable = /does not exist/i.test(msg);
+    Logger.log(who + ': ' + msg + (strict && !noTable
+      ? ' — could not tell which dates are mirrored.' : ' — treating no dates as mirrored.'));
+    if (strict && !noTable) return null;
   } finally {
     if (conn) { try { conn.close(); } catch (ce) {} }
   }

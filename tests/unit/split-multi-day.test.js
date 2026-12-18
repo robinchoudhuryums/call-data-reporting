@@ -359,3 +359,65 @@ test('FO-261-14 prune: a held split tab waits for its hold, no ledger means no d
   assert.deepEqual(ordinary.live, [], 'an ordinary over-age tab still goes through OFB-4');
   assert.deepEqual(ordinary.calls.perCall, ['2026-09-08'], 'and gets its per-call catch-up as before');
 });
+
+// ── BRS-2 (broad-scan 2026-12-18): the nightly prune knows the bulk Neon queue ──
+// The bulk run's Neon copy reads a date's Call_Legs tab for inbound, outbound
+// and the per-call Direct list. Only the manual "Remove Split Tabs" kept a tab
+// that copy was still waiting on; the nightly prune deleted it, and the copy
+// then found no tab and recorded nothing wrong.
+function pruneWithBulk(opts) {
+  const prev = h.ctx.bulkNeonPendingDatesStrict_;
+  h.ctx.bulkNeonPendingDatesStrict_ = opts.bulk;
+  try { return pruneWith(opts); } finally {
+    if (prev === undefined) delete h.ctx.bulkNeonPendingDatesStrict_; else h.ctx.bulkNeonPendingDatesStrict_ = prev;
+  }
+}
+
+test('BRS-2 prune: a rebuilt split tab still queued for the bulk Neon copy is KEPT and says why', function () {
+  const t0 = Date.now() - 86400000;
+  const out = pruneWithBulk({
+    tabs: ['Call_Legs_2026-09-08', 'Call_Legs_2026-09-09'],
+    ledger: [['2026-09-08', 'DQE', new Date().toISOString()], ['2026-09-09', 'DQE', new Date().toISOString()]],
+    props: { SPLIT_TABS_CREATED: JSON.stringify({ 'Call_Legs_2026-09-08': t0, 'Call_Legs_2026-09-09': t0 }) },
+    bulk: () => ({ '2026-09-08': true }),
+  });
+  assert.deepEqual(out.live, ['Call_Legs_2026-09-08'], 'queued -> kept; rebuilt and not queued -> removed');
+  assert.match(out.res.splitWaiting[0], /Call_Legs_2026-09-08 \(waiting for the bulk run's Neon copy \(it reads this tab\)\)/);
+  assert.equal(out.res.historyError, null, 'a waiting tab is not a failure');
+});
+
+test('BRS-2 prune: a bulk Neon queue that cannot be read keeps every split tab and FAILS the row (no proof, no delete)', function () {
+  const t0 = Date.now() - 86400000;
+  let reads = 0;
+  const out = pruneWithBulk({
+    tabs: ['Call_Legs_2026-09-08', 'Call_Legs_2026-09-09'],
+    ledger: [['2026-09-08', 'DQE', new Date().toISOString()], ['2026-09-09', 'DQE', new Date().toISOString()]],
+    props: { SPLIT_TABS_CREATED: JSON.stringify({ 'Call_Legs_2026-09-08': t0, 'Call_Legs_2026-09-09': t0 }) },
+    bulk: () => { reads++; throw new Error('the bulk Neon queue (BULK_NEON_PENDING) could not be read: part of it is missing'); },
+  });
+  assert.deepEqual(out.live, ['Call_Legs_2026-09-08', 'Call_Legs_2026-09-09']);
+  assert.equal(reads, 1, 'read once per run');
+  assert.match(out.res.historyError, /bulk Neon queue check: .*could not be read/);
+  assert.match(out.res.splitWaiting[0], /the bulk run's Neon queue could not be read/);
+});
+
+test('BRS-2 prune: an ordinary over-age tab queued for the bulk Neon copy is owed, so it is kept too', function () {
+  // retentionOwedIsos_ (the F9 read) now includes the bulk queue's dates.
+  h.state.props = { BULK_NEON_PENDING: JSON.stringify({ dates: ['2026-06-02'], failed: { '2026-06-03': 'x' }, results: [] }) };
+  h.state.spreadsheetsById = {};
+  const prevTarget = h.ctx.getTargetSsId_, prevStrict = h.ctx.bulkNeonPendingDatesStrict_;
+  h.ctx.getTargetSsId_ = undefined;
+  h.ctx.bulkNeonPendingDatesStrict_ = () => {
+    const st = JSON.parse(h.state.props.BULK_NEON_PENDING);
+    const o = {}; st.dates.concat(Object.keys(st.failed)).forEach((d) => { o[d] = true; }); return o;
+  };
+  try {
+    assert.deepEqual(Object.keys(plain(h.call('retentionOwedIsos_'))).sort(), ['2026-06-02', '2026-06-03'], 'queued AND failed dates');
+    h.ctx.bulkNeonPendingDatesStrict_ = () => { throw new Error('unreadable'); };
+    assert.throws(() => h.call('retentionOwedIsos_'), /unreadable/, 'the caller turns a throw into "keep the tab, fail the row"');
+    h.ctx.bulkNeonPendingDatesStrict_ = undefined;
+    assert.deepEqual(plain(h.call('retentionOwedIsos_')), {}, 'without that file loaded the read is simply empty');
+  } finally {
+    h.ctx.getTargetSsId_ = prevTarget; h.ctx.bulkNeonPendingDatesStrict_ = prevStrict; h.state.props = {};
+  }
+});

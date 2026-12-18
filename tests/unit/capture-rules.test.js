@@ -224,6 +224,64 @@ test('CAP-2: the loader never throws, a MISSING sheet is not an error, and Healt
   assert.match(list, /'buildDQE:sort'/, 'CAP-7\'s step ages out the same way');
 });
 
+// BRS-3 (broad-scan 2026-12-18): the per-call writers swallowed the same failed
+// roster read the DQE build reports (CAP-2), and stored raw feed names under a
+// plain success.
+test('BRS-3: a failed roster or alias read in the per-call writers logs ONE failure-only perCall:roster row per run', function () {
+  const h = loadGas({ project: 'cdr-import', files: ['inboundCalls.js', 'directCallMetrics.js', 'buildDQEHistoricalData.js'] });
+  const rows = [];
+  h.ctx.logPipelineHealthWithFallback_ = function (ss, p) { rows.push({ ss: ss, step: p.step, status: p.status, notes: p.notes }); };
+  h.ctx.getTargetSsId_ = function () { return 'tgt'; };
+  const badRoster = { getSheetByName: function () { throw new Error('Service Spreadsheets timed out'); } };
+  const sheetOf = (ss) => ({ getParent: function () { return ss; } });
+
+  // One execution: the inbound/outbound canonicalizer AND the Direct one both hit it -> one row.
+  h.state.spreadsheetsById = { tgt: badRoster };
+  h.inExecution(function () {
+    const canon = h.call('icAgentCanonicalizer_');
+    assert.equal(canon('Roman Paulose'), 'Roman Paulose', 'the capture still runs, names as received');
+    const dcanon = h.call('dcRosterCanonicalizer_', sheetOf(badRoster));
+    assert.equal(dcanon('Roman Paulose'), 'Roman Paulose');
+  });
+  assert.equal(rows.length, 1, 'one row per execution, whichever writer hits it first');
+  assert.equal(rows[0].step, 'perCall:roster');
+  assert.equal(rows[0].status, 'failure');
+  assert.equal(rows[0].ss, null, 'through the open-by-id fallback');
+  assert.match(rows[0].notes, /inbound \/ outbound capture: the DO NOT EDIT! roster could not be read \(Service Spreadsheets timed out\)/);
+  assert.match(rows[0].notes, /stored AS RECEIVED/);
+
+  // A new execution logs again (the memo is per execution).
+  rows.length = 0;
+  h.call('dcRosterCanonicalizer_', sheetOf(badRoster));
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].notes, /^direct-call capture: /);
+
+  // The workbook itself cannot be opened.
+  rows.length = 0;
+  h.state.spreadsheetsById = {};
+  h.ctx.SpreadsheetApp.openById = function () { throw new Error('no access'); };
+  h.call('icAgentCanonicalizer_');
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].notes, /the roster could not be opened \(no access\)/);
+
+  // An alias-only failure says so; a clean read and a workbook with no roster sheet log nothing.
+  rows.length = 0;
+  assert.equal(h.call('icNoteRosterFailure_', 'x', { canonicalSet: { A: true }, aliasError: 'alias sheet gone' }, null), true);
+  assert.match(rows[0].notes, /Agent Alias Overrides sheet could not be read \(alias sheet gone\) -- alias overrides were NOT applied/);
+  rows.length = 0;
+  assert.equal(h.call('icNoteRosterFailure_', 'x', { canonicalSet: {}, strippedMap: {}, aliasMap: {} }, null), false);
+  assert.equal(h.call('icNoteRosterFailure_', 'x', null, null), false);
+  assert.equal(rows.length, 0);
+
+  // A logger that throws never fails the capture.
+  h.ctx.logPipelineHealthWithFallback_ = function () { throw new Error('health sheet gone'); };
+  assert.doesNotThrow(function () { h.call('icNoteRosterFailure_', 'x', { readError: 'r' }, null); });
+
+  const health = read('apps-script/department-dashboard/SystemHealth.gs');
+  const list = health.slice(health.indexOf('var HEALTH_FAILURE_ONLY_STEPS_ = ['), health.indexOf('function healthFailureOnlyStep_'));
+  assert.match(list, /'perCall:roster'/, 'failure-only: it never logs a success, so it must age out');
+});
+
 test('CAP-7: a post-write sort that throws does not fail the build -- rows written, mirror run, success logged', function () {
   const d = dqeHarness();
   let mirrored = 0;

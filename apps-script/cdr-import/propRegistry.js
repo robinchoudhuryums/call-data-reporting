@@ -56,11 +56,19 @@ var CDR_IMPORT_PROP_REGISTRY_ = Object.freeze({
     SAMPLE_QUEUE: 'tool', SAMPLE_AGENT: 'tool', SAMPLE_MAX_IDS: 'tool',   // queueSplitSample.js
     TRANSFER_PREVIEW_DATE: 'tool',          // the transfer-path previews' date pick
   }),
+  // Keys the code composes as <prefix><number>. BRS-1: a bulk Neon queue too long
+  // for one ~9 KB value continues in BULK_NEON_PENDING_2, _3, ...
+  numbered: Object.freeze({
+    BULK_NEON_PENDING_: 'engine',
+  }),
 });
 
 /** PURE. 'operator' | 'engine' | 'tool' for a registered key, else null. */
 function cdrImportPropRegistryGroup_(key) {
-  return CDR_IMPORT_PROP_REGISTRY_.exact[String(key)] || null;
+  var k = String(key);
+  if (CDR_IMPORT_PROP_REGISTRY_.exact[k]) return CDR_IMPORT_PROP_REGISTRY_.exact[k];
+  var m = /^(.*_)(\d+)$/.exec(k);
+  return (m && CDR_IMPORT_PROP_REGISTRY_.numbered[m[1]]) || null;
 }
 
 /**

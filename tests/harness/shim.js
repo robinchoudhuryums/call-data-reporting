@@ -111,6 +111,31 @@ function createShim() {
             state.props[k] = val;
             return this;
           },
+          // BRS-1 (broad-scan 2026-12-18): several keys in ONE call, as the real
+          // store takes them -- each value under the same 9 KB cap, the store
+          // under the same 500 KB quota, and nothing written if any is refused.
+          setProperties: function (obj, deleteAllOthers) {
+            const next = deleteAllOthers ? {} : Object.assign({}, state.props);
+            Object.keys(obj || {}).forEach(function (k) {
+              const val = String(obj[k]);
+              if (Buffer.byteLength(val, 'utf8') > PROP_MAX_VALUE_BYTES) {
+                state.propLimitHits.push({ kind: 'value', key: k });
+                throw new Error('Argument too large: value');
+              }
+              next[k] = val;
+            });
+            let total = 0;
+            Object.keys(next).forEach(function (pk) {
+              total += Buffer.byteLength(pk, 'utf8') + Buffer.byteLength(String(next[pk]), 'utf8');
+            });
+            if (total > PROP_MAX_STORE_BYTES) {
+              state.propLimitHits.push({ kind: 'store', key: Object.keys(obj || {})[0], bytes: total });
+              throw new Error('You have exceeded the property storage quota. Please remove some properties and try again.');
+            }
+            Object.keys(state.props).forEach(function (pk) { delete state.props[pk]; });
+            Object.keys(next).forEach(function (pk) { state.props[pk] = next[pk]; });
+            return this;
+          },
           deleteProperty: function (k) { delete state.props[k]; return this; },
           // prop-registry batch: the Health inventory reads the whole store.
           getProperties: function () {

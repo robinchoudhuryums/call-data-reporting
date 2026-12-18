@@ -1776,7 +1776,11 @@ When something looks wrong, before assuming a code bug, check:
     the row ("KEPT N still owed a per-call capture"). It clears on its own once
     the drain or the catch-up finishes the date; a PARKED ledger date stays
     until you fix it (above) or delete the tab. A failed read of either list
-    keeps the tab and fails the row, like the history check.
+    keeps the tab and fails the row, like the history check. **A date still
+    queued or failed in the bulk run's Neon copy (`BULK_NEON_PENDING`, #56) is
+    owed the same way (BRS-2)** -- that copy reads the tab -- and a split tab
+    waiting on it says so in the row; a queue that cannot be read keeps the
+    tab and fails the row.
 
     **And a last check right before the delete (OFB-4, broad-scan 2026-11-09).**
     Three things can fail inside an import that otherwise succeeded -- so the
@@ -2285,7 +2289,16 @@ When something looks wrong, before assuming a code bug, check:
     past its time budget, retries every 15 minutes while Neon is unreachable,
     and emails a per-date summary (Neon rows before -> after, stale rows
     removed, call counts) when the last date is done. Nothing to set or run by
-    hand: no `*_UPSERT_SINCE` window, no cdr-report step. To check a batch with
+    hand: no `*_UPSERT_SINCE` window, no cdr-report step. A run of more than
+    150 dates emails its results in parts ("in progress: 150 more date(s)")
+    and one closing email with the total (BRS-1). The copy's outcome is also a
+    `bulkNeonCopy` Pipeline Health row, so the Health page's pipeline-failures
+    row shows a copy that left failed dates, gave up on an unreachable Neon,
+    or STOPPED -- an email titled "Bulk Neon copy stopped" names the cause
+    (its queue could not be read or saved); the dates stay queued, and "Finish
+    Neon copy for the last bulk run" continues once the cause is fixed. If the
+    cause is a queue that cannot be READ, nothing can continue it: delete the
+    `BULK_NEON_PENDING*` properties (#53) and re-run those dates. To check a batch with
     the dashboard's `runBackfillBeforeAfter` first, set `BULK_HOLD_NEON=true`
     (cdr-import) BEFORE the run, check, then CDR Tools -> Bulk Export ->
     "Finish Neon copy for the last bulk run" (also the retry for a date the
@@ -2302,7 +2315,7 @@ When something looks wrong, before assuming a code bug, check:
     the date, lists Neon's rows and asks first, and rolls back unless it
     deleted exactly those. Add the date to the Company Holidays tab too (#27).
     Remove Split Tabs keeps a tab whose date is still
-    waiting for that copy. The manual backfills below stay for one-off repairs. A bulk date whose DQE or Direct rebuild FAILED is marked ❌ in
+    waiting for that copy, and so does the nightly prune (BRS-2, #43). The manual backfills below stay for one-off repairs. A bulk date whose DQE or Direct rebuild FAILED is marked ❌ in
     the closing report and logs the failure-only `bulkBackfill:DQE-guard` /
     `:Direct-guard` Pipeline Health step -- re-run that date by Manual Export
     (RB-1); if the final archive fails the run stays OPEN, and Resume Bulk
