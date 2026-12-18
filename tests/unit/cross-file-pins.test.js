@@ -267,7 +267,7 @@ const DQE_SHEET_ONLY_ALLOWED = {
   // F30 (cycle 261): the Health page sizes the DQE sheet's GRID (getMaxRows x
   // getMaxColumns) to forecast the repair-backup workbook -- metadata only,
   // no cell is read, and the grid is a property of the sheet, not of Neon.
-  'SystemHealth.gs': 'grid-size metadata for the repair-backup forecast; no DQE cell is read',
+  'SystemHealth.gs': 'grid-size metadata for the repair-backup forecast, and the rule register\'s date-column read (BRS-9: which dates the SHEET holds, to compare with the Build Ledger -- a sheet-vs-ledger question by nature)',
 };
 
 // S4 (broad-scan 2026-08-27): detect a DQE reader by the OPEN CALL too, by

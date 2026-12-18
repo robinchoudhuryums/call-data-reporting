@@ -686,6 +686,132 @@ test('AA-1: a reused Pending Archive cell whose display reads "0" still archives
   assert.equal(row[8], '0:02:15', 'Longest Wait text passes through');
 });
 
+// ── BRS-7: every bulk COUNT comes from the STORED value ─────────────────────
+// (scan F52.) Pending Archive's cells are reused run after run and keep the
+// number format their last occupant was coerced into. A QCD row's Longest Wait
+// ("H:MM:SS", coerced to a duration) sits where a later run's CSR row has a
+// queue count, so that count DISPLAYS as "120:00:00" -- and the archive read
+// every count as Number(display) || 0.
+
+// A number as Apps Script hands it back from a date / time / duration cell: a
+// 1899-12-30-epoch Date at that serial's wall time in the spreadsheet's TZ.
+function serialAsDate_(h, tz, serial) {
+  const want = Date.UTC(1899, 11, 30) + Math.round(serial * 86400000);
+  let guess = want;
+  for (let i = 0; i < 3; i++) {
+    const f = h.ctx.Utilities.formatDate(new Date(guess), tz, 'yyyy-MM-dd HH:mm:ss').split(/[- :]/).map(Number);
+    guess -= Date.UTC(f[0], f[1] - 1, f[2], f[3], f[4], f[5]) - want;
+  }
+  return new Date(guess);
+}
+
+test('BRS-7: a CSR queue count sitting under a leftover duration / thousands / percent format still archives', function () {
+  const a = archiveHarness(false);
+  const tz = a.ss.getSpreadsheetTimeZone();
+  const pend = a.ss.getSheetByName('Pending Archive');
+  const csr = new Array(34).fill('');
+  csr[0] = '2026-07-08'; csr[1] = 'CSR_TRANSFER'; csr[2] = 'Anna'; csr[3] = 'July, 26'; csr[4] = 'Week 2';
+  csr[6] = 1234;                                  // total calls
+  csr[7] = 2; csr[8] = 1;
+  csr[9] = serialAsDate_(a.h, tz, 5);             // 5, under the old Longest Wait duration format
+  csr[10] = 3;
+  for (let i = 11; i <= 17; i++) csr[i] = 0;
+  pend._data.push(csr);
+  pend._displays = pend._data.map(function (r) { return r.map(function (v) { return String(v); }); });
+  const row = pend._data.length - 1;
+  pend._displays[row][6] = '1,234';               // a leftover "#,##0"
+  pend._displays[row][9] = '120:00:00';           // a leftover "[h]:mm:ss"
+  pend._displays[row][10] = '300%';               // a leftover "0%"
+  a.h.call('processBatchArchive', true, true);
+  const hist = a.ss.getSheetByName('CSR Transfer Historical Data')._data;
+  const out = hist[hist.length - 1];
+  assert.equal(out[3], 'Anna');
+  assert.equal(out[5], 1234, 'total calls: "1,234" is not read as 0');
+  assert.equal(out[6], 11, 'transferred = 2 + 1 + 5 + 3 (it was 3: the 5 and the 3 both read as 0)');
+  assert.deepEqual(JSON.parse(JSON.stringify(out.slice(7, 11))), [2, 1, 5, 3], 'each queue count is the stored one');
+  assert.ok(Math.abs(out[4] - 11 / 1234) < 1e-12, 'Transfer % follows the real counts');
+});
+
+test('BRS-7: CDR and QCD counts ignore an unreadable display too, and a clean cell reads as before', function () {
+  const a = archiveHarness(false);
+  const tz = a.ss.getSpreadsheetTimeZone();
+  const pend = a.ss.getSheetByName('Pending Archive');
+  pend._data[1][6] = 1500;                          // CDR col C
+  pend._data[1][7] = serialAsDate_(a.h, tz, 42);    // CDR col D under a date format
+  pend._data[2][6] = 2000; pend._data[2][7] = 1900; pend._data[2][8] = 100;   // QCD
+  pend._displays = pend._data.map(function (r) { return r.map(function (v) { return String(v); }); });
+  pend._displays[1][6] = '1,500';
+  pend._displays[1][7] = '2/10/1900';
+  pend._displays[2][6] = '2,000'; pend._displays[2][7] = '1,900';
+  a.h.call('processBatchArchive', true, true);
+  const cdr = a.ss.getSheetByName('CDR Historical Data')._data.slice(-1)[0];
+  assert.deepEqual([cdr[5], cdr[6], cdr[7]], [1500, 42, 1], 'CDE: the two reformatted counts and the untouched one');
+  const qcd = a.ss.getSheetByName('QCD Historical Data')._data.slice(-1)[0];
+  assert.deepEqual([qcd[5], qcd[6], qcd[7]], [2000, 1900, 100]);
+  assert.equal(qcd[10], 0.05, 'Abandoned % is computed from the real totals (it was 0 / 0)');
+  assert.equal(qcd[11], 1, 'so the 4% violation flag is too');
+  const mirrored = a.calls.filter(function (c) { return c.type === 'QCD'; })[0];
+  assert.equal(mirrored.total, 2000, 'and Neon receives the same figure');
+});
+
+test('BRS-7: pendingNumber_ / pendingCount_ -- stored value first, a Date back to its serial in the sheet TZ', function () {
+  const a = archiveHarness(false);
+  const h = a.h;
+  const num = h.ctx.pendingNumber_, cnt = h.ctx.pendingCount_;
+  ['America/Mexico_City', 'America/Chicago', 'UTC'].forEach(function (tz) {
+    assert.equal(cnt(serialAsDate_(h, tz, 5), '120:00:00', tz), 5, tz + ': a count under a duration format');
+    assert.equal(cnt(serialAsDate_(h, tz, 0), '0:00:00', tz), 0, tz + ': a zero count');
+    assert.equal(cnt(serialAsDate_(h, tz, 46000), '12/10/2025', tz), 46000, tz + ': a large count under a date format');
+    assert.ok(Math.abs(num(serialAsDate_(h, tz, 0.25), '6:00:00', tz) - 0.25) < 1e-4, tz + ': a fraction (the Q Path %)');
+    assert.equal(num(serialAsDate_(h, tz, 1), '24:00:00', tz), 1, tz + ': exactly 1 is not read as a time of day');
+  });
+  // A count recovered from a Date is rounded: a 1899-epoch Date can carry a
+  // sub-hour local-mean-time offset (the INV-02 class).
+  const off = new Date(serialAsDate_(h, 'UTC', 7).getTime() + 37 * 60000);
+  assert.equal(cnt(off, 'x', 'UTC'), 7);
+  assert.equal(cnt(1234, '1,234', 'UTC'), 1234, 'a number is the truth, whatever its display');
+  assert.equal(cnt(7, '7', 'UTC'), 7);
+  assert.equal(cnt('12', '', 'UTC'), 12, 'a plain-text cell');
+  assert.equal(cnt('', '', 'UTC'), 0);
+  assert.equal(cnt('', '9', 'UTC'), 9, 'no stored value: the display, as before');
+  assert.equal(cnt('n/a', 'n/a', 'UTC'), 0);
+  assert.equal(cnt(new Date(NaN), '', 'UTC'), 0);
+  assert.equal(num('', '', 'UTC'), null, 'no number is null, so the Q Path % keeps its blank');
+  assert.equal(num(0.4, '40%', 'UTC'), 0.4);
+});
+
+test('BRS-7: the queue write resets formats on its exact range first, and the archive clears formats with the content', function () {
+  const h = loadGas({ project: 'cdr-import', files: ['autoImport.js'] });
+  const stale = new Array(34).fill(''); stale[0] = '2026-07-01'; stale[1] = 'QCD';
+  const ss = makeFakeSpreadsheet({ sheets: { 'Pending Archive': { values: [new Array(34).fill('h'), stale],
+    displays: [new Array(34).fill('h'), stale.slice()] },
+    'CSR Transfer Historical Data': [new Array(18).fill('h')] } });
+  const pend = ss.getSheetByName('Pending Archive');
+  const order = [];
+  const realRange = pend.getRange;
+  pend.getRange = function () {
+    const r = realRange.apply(pend, arguments);
+    const cf = r.clearFormat, sv = r.setValues;
+    r.clearFormat = function () { order.push('clearFormat'); return cf.apply(r, arguments); };
+    r.setValues = function () { order.push('setValues'); return sv.apply(r, arguments); };
+    return r;
+  };
+  const results = { qcdData: { output: [[5, 4, 1, '0:01:00', '0:00:10'], [3, 3, 0, '0:00:00', '0:00:00']],
+    labels: [['A_Q_CSR', 'Total Calls'], ['A_Q_Sales', 'Total Calls']] } };
+  h.call('queueToPendingArchive', ss, results, new Date(2026, 6, 8, 12), true, true, false, true);
+  assert.deepEqual(order, ['clearFormat', 'setValues'], 'formats reset before the values land');
+  assert.deepEqual(JSON.parse(JSON.stringify(pend._formatClears)), [{ startRow: 3, startCol: 1, numRows: 2, numCols: 34 }],
+    'exactly the rows being written, all 34 columns');
+
+  // The archive's own clear takes the formats with it.
+  const a = archiveHarness(false);
+  const p2 = a.ss.getSheetByName('Pending Archive');
+  a.h.call('processBatchArchive', true, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(p2._formatClears)), [{ startRow: 2, startCol: 1, numRows: 2, numCols: 34 }]);
+  assert.equal(p2._data[1][6], '', 'and the content, as before');
+  assert.ok(!/Number\(dispRow\[/.test(SRC), 'no count is read from the display grid any more');
+});
+
 test('AA-1: time-formatted cells (1899-epoch Dates) read back in the SPREADSHEET TZ, never String()-ed', function () {
   const a = archiveHarness(false);
   const tz = a.ss.getSpreadsheetTimeZone();

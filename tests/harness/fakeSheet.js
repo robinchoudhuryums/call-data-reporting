@@ -260,6 +260,30 @@ function makeFakeRange(sheet, startRow, startCol, numRows, numCols) {
       }
       return this;
     },
+    // Range.clearFormat -- MODELLED, not stubbed (the clearContent discipline;
+    // BRS-7). The real call drops the cells' number formats, so each cell's
+    // display goes back to its value's default rendering: a fixture display
+    // that models a LEAKED format ("120:00:00" over a stored 5) is re-rendered
+    // from the value, the per-cell `_formats` grid resets to General, and the
+    // call is recorded on `_formatClears` for writer tests.
+    clearFormat: function () {
+      if (!sheet._formatClears) sheet._formatClears = [];
+      sheet._formatClears.push({ startRow: startRow, startCol: startCol, numRows: numRows, numCols: numCols });
+      const tz = (sheet._parent && typeof sheet._parent.getSpreadsheetTimeZone === 'function')
+        ? sheet._parent.getSpreadsheetTimeZone() : null;
+      for (let r = 0; r < numRows; r++) {
+        const tgt = startRow - 1 + r;
+        for (let c = 0; c < numCols; c++) {
+          const col = startCol - 1 + c;
+          if (sheet._formats && sheet._formats[tgt]) sheet._formats[tgt][col] = '';
+          if (sheet._displays && sheet._displays[tgt] && sheet._data[tgt]) {
+            const v = sheet._data[tgt][col];
+            sheet._displays[tgt][col] = fakeDisplay_(v === undefined ? '' : v, tz);
+          }
+        }
+      }
+      return this;
+    },
     // Cosmetic no-ops (Setup.gs header styling).
     setFontWeight: function () { return this; },
     setBackground: function () { return this; },
@@ -444,7 +468,7 @@ function makeFakeSpreadsheet(opts) {
       sheetMap[newName] = sheet;
     },
     // E1: real Spreadsheet method, modelled not stubbed (the clearContent
-    // discipline) -- ncSurvivingCallLegsDates_ enumerates Call_Legs_* tabs.
+    // discipline) -- ncCallLegsHorizon_ enumerates Call_Legs_* tabs.
     getSheets: function () {
       return Object.keys(sheetMap).map(function (n) { return sheetMap[n]; });
     },

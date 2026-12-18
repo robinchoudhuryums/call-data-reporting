@@ -298,6 +298,47 @@ test('SPL-1 cleanup: removes the rebuilt split tabs, keeps the rest, and clears 
   assert.match(r.last.title, /Removed 1 split tab/);
 });
 
+// BRS-10 (FO-262-1): the hand-run removal reads the bulk Neon queue STRICTLY,
+// as the nightly prune does (BRS-2). The lenient reader answers {} for a queue
+// it could not read, so both rebuilt tabs below were deleted -- the only
+// source the queued inbound / outbound copy had.
+function removeWithBulk(bulk, answers) {
+  const ss = makeFakeSpreadsheet({ sheets: { 'Call_Legs_2026-09-07': [HEADER], 'Call_Legs_2026-09-08': [HEADER] } });
+  const built = new Date(Date.now() + 60000).toISOString();
+  const tgt = makeFakeSpreadsheet({ id: 'tgt', sheets: { 'Build Ledger': [
+    ['Date', 'Output', 'Built At', 'Rules Version', 'Rows', 'Build Stamp'],
+    ['2026-09-07', 'DQE', built, '1', '40', ''], ['2026-09-08', 'DQE', built, '1', '40', ''],
+  ] } });
+  const t0 = Date.now() - 3600000;
+  h.state.props = { TARGET_SS_ID: 'tgt',
+    SPLIT_TABS_CREATED: JSON.stringify({ 'Call_Legs_2026-09-07': t0, 'Call_Legs_2026-09-08': t0 }) };
+  const prev = h.ctx.bulkNeonPendingDatesStrict_;
+  h.ctx.bulkNeonPendingDatesStrict_ = bulk;
+  let r;
+  try { r = run('removeRebuiltSplitTabs', ss, answers, { tgt: tgt }); } finally {
+    if (prev === undefined) delete h.ctx.bulkNeonPendingDatesStrict_; else h.ctx.bulkNeonPendingDatesStrict_ = prev;
+  }
+  return { r: r, live: ss.getSheets().map((s) => s.getName()).sort() };
+}
+
+test('BRS-10 cleanup: a rebuilt tab still queued for the bulk Neon copy is kept; the other is removed', function () {
+  const out = removeWithBulk(() => ({ '2026-09-07': true }), ['YES']);
+  assert.deepEqual(out.live, ['Call_Legs_2026-09-07']);
+  const ask = out.r.seen.filter((s) => /Remove 1 split tab/.test(String(s.title)))[0];
+  assert.match(ask.msg, /Call_Legs_2026-09-07: waiting for the bulk run's Neon copy/);
+});
+
+test('BRS-10 cleanup: a bulk Neon queue that cannot be read removes NOTHING and says so before any question', function () {
+  const out = removeWithBulk(() => { throw new Error('the bulk Neon queue (BULK_NEON_PENDING) could not be read: part of it is missing'); }, ['YES']);
+  assert.deepEqual(out.live, ['Call_Legs_2026-09-07', 'Call_Legs_2026-09-08'], 'no proof, no delete');
+  assert.equal(out.r.seen.length, 1, 'one message, no "Remove?" prompt');
+  assert.match(out.r.last.title, /Not removed/);
+  assert.match(out.r.last.msg, /could not be read \(the bulk Neon queue \(BULK_NEON_PENDING\) could not be read: part of it is missing\)/);
+  assert.match(out.r.last.msg, /Finish Neon copy for the last bulk run/);
+  assert.deepEqual(Object.keys(JSON.parse(h.state.props.SPLIT_TABS_CREATED)).sort(),
+    ['Call_Legs_2026-09-07', 'Call_Legs_2026-09-08'], 'and the tabs stay on the list for the retry');
+});
+
 test('SPL-1 cleanup: with no build ledger it removes nothing and says what to deploy', function () {
   const ss = makeFakeSpreadsheet({ sheets: { 'Call_Legs_2026-09-07': [HEADER] } });
   const tgt = makeFakeSpreadsheet({ id: 'tgt', sheets: {} });

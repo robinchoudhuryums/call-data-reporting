@@ -942,7 +942,7 @@ test('E3: the placeholder (bypassed deploy.sh) and a pre-E3 deployment both say 
 // stub them to drive the branches.
 test('E1: legs-horizon renders the surviving span in the FAST part, sheet-only', function () {
   installHealth({ props: { NEON_HOST: 'h' } });
-  h.ctx.ncSurvivingCallLegsDates_ = function () { return ['2026-08-10', '2026-08-19']; };
+  h.ctx.ncCallLegsHorizon_ = function () { return { state: 'ok', dates: ['2026-08-10', '2026-08-19'], error: '' }; };
   let connCalls = 0;
   h.ctx.getDashboardNeonConn_ = function () { connCalls++; return { close: function () {} }; };
   const data = h.call('getSystemHealth', { part: 'fast' });
@@ -951,24 +951,24 @@ test('E1: legs-horizon renders the surviving span in the FAST part, sheet-only',
   assert.match(row.value, /2 day-sheet\(s\) alive: 2026-08-10 … 2026-08-19/);
   assert.match(row.hint, /#40/, 'names the queue-split deadline that shares the window');
   assert.equal(connCalls, 0, 'the fast half must stay sheet-only (R21)');
-  h.ctx.ncSurvivingCallLegsDates_ = undefined;
+  h.ctx.ncCallLegsHorizon_ = undefined;
 });
 
 test('E1: retention-risk warns with the outage playbook when Neon is unreachable', function () {
   installHealth({ props: { NEON_HOST: 'h' } });
-  h.ctx.ncSurvivingCallLegsDates_ = function () { return ['2026-08-10', '2026-08-19']; };
+  h.ctx.ncCallLegsHorizon_ = function () { return { state: 'ok', dates: ['2026-08-10', '2026-08-19'], error: '' }; };
   h.ctx.ncRetentionRisk_ = function () { throw new Error('must not be called with no conn'); };
   h.ctx.getDashboardNeonConn_ = function () { return null; };   // unreachable
   const row = rowByKey(h.call('getSystemHealth', { part: 'neon' }), 'retention-risk');
   assert.equal(row.status, 'warn');
   assert.match(row.hint, /backfillInboundCalls \+ backfillOutboundCalls/);
   assert.match(row.hint, /2026-08-10/, 'names the oldest surviving sheet — the first date to die');
-  h.ctx.ncSurvivingCallLegsDates_ = undefined; h.ctx.ncRetentionRisk_ = undefined;
+  h.ctx.ncCallLegsHorizon_ = undefined; h.ctx.ncRetentionRisk_ = undefined;
 });
 
 test('E1: retention-risk lists unmirrored surviving dates with their deadlines, ok when clean', function () {
   installHealth({ props: { NEON_HOST: 'h' } });
-  h.ctx.ncSurvivingCallLegsDates_ = function () { return ['2026-08-10', '2026-08-11']; };
+  h.ctx.ncCallLegsHorizon_ = function () { return { state: 'ok', dates: ['2026-08-10', '2026-08-11'], error: '' }; };
   h.ctx.getDashboardNeonConn_ = function () { return { close: function () {} }; };
   h.ctx.ncRetentionRisk_ = function () {
     return { tables: [
@@ -991,7 +991,40 @@ test('E1: retention-risk lists unmirrored surviving dates with their deadlines, 
   row = rowByKey(h.call('getSystemHealth', { part: 'neon' }), 'retention-risk');
   assert.equal(row.status, 'ok');
   assert.match(row.value, /every surviving Call_Legs date is mirrored/);
-  h.ctx.ncSurvivingCallLegsDates_ = undefined; h.ctx.ncRetentionRisk_ = undefined;
+  h.ctx.ncCallLegsHorizon_ = undefined; h.ctx.ncRetentionRisk_ = undefined;
+});
+
+// BRS-8 (scan F64): the tabs live in the CDR Import workbook. Both rows read
+// the dashboard's own workbook, found none, and said "no sheets" in a muted
+// row -- for a check that had looked at nothing.
+test('BRS-8: a Call_Legs workbook that was not read says so on both rows -- never "no sheets found"', function () {
+  [['unset', /CDR_IMPORT_SS_ID is not set/, /Operator State #95/],
+   ['unopened', /could not be opened/, /did not open: no access/]].forEach(function (c) {
+    installHealth({ props: { NEON_HOST: 'h' } });
+    h.ctx.ncCallLegsHorizon_ = function () { return { state: c[0], dates: [], error: c[0] === 'unopened' ? 'no access' : '' }; };
+    h.ctx.ncRetentionRisk_ = function () { throw new Error('must not be asked about dates nobody read'); };
+    h.ctx.getDashboardNeonConn_ = function () { return { close: function () {} }; };
+    const data = h.call('getSystemHealth');
+    const hz = rowByKey(data, 'legs-horizon');
+    assert.equal(hz.status, 'warn', c[0]);
+    assert.match(hz.value, /^not checked/);
+    assert.match(hz.value, c[1]);
+    assert.match(hz.hint, c[2]);
+    assert.doesNotMatch(hz.value, /no Call_Legs/);
+    const rr = rowByKey(data, 'retention-risk');
+    assert.equal(rr.status, 'warn', 'a check that could not run is not muted');
+    assert.match(rr.value, /^not checked/);
+    assert.match(rr.hint, /Call_Legs retention horizon/, 'points at the row that says why');
+  });
+  // A workbook that WAS read and holds no tabs keeps the old wording.
+  installHealth({ props: { NEON_HOST: 'h' } });
+  h.ctx.ncCallLegsHorizon_ = function () { return { state: 'ok', dates: [], error: '' }; };
+  h.ctx.getDashboardNeonConn_ = function () { return { close: function () {} }; };
+  const data = h.call('getSystemHealth');
+  assert.equal(rowByKey(data, 'legs-horizon').status, 'muted');
+  assert.match(rowByKey(data, 'legs-horizon').value, /no Call_Legs_\* sheets found/);
+  assert.match(rowByKey(data, 'retention-risk').value, /no surviving Call_Legs sheets to check/);
+  h.ctx.ncCallLegsHorizon_ = undefined; h.ctx.ncRetentionRisk_ = undefined;
 });
 
 test('E1: with the helpers absent (suite default) both rows degrade to absent, and the R21 pins hold', function () {
@@ -1612,7 +1645,7 @@ test('O-5: daily alerts + the three digest cadences render outcome rows, amber o
 
 test('OD-2: a retention probe error is a warn, not "every surviving date is mirrored"', function () {
   installHealth({ props: { NEON_HOST: 'h' } });
-  h.ctx.ncSurvivingCallLegsDates_ = function () { return ['2026-08-10', '2026-08-11']; };
+  h.ctx.ncCallLegsHorizon_ = function () { return { state: 'ok', dates: ['2026-08-10', '2026-08-11'], error: '' }; };
   h.ctx.getDashboardNeonConn_ = function () { return { close: function () {} }; };
   h.ctx.ncRetentionRisk_ = function () {
     return { tables: [

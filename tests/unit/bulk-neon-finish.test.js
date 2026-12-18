@@ -399,8 +399,10 @@ test('BM-1: the callers -- the bulk close, the archive that closes a bulk run, t
   assert.match(arch.slice(0, arch.indexOf('BA-2: the bulk queue sorts AFTER')), /deleteProperty\("bulkQueue"\)[\s\S]*bulkNeonQueueDates_\(bQueue\)/);
   const split = fs.readFileSync(path.join(DIR, 'splitMultiDay.js'), 'utf8');
   const rm = split.slice(split.indexOf('function removeRebuiltSplitTabs'));
-  assert.ok(rm.indexOf('bulkNeonPendingDates_()') > 0 && rm.indexOf('bulkNeonPendingDates_()') < rm.indexOf('ss.deleteSheet'),
+  assert.ok(rm.indexOf('bulkNeonPendingDatesStrict_()') > 0 && rm.indexOf('bulkNeonPendingDatesStrict_()') < rm.indexOf('ss.deleteSheet'),
     'the guard runs before any tab is deleted');
+  assert.ok(!/[^A-Za-z_]bulkNeonPendingDates_\(\)/.test(rm.slice(0, rm.indexOf('ss.deleteSheet'))),
+    'BRS-10: never the lenient reader -- it answers {} for a queue it could not read');
   const menu = fs.readFileSync(path.join(DIR, 'CDR Tools.js'), 'utf8');
   assert.match(menu, /'Finish Neon copy for the last bulk run', 'finishBulkNeonMirror'/);
   assert.match(menu, /'Drop failed Neon-copy dates', 'dropFailedBulkNeonDates'/, 'FO-261-21');

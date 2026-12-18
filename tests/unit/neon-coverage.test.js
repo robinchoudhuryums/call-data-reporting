@@ -109,18 +109,53 @@ test('coverage: missing-table probe errors classify as clean skips, real failure
 
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
-test('E1: ncSurvivingCallLegsDates_ enumerates and sorts the day-sheets, ignoring everything else', function () {
-  const ss = makeFakeSpreadsheet({ sheets: {
+// BRS-8 (scan F64): the tabs are in the CDR Import workbook (CDR_IMPORT_SS_ID),
+// not the workbook this project is bound to -- and a workbook that was not
+// read must never be reported as holding no sheets.
+test('BRS-8: ncCallLegsHorizon_ reads the CDR Import workbook, sorted, ignoring everything else', function () {
+  const importSs = makeFakeSpreadsheet({ sheets: {
     'Call_Legs_2026-08-12': [['h']],
     'Call_Legs_2026-08-10': [['h']],
     'Raw Data': [['h']],
     'Call_Legs_junk': [['h']],          // no date suffix -> ignored
-    'DQE Historical Data': [['h']],
   } });
-  assert.deepEqual(JSON.parse(JSON.stringify(h.ctx.ncSurvivingCallLegsDates_(ss))),
-    ['2026-08-10', '2026-08-12']);
-  assert.deepEqual(JSON.parse(JSON.stringify(
-    h.ctx.ncSurvivingCallLegsDates_(makeFakeSpreadsheet({ sheets: {} })))), []);
+  // The dashboard's own workbook holds a stray tab: it must NOT be what is read.
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Call_Legs_2020-01-01': [['h']], 'DQE Historical Data': [['h']] } });
+  h.state.spreadsheetsById = { IMP: importSs };
+  h.state.props = { CDR_IMPORT_SS_ID: ' IMP ' };
+  assert.deepEqual(JSON.parse(JSON.stringify(h.call('ncCallLegsHorizon_'))),
+    { state: 'ok', dates: ['2026-08-10', '2026-08-12'], error: '' });
+
+  h.state.spreadsheetsById = { IMP: makeFakeSpreadsheet({ sheets: { 'Raw Data': [['h']] } }) };
+  assert.deepEqual(JSON.parse(JSON.stringify(h.call('ncCallLegsHorizon_'))),
+    { state: 'ok', dates: [], error: '' }, 'read, and it holds none');
+});
+
+test('BRS-8: ncCallLegsHorizon_ says unset / unopened instead of an empty list, and opens the workbook once per execution', function () {
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Call_Legs_2026-08-10': [['h']] } });
+  h.state.spreadsheetsById = {};
+  h.state.props = {};
+  assert.deepEqual(JSON.parse(JSON.stringify(h.call('ncCallLegsHorizon_'))),
+    { state: 'unset', dates: [], error: '' }, 'no property: nothing read, and the bound workbook is not a stand-in');
+
+  h.state.props = { CDR_IMPORT_SS_ID: 'IMP' };
+  const realOpen = h.ctx.SpreadsheetApp.openById;
+  let opens = 0;
+  try {
+    h.ctx.SpreadsheetApp.openById = function () { opens++; throw new Error('You do not have permission to access the requested document.'); };
+    const out = JSON.parse(JSON.stringify(h.call('ncCallLegsHorizon_')));
+    assert.equal(out.state, 'unopened');
+    assert.deepEqual(out.dates, []);
+    assert.match(out.error, /do not have permission/);
+
+    opens = 0;
+    const ss = makeFakeSpreadsheet({ sheets: { 'Call_Legs_2026-08-11': [['h']] } });
+    h.ctx.SpreadsheetApp.openById = function () { opens++; return ss; };
+    h.inExecution(function () {
+      h.ctx.ncCallLegsHorizon_(); h.ctx.ncCallLegsHorizon_();
+    });
+    assert.equal(opens, 1, 'the two Health rows share one open');
+  } finally { h.ctx.SpreadsheetApp.openById = realOpen; }
 });
 
 // Fake conn serving ncNeonDateCounts_'s json_agg protocol per table.

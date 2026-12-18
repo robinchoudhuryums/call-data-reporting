@@ -374,7 +374,20 @@ function removeRebuiltSplitTabs() {
   // BM-1: a tab whose date is still waiting for the bulk run's Neon copy stays
   // -- the inbound / outbound copy reads it, and neither table can be rebuilt
   // without it.
-  var neonPending = (typeof bulkNeonPendingDates_ === 'function') ? bulkNeonPendingDates_() : {};
+  // BRS-10 (FO-262-1): read the queue STRICTLY. The lenient reader answers {}
+  // when the queue cannot be read, which here meant "nothing is waiting" and
+  // the tabs were deleted anyway -- the only source the inbound / outbound
+  // copy has. The prune refuses on the same fault (BRS-2); so does this.
+  var neonPending = {};
+  if (typeof bulkNeonPendingDatesStrict_ === 'function') {
+    try { neonPending = bulkNeonPendingDatesStrict_(); }
+    catch (eQ) {
+      ui.alert('Not removed', 'The bulk run\'s Neon copy queue could not be read (' + (eQ && eQ.message ? eQ.message : eQ)
+        + '), so nothing can show which of these tabs it still needs. No tab was removed. Run CDR Tools → '
+        + '"Finish Neon copy for the last bulk run" (or fix the queue it reports), then retry.', ui.ButtonSet.OK);
+      return;
+    }
+  }
   res.remove = res.remove.filter(function (n) {
     var m = String(n).match(/(\d{4}-\d{2}-\d{2})$/);
     if (m && neonPending[m[1]]) {

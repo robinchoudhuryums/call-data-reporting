@@ -1504,7 +1504,14 @@ function queueToPendingArchive(targetSS, results, dateObj, skipCDR, skipQPath, s
   // new ones below it, so the bottom-up delete still hits the right rows.
   if (rowsToAdd.length > 0) {
     const nextRow = pendingSheet.getLastRow() + 1;
-    pendingSheet.getRange(nextRow, 1, rowsToAdd.length, 34).setValues(rowsToAdd);
+    // BRS-7: these cells are reused run after run, and a cell keeps the number
+    // format its LAST occupant was coerced into (a QCD "H:MM:SS" wait becomes
+    // a duration cell; the next run puts a CSR queue count there). Reset the
+    // exact write range first, so every queue write lands on cells that
+    // behave like a new sheet's.
+    const queueRange = pendingSheet.getRange(nextRow, 1, rowsToAdd.length, 34);
+    queueRange.clearFormat();
+    queueRange.setValues(rowsToAdd);
   }
 
   // P-7: fresh rows replace their type's stale queued rows for this date.
@@ -1703,16 +1710,24 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
     const pDate   = parsePendingDate(row[0]);
     row[3] = getMonthYearStr(pDate);
     row[4] = getWeekOfMonthStr(pDate);
+    // BRS-7: every COUNT comes from the STORED value, never the display. A
+    // reused cell keeps its old number format (see queueToPendingArchive), and
+    // under a leftover duration / date / percent / thousands format the
+    // display of a plain count is "120:00:00", "1/4/1900", "500%" or "1,234"
+    // -- none of which Number() reads, so `Number(display) || 0` archived the
+    // count as 0 and a CSR agent's transfers (and Transfer %) came out short
+    // with no error anywhere. AA-1 was the same fault on the QCD wait columns.
+    const cnt = function (i) { return pendingCount_(row[i], dispRow[i], pendingTz); };
 
     if (type === "CDR") {
       cdrBatch.push([
         row[3], row[4], parsePendingDate(row[0]), row[5], row[2],
-        Number(dispRow[6])||0,  Number(dispRow[7])||0,  Number(dispRow[8])||0,  // CDE
+        cnt(6),  cnt(7),  cnt(8),                                               // CDE
         row[9],  row[10], row[11],                                              // FGH (Text)
-        Number(dispRow[12])||0, Number(dispRow[13])||0, Number(dispRow[14])||0, // IJK
-        Number(dispRow[15])||0, Number(dispRow[16])||0,                         // LM
+        cnt(12), cnt(13), cnt(14),                                              // IJK
+        cnt(15), cnt(16),                                                       // LM
         row[17], row[18], row[19],                                              // NOP (Text)
-        Number(dispRow[20])||0, Number(dispRow[21])||0,                         // QR
+        cnt(20), cnt(21),                                                       // QR
         // ST (Durations) via the DISPLAY grid (F-7 / INV-02): the queued
         // "H:MM:SS" strings coerce to duration values in Pending Archive, so
         // getValues() returns 1899-epoch Dates -- writing those back is
@@ -1724,13 +1739,13 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
     } else if (type === "QPATH") {
       qPathBatch.push([
         row[3], row[4], parsePendingDate(row[0]), row[2], row[27],
-        Number(dispRow[28])||0, Number(dispRow[29])||0, Number(dispRow[30])||0,
-        Number(dispRow[31])||0, Number(dispRow[32])||0, Number(dispRow[33])||""
+        cnt(28), cnt(29), cnt(30),
+        cnt(31), cnt(32), pendingNumber_(row[33], dispRow[33], pendingTz) || ""
       ]);
     } else if (type === "QCD") {
-      const total   = Number(dispRow[6]) || 0;
-      const ans     = Number(dispRow[7]) || 0;
-      const abnd    = Number(dispRow[8]) || 0;
+      const total   = cnt(6);
+      const ans     = cnt(7);
+      const abnd    = cnt(8);
       const abndPct = total > 0 ? (abnd / total) : 0;
       const viol    = qcdViolationFlag_(total, abnd);   // QO-2: 4.00% or more
       qcdBatch.push([
@@ -1750,11 +1765,11 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
         abndPct, viol
       ]);
     } else if (type === "CSR_TRANSFER") {
-      const totalCalls = Number(dispRow[6]) || 0;
+      const totalCalls = cnt(6);
       let transferred  = 0;
       const qCounts    = [];
       for (let i = 7; i <= 17; i++) {
-        const count = Number(dispRow[i]) || 0;
+        const count = cnt(i);
         transferred += count;
         qCounts.push(count);
       }
@@ -1911,7 +1926,9 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   // reader cope with that).
   // Clear data rows only — preserves header without needing to rewrite it
   if (pendingSheet.getLastRow() > 1) {
-    pendingSheet.getRange(2, 1, pendingSheet.getLastRow() - 1, 34).clearContent();
+    // BRS-7: formats go with the content -- clearContent alone left each
+    // cell's coerced number format behind for the next run's rows.
+    pendingSheet.getRange(2, 1, pendingSheet.getLastRow() - 1, 34).clearContent().clearFormat();
   }
 
   // F-55: report rows ACTUALLY APPENDED (post-dedup). On a recovery
@@ -3427,6 +3444,46 @@ if (!skipCDR && obcHD) {
  * @param  {string|Date} val
  * @returns {Date}
  */
+/**
+ * BRS-7: a Pending Archive NUMBER cell back as the number that was queued,
+ * whatever format that reused cell carries. The stored value is the truth and
+ * the display only a rendering of it: a number is returned as is; a Date is a
+ * number sitting under a leftover date / time / duration format, handed back
+ * by Apps Script as a 1899-12-30-epoch Date built in the SPREADSHEET's TZ, so
+ * it is read back in that TZ and turned into its serial again; text (a
+ * plain-text cell) is parsed, then the display. Returns null when the cell
+ * holds no number.
+ */
+function pendingNumber_(raw, disp, tz) {
+  if (typeof raw === 'number') return isFinite(raw) ? raw : null;
+  if (raw && typeof raw.getTime === 'function') {
+    if (isNaN(raw.getTime())) return null;
+    const p = Utilities.formatDate(raw, tz, 'yyyy-MM-dd HH:mm:ss').split(/[- :]/).map(Number);
+    const serial = (Date.UTC(p[0], p[1] - 1, p[2], p[3], p[4], p[5]) - Date.UTC(1899, 11, 30)) / 86400000;
+    return isFinite(serial) ? serial : null;
+  }
+  const texts = [raw, disp];
+  for (let i = 0; i < texts.length; i++) {
+    const s = String(texts[i] == null ? '' : texts[i]).trim();
+    if (!s) continue;
+    const n = Number(s);
+    if (isFinite(n)) return n;
+  }
+  return null;
+}
+
+/**
+ * BRS-7: a Pending Archive COUNT cell. Counts are whole numbers, so a count
+ * recovered from a Date is rounded -- that absorbs the sub-hour local-mean-time
+ * offset a 1899-epoch Date can carry (the INV-02 class). No number = 0, as the
+ * archive has always written.
+ */
+function pendingCount_(raw, disp, tz) {
+  const n = pendingNumber_(raw, disp, tz);
+  if (n === null) return 0;
+  return (raw && typeof raw.getTime === 'function') ? Math.round(n) : n;
+}
+
 /**
  * AA-1: a Pending Archive wait cell back as a DAY FRACTION, whatever format
  * that reused cell carries. A number is already one; a Date (a time-formatted

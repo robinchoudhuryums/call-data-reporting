@@ -364,8 +364,24 @@ function healthPipelineRows_(add, ctx) {
     // tables are actually missing. Sheet-only, so it renders even mid-outage
     // -- which is precisely when the deadline matters.
     try {
-      if (typeof ncSurvivingCallLegsDates_ === 'function') {
-        var legs = ncSurvivingCallLegsDates_(openSpreadsheet_());
+      // BRS-8: the tabs live in the CDR Import workbook, not this project's own
+      // (ncCallLegsHorizon_). A workbook that was not read is said to be not
+      // read -- "no sheets found" is kept for one that was read and has none.
+      var legsHz = (typeof ncCallLegsHorizon_ === 'function') ? ncCallLegsHorizon_() : null;
+      if (legsHz && legsHz.state !== 'ok') {
+        add('pipeline', 'legs-horizon', 'Call_Legs retention horizon', 'warn',
+          legsHz.state === 'unset'
+            ? 'not checked — CDR_IMPORT_SS_ID is not set'
+            : 'not checked — the CDR Import workbook could not be opened',
+          (legsHz.state === 'unset'
+            ? 'The Call_Legs_* tabs are in the CDR Import workbook. Set the CDR_IMPORT_SS_ID '
+              + 'Script Property on this project to that workbook\'s id (Operator State #95). '
+            : 'CDR_IMPORT_SS_ID is set but the workbook did not open: ' + legsHz.error + '. '
+              + 'Check the id and that this account can open it. ')
+          + 'Until then this row and "Per-call tables vs retention window" cannot say which '
+          + 'dates are still rebuildable.');
+      } else if (legsHz) {
+        var legs = legsHz.dates;
         add('pipeline', 'legs-horizon', 'Call_Legs retention horizon', 'muted',
           legs.length
             ? legs.length + ' day-sheet(s) alive: ' + legs[0] + ' … ' + legs[legs.length - 1]
@@ -790,9 +806,16 @@ function healthNeonLiveRows_(add, ctx) {
     // warns with the outage playbook instead of guessing.
     try {
       if (neonConfigured && typeof ncRetentionRisk_ === 'function'
-          && typeof ncSurvivingCallLegsDates_ === 'function') {
-        var rrLegs = ncSurvivingCallLegsDates_(openSpreadsheet_());
-        if (!rrLegs.length) {
+          && typeof ncCallLegsHorizon_ === 'function') {
+        var rrHz = ncCallLegsHorizon_();   // BRS-8: the CDR Import workbook
+        var rrLegs = rrHz.dates;
+        if (rrHz.state !== 'ok') {
+          add('neon', 'retention-risk', 'Per-call tables vs retention window', 'warn',
+            'not checked — the Call_Legs tabs could not be read',
+            'See the "Call_Legs retention horizon" row: '
+            + (rrHz.state === 'unset' ? 'CDR_IMPORT_SS_ID is not set' : 'the CDR Import workbook could not be opened')
+            + ', so which surviving dates Neon is missing is unknown.');
+        } else if (!rrLegs.length) {
           add('neon', 'retention-risk', 'Per-call tables vs retention window', 'muted',
             'no surviving Call_Legs sheets to check');
         } else if (!sharedNeonConn) {
@@ -1531,9 +1554,9 @@ var HEALTH_RULE_REGISTER_SHOW_ = 6;
  * from the ledger was built before it began and is reported as such, never
  * listed (that is all history at first).
  */
-function healthRuleRegister_(ledgerRows, changes) {
+function healthRuleRegister_(ledgerRows, changes, dqeIsos) {
   var latest = {};
-  var first = '', bad = 0;
+  var first = '', bad = 0, began = '';
   (ledgerRows || []).forEach(function (r) {
     var iso = String(r[0] || '').trim(), out = String(r[1] || '').trim();
     var at = String(r[2] || '').trim(), ver = Number(String(r[3] || '').trim());
@@ -1541,6 +1564,10 @@ function healthRuleRegister_(ledgerRows, changes) {
     var k = iso + '|' + out;
     if (!latest[k] || at > latest[k].at) latest[k] = { iso: iso, out: out, at: at, ver: ver };
     if (!first || iso < first) first = iso;
+    // BRS-9: when the ledger BEGAN -- its earliest write, a moment, which is
+    // not its earliest call date (an old date re-imported last week is recorded
+    // too).
+    if (/^\d{4}-\d{2}-\d{2}T/.test(at) && (!began || at < began)) began = at;
   });
   var keys = Object.keys(latest);
   var dates = {};
@@ -1558,7 +1585,42 @@ function healthRuleRegister_(ledgerRows, changes) {
     var isos = Object.keys(hit).sort().reverse();
     if (isos.length) behind.push({ change: c, dates: isos.map(function (d) { return { iso: d, outputs: hit[d].sort() }; }) });
   });
-  return { first: first, recordedDates: Object.keys(dates).length, current: current, behind: behind, unreadable: bad };
+  // BRS-9 (scan F34, FO-261-11): DQE dates with NO ledger row. A ledger write
+  // is best-effort and a failure is logged only, so such a date used to read
+  // exactly like history built before the ledger began. A call date AFTER the
+  // day the ledger began cannot have been built before it, so any such date
+  // the DQE sheet holds must have a DQE row here; one that does not is named.
+  // (Strictly after: a same-day build could just precede the first write.)
+  var beganIso = began ? began.slice(0, 10) : '';
+  var unrecorded = [];
+  if (beganIso && dqeIsos) {
+    var seen = {};
+    dqeIsos.forEach(function (d) {
+      d = String(d || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d <= beganIso || seen[d] || latest[d + '|DQE']) return;
+      seen[d] = true;
+      unrecorded.push(d);
+    });
+    unrecorded.sort().reverse();
+  }
+  return { first: first, recordedDates: Object.keys(dates).length, current: current, behind: behind, unreadable: bad,
+    began: beganIso, unrecorded: unrecorded, unrecordedChecked: !!(beganIso && dqeIsos) };
+}
+
+/**
+ * BRS-9: the DQE sheet's date column as ISO strings (the shared per-execution
+ * read, dqeDateColumnIso_), or null when it cannot be read here -- the rule
+ * register then says nothing about unrecorded dates instead of "none".
+ */
+function healthDqeSheetIsos_(ss) {
+  try {
+    if (typeof dqeDateColumnIso_ !== 'function' || typeof SHEETS === 'undefined' || !ss) return null;
+    var sh = ss.getSheetByName(SHEETS.HISTORICAL);
+    if (!sh) return null;
+    var last = sh.getLastRow();
+    if (last < 2) return [];
+    return dqeDateColumnIso_(sh, last, ss.getSpreadsheetTimeZone());
+  } catch (e) { return null; }
 }
 
 /** ST3: Health row -- dates still built under an older import rule. */
@@ -1575,7 +1637,7 @@ function healthRuleRegisterRow_(add) {
     }
     var last = sh.getLastRow();
     var rows = last > 1 ? sh.getRange(2, 1, last - 1, 6).getDisplayValues() : [];
-    var res = healthRuleRegister_(rows, IMPORT_RULE_CHANGES_);
+    var res = healthRuleRegister_(rows, IMPORT_RULE_CHANGES_, healthDqeSheetIsos_(ss));
     var before = res.first
       ? 'Dates before ' + res.first + ' were built before the ledger began, so they predate every rule it lists'
       : '';
@@ -1586,11 +1648,24 @@ function healthRuleRegisterRow_(add) {
         + '. It fills from the next import (#96).');
       return;
     }
+    // BRS-9: DQE dates after the ledger began that it never recorded.
+    var unrec = res.unrecorded || [];
+    var unrecValue = unrec.length
+      ? unrec.length + ' DQE date(s) with no ledger row -- ' + unrec.slice(0, HEALTH_RULE_REGISTER_SHOW_).join(', ')
+        + (unrec.length > HEALTH_RULE_REGISTER_SHOW_ ? ' …' : '')
+      : '';
+    var unrecHint = unrec.length
+      ? ' The dates with no ledger row are in DQE Historical Data and fall after the ledger began (' + res.began
+        + '), so they were built since -- but their ledger write did not land (it is best-effort and logged only), '
+        + 'or the project that built them was not yet on the ledger code. Which rules built them is unknown; '
+        + 're-import each to record it (#56).'
+      : '';
     if (!res.behind.length) {
-      add('pipeline', 'rule-register', label, res.unreadable ? 'warn' : 'ok',
+      add('pipeline', 'rule-register', label, (res.unreadable || unrec.length) ? 'warn' : 'ok',
         res.recordedDates + ' date(s) recorded since ' + res.first + ', all on the current rules (v' + res.current + ')'
-          + (res.unreadable ? '; ' + res.unreadable + ' unreadable ledger row(s)' : ''),
-        before + (base ? ': ' + base.rule : '') + '. Re-import such a date to bring it onto them (#56).');
+          + (res.unreadable ? '; ' + res.unreadable + ' unreadable ledger row(s)' : '')
+          + (unrecValue ? '; ' + unrecValue : ''),
+        before + (base ? ': ' + base.rule : '') + '. Re-import such a date to bring it onto them (#56).' + unrecHint);
       return;
     }
     var parts = res.behind.map(function (b) {
@@ -1600,11 +1675,11 @@ function healthRuleRegisterRow_(add) {
       return b.change.id + ': ' + b.dates.length + ' date(s) -- ' + shown.join(', ')
         + (b.dates.length > HEALTH_RULE_REGISTER_SHOW_ ? ' …' : '');
     });
-    add('pipeline', 'rule-register', label, 'warn', parts.join('; '),
+    add('pipeline', 'rule-register', label, 'warn', parts.join('; ') + (unrecValue ? '; ' + unrecValue : ''),
       res.behind.map(function (b) { return b.change.id + ' (v' + b.change.version + '): ' + b.change.rule; }).join(' ')
       + ' Re-import each listed date (CDR Tools -> Make a date whole, or Manual Export; Operator State #56): inside '
       + 'the ~14-day Call_Legs window it is a plain re-import, an older date needs its source re-imported first. '
-      + before + '.');
+      + before + '.' + unrecHint);
   } catch (e) { add('pipeline', 'rule-register', label, 'warn', 'probe failed', String(e && e.message || e)); }
 }
 

@@ -1718,9 +1718,15 @@ When something looks wrong, before assuming a code bug, check:
     silence on that step means the trigger is NOT installed. Proof-of-life:
     the most recent `retentionPrune` row's timestamp.
     **Batch E:** the dashboard surfaces this window on the Health page --
-    `legs-horizon` (which day-sheets survive, read from the workbook) and
+    `legs-horizon` (which day-sheets survive) and
     `retention-risk` (which surviving dates `inbound_calls`/`outbound_calls`
-    are missing, each with its ~last recoverable day). The deadline phrasing
+    are missing, each with its ~last recoverable day). **Both read the CDR
+    IMPORT workbook, where the tabs are, through `CDR_IMPORT_SS_ID` (#95;
+    BRS-8, 2026-12-18)** -- they used to read the dashboard's own workbook,
+    find no tabs and say "no sheets" in a muted row. With the property unset,
+    or the workbook unopenable, both rows now WARN "not checked" and say
+    which; "no Call_Legs_* sheets found" is kept for a workbook that was read
+    and holds none. The deadline phrasing
     uses `NC_RETENTION_DAYS_` (NeonCoverage.gs), a dashboard-side MIRROR of
     this file's `RETENTION_CUTOFF_DAYS` -- an INV-06-style sync obligation:
     change the prune window and change the mirror in the same commit. A
@@ -4766,7 +4772,9 @@ When something looks wrong, before assuming a code bug, check:
 95. **The callback worklist and its phone numbers (P11, owner decision
     2026-11-17) -- Admin ▾ → Callback worklist, `CDR_IMPORT_SS_ID`,
     `CALLBACK_NUMBERS_MANAGERS`, the `Callback Number Log` sheet,
-    `probeCallbackNumberLookup`.** The callers who hung up in a queue over the
+    `probeCallbackNumberLookup`.** (`CDR_IMPORT_SS_ID` is also what the Health
+    page's two `Call_Legs` retention rows read the tabs through -- #43,
+    BRS-8 -- so set it even if the worklist is not in use.) The callers who hung up in a queue over the
     last 14 days and have NOT been called back (late call-backs and callers
     who got through later are left out), pending ones first by days left,
     then the missed ones newest first. It is the ONE page in the dashboard
@@ -4869,7 +4877,11 @@ When something looks wrong, before assuming a code bug, check:
     older date needs its source re-imported first. Dates built before the
     ledger began have no row: the row says so in one sentence instead of
     listing years of history -- re-import any of them you need on the current
-    rules. **Developer rule:** a change to the DQE, Direct or per-call capture
+    rules. **A DQE date AFTER the day the ledger began (its earliest write)
+    with no DQE row is named (BRS-9, 2026-12-18):** it was built since, so
+    its ledger write did not land, or the project that built it was not yet
+    on the ledger code. The row turns **warn** ("N DQE date(s) with no ledger
+    row -- ..."); re-import each to record it. **Developer rule:** a change to the DQE, Direct or per-call capture
     rules that does not rewrite past dates bumps `BUILD_LEDGER_RULES_VERSION_`
     (`buildDQEHistoricalData.js`, BOTH copies) and adds an
     `IMPORT_RULE_CHANGES_` entry with that version; `build-ledger.test.js`

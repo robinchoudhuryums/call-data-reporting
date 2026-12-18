@@ -132,7 +132,7 @@ test('P8: queueToPendingArchive returns per-type queued counts (zero CSR is visi
   const rows = { appended: [] };
   const pending = {
     getLastRow: function () { return 1; },
-    getRange: function () { return { setValues: function (v) { rows.appended = v; }, getValues: function () { return []; } }; },
+    getRange: function () { return { clearFormat: function () { return this; }, setValues: function (v) { rows.appended = v; }, getValues: function () { return []; } }; },
     deleteRow: function () {},
   };
   const fakeSS = {
