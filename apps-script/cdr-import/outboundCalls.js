@@ -81,8 +81,8 @@ function buildOutboundCallRecords_(rawRows, opts) {
   // Group legs by ROOT call id (Parent if present, else own) -- identical to
   // the inbound stitching, so a call lands in one table only. The ONE
   // exception is a call an employee placed and handed to a colleague (CNH-3,
-  // Gate 1): the placer's dial is kept here while the inbound capture still
-  // records the group, until the owner rules on that half (#104).
+  // Gate 1): the placer's dial is kept here, and the inbound capture keeps the
+  // group too, MARKED internal and linked to this record (CNH-7, owner ruling).
   var groups = {};
   var rootOf = {};
   for (var i = 0; i < rawRows.length; i++) {

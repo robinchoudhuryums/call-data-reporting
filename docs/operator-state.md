@@ -5194,10 +5194,26 @@ When something looks wrong, before assuming a code bug, check:
     call transferred into it) and credit the placer an outbound call, with
     only their own talk. Not retroactive -- build-ledger rule **v2** (#96):
     the Health `rule-register` row names the dates built before it; re-import
-    them (#56) if the handful of calls matters. **Still open (owner):** the
-    inbound capture records the same call as an answered inbound call (its
-    first agent the colleague), so it is in BOTH tables until you rule
-    whether it should be an inbound record at all.
+    them (#56) if the handful of calls matters.
+    **The inbound record is kept and MARKED (CNH-7, owner ruling 2026-12-22).**
+    The colleague did take a live call, so the call stays in `inbound_calls`
+    -- the call path, Caller Lookup and the agent-day view still show it --
+    but it is not a call a customer placed. The capture marks it in columns
+    that already exist: `is_internal` = TRUE (every inbound figure already
+    leaves those rows out: the Inbound report, the heatmap, the callback and
+    direct-line figures), `origin_agent` / `origin_dept` = who PLACED it, and
+    `related_call_id` = its OWN call id with `related_call_kind` = `outbound`
+    (the placer's outbound record of the same call). That self-link is the
+    mark (`Util.gs::isPlacedHandOverRow_`); the call path reads "Placed by
+    <name>, then handed over" with a link to the outbound record, and the
+    agent's day lists it as "Outside party, via <name>". Its disposition,
+    first agent, wait and caller hash do not move. So the same call id is in
+    BOTH tables by design -- never join the two assuming they are disjoint.
+    One side effect to know: a hand-over the colleague did NOT answer no
+    longer counts as an unreturned direct-line call. Not retroactive --
+    build-ledger rule **v3** (output Inbound); a re-import (#56) or
+    `backfillInboundCalls(.., true)` inside the Call_Legs window writes the
+    mark, and the `Inbound Calls` export tab follows on its next export (#49).
 
 105. **The `History Status` tab -- what each date holds and is still owed
     (HST-1, cdr-import; Health row `history-owed`).** Correcting history

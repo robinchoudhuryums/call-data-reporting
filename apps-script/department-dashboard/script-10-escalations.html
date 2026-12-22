@@ -2662,7 +2662,8 @@
     if (c.talkSec)             facts.push('Talked ' + fmtDuration(c.talkSec));
     if (c.holdSeconds > 0)     facts.push('Held ' + fmtDuration(c.holdSeconds));
     if (c.numTransfers)        facts.push(c.numTransfers + ' transfer' + (c.numTransfers === 1 ? '' : 's'));
-    if (c.isInternal)          facts.push('internal');
+    if (c.handOver)            facts.push('handed over by a colleague');   // CNH-7
+    else if (c.isInternal)     facts.push('internal');
     const from = adPartyText_(c.from, 'in');
     if (from)                  facts.unshift('From ' + escapeHtml(from));   // Step 2 1b
     return '<div class="cl-call-card">'
@@ -2682,7 +2683,9 @@
     if (!p) return '';
     if (p.kind === 'staff') {
       const who = p.name || 'Staff';
-      return p.dept ? who + ' (' + p.dept + ')' : who;
+      const label = p.dept ? who + ' (' + p.dept + ')' : who;
+      // CNH-7: an outside party a colleague called and handed over.
+      return p.handOver ? 'Outside party, via ' + label : label;
     }
     if (p.kind === 'outside') {
       const base = p.insurer || (dir === 'out' ? 'Outside number' : 'Outside caller');
@@ -3198,7 +3201,8 @@
             + (c.finalQueue && c.finalQueue !== c.entryQueue
               ? ' <span class="ap-path">→ ' + escapeHtml(c.finalQueue) + '</span>' : '')
             + (c.transferredOn ? ' <span class="ap-path">· moved on</span>' : '')
-            + (c.isInternal ? ' <span class="ap-path">· internal</span>' : '');
+            + (c.handOver ? ' <span class="ap-path">· handed over</span>'
+              : (c.isInternal ? ' <span class="ap-path">· internal</span>' : ''));
           return '<tr><td class="m">' + escapeHtml(c.callStart ? clCstTime_(c.callStart) : '?') + '</td>'
             + '<td class="ap-party">' + escapeHtml(adPartyText_(c.from, 'in') || '–') + '</td>'
             + '<td>' + (path || '–') + '</td>'

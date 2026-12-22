@@ -468,6 +468,9 @@ function callerLookupShapeCall_(r) {
     waitSeconds:     r.wait_seconds == null ? null : (Number(r.wait_seconds) || 0),
     entryQueue:      r.entry_queue || null,
     isInternal:      !!r.is_internal,
+    // CNH-7: an employee placed this call and handed it to a colleague -- not a
+    // call the customer placed, and not an internal request either.
+    handOver:        isPlacedHandOverRow_(r),
     relatedCallId:   r.related_call_id || null,
     // NULL means 'inbound': every row written before Step 4 linked an inbound
     // call, so the client must not read a missing value as "unknown".

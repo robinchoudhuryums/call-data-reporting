@@ -870,7 +870,14 @@
     // call -- surface it as a drillable context line so the FULL story
     // (customer call -> internal consult/transfer attempt) is one click.
     var related = '';
-    if (c.relatedCallId && c.callDate) {
+    if (c.handOver && c.relatedCallId && c.callDate) {
+      // CNH-7: this call began as a colleague's OUTBOUND call; the link is to
+      // that same call's outbound record.
+      related = '<div class="cj-related">↩ This call began as an outbound call — '
+        + '<button type="button" class="cj-related-btn" data-cj-related="'
+        + escapeHtml(c.relatedCallId) + '" data-cj-date="' + escapeHtml(c.callDate) + '"'
+        + ' data-cj-kind="outbound">view the outbound call’s path</button></div>';
+    } else if (c.relatedCallId && c.callDate) {
       // Step 4: the linked call may be the requester's OUTBOUND call (they had
       // a customer on the line and dialed this queue for help) rather than an
       // inbound one. The wording has to match, or the drill reads as a
@@ -889,7 +896,14 @@
     // useless. With it the manager learns this abandon was a colleague asking
     // for assistance, NOT a lost customer, and who to follow up with.
     var origin = '';
-    if (c.isInternal && c.originAgent) {
+    if (c.handOver) {
+      // CNH-7: not a call the customer placed, and not an internal request.
+      origin = '<div class="cj-origin">Placed by <strong>'
+        + escapeHtml(c.originAgent || 'a colleague') + '</strong>'
+        + (c.originDept ? ' · ' + escapeHtml(c.originDept) : '')
+        + ', then handed over — not a call the customer placed, so it is left out of the inbound figures'
+        + '</div>';
+    } else if (c.isInternal && c.originAgent) {
       origin = '<div class="cj-origin">Internal request from <strong>'
         + escapeHtml(c.originAgent) + '</strong>'
         + (c.originDept ? ' · ' + escapeHtml(c.originDept) : '')
@@ -897,7 +911,8 @@
     }
     var head = '<div class="cj-head">'
       + (c.callStart ? escapeHtml(clCstTime_(c.callStart)) + ' · ' : '')
-      + (c.isInternal ? '<span class="cj-internal-tag">internal call</span> · ' : '')
+      + (c.handOver ? '<span class="cj-internal-tag">handed over</span> · '
+          : (c.isInternal ? '<span class="cj-internal-tag">internal call</span> · ' : ''))
       + escapeHtml(c.callDate || '')
       + (c.disposition ? ' · <strong>' + escapeHtml(c.disposition) + '</strong>' : '')
       // HOH-1: an answered call whose caller then hung up while held.

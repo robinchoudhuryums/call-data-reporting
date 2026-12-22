@@ -560,11 +560,19 @@ fixture (unlinked, exactly-60 s, synthetic-event and out-of-window cases).
 > outbound capture keeps the placer's dial (only the legs before the
 > hand-over count toward connected / talk / attempts) and the Direct build
 > credits it as their outbound call; the colleague's inbound direct call is
-> unchanged (`via = colleague`). **The inbound capture is deliberately
-> unchanged**, so such a call is in `inbound_calls` AND `outbound_calls` under
-> one call id until the owner rules on it -- a reader that joins the two by id
-> must not assume they are disjoint. Not retroactive (build-ledger rule v2).
-> Pinned on one fixture through both engines by `outbound-handover.test.js`.
+> unchanged (`via = colleague`). **The inbound capture keeps the call and MARKS
+> it (CNH-7, owner ruling 2026-12-22)** -- `icMarkPlacedHandOvers_`, applied
+> after every other pass: `is_internal` = TRUE (so every inbound metric query,
+> which already excludes internal rows, leaves it out), `origin_agent` /
+> `origin_dept` = the PLACER, and `related_call_id` = its OWN id with
+> `related_call_kind` = `outbound`. That self-link is how a reader tells a
+> hand-over from an internal REQUEST (`Util.gs::isPlacedHandOverRow_`); nothing
+> else on the record moves. So such a call is in `inbound_calls` AND
+> `outbound_calls` under one call id BY DESIGN -- a reader that joins the two by
+> id must not assume they are disjoint. A view that shows the row says "handed
+> over by <placer>", never "internal request". Not retroactive (build-ledger
+> rules v2 outbound side, v3 inbound side). Pinned on one fixture through all
+> three engines by `outbound-handover.test.js`.
 
 **Outbound-call capture is Neon-only and rides the daily import (Option
 B -- the per-call outbound twin of the inbound capture).**

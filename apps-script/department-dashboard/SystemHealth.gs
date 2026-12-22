@@ -1651,6 +1651,10 @@ var IMPORT_RULE_CHANGES_ = [
     rule: 'a call an employee placed and then handed to a colleague is the placer\'s outbound call -- it used to be '
       + 'left out of Outbound and of the placer\'s Direct figures (cycle 262, scan F4). Such calls are few, so a date '
       + 'on the old rule is short by at most a handful of outbound calls' },
+  { version: 3, id: 'CNH-7', outputs: ['Inbound'],
+    rule: 'a call an employee placed and then handed to a colleague is kept in the inbound capture but marked '
+      + '(internal, naming who placed it), so it is left out of every inbound figure -- it used to count as an '
+      + 'answered inbound call no customer placed (owner ruling 2026-12-22). Such calls are few' },
 ];
 var HEALTH_BUILD_LEDGER_SHEET_ = 'Build Ledger';
 var HEALTH_RULE_REGISTER_SHOW_ = 6;

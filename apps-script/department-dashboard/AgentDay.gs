@@ -280,6 +280,7 @@ function agentDayShapeInbound_(r, roleInfo) {
     waitSeconds:  r.wait_seconds == null ? null : (Number(r.wait_seconds) || 0),
     holdSeconds:  Number(r.hold_seconds) || 0,
     isInternal:   !!r.is_internal,
+    handOver:     isPlacedHandOverRow_(r),   // CNH-7: placed by a colleague and handed over
     numTransfers: Number(r.num_transfers) || 0,
     // Owner (2026-10, Batch A): this agent's own hold and whether the call
     // moved on after they answered. Journey-derived, so absent (0 / false)
@@ -343,9 +344,13 @@ function agentDayInboundFrom_(r, ctx) {
   if (r && r.is_internal) {
     var who = String(r.origin_agent || '').trim();
     var od = String(r.origin_dept || '').trim();
-    return { kind: 'staff',
-             name: (who && ctx.roster && ctx.roster[who]) ? who : null,
-             dept: (od && ctx.depts && ctx.depts[od]) ? od : null };
+    var from = { kind: 'staff',
+                 name: (who && ctx.roster && ctx.roster[who]) ? who : null,
+                 dept: (od && ctx.depts && ctx.depts[od]) ? od : null };
+    // CNH-7: the other end was an OUTSIDE party a colleague called and handed
+    // over; the colleague is who it came from. Still a label, never a number.
+    if (isPlacedHandOverRow_(r)) from.handOver = true;
+    return from;
   }
   var digits = String((r && r.dial_in_number) || '').replace(/\D/g, '');
   var labels = ctx.dialLabels || {};
@@ -706,7 +711,11 @@ function agentDayFetchCapture_(agentName, dateIso, opts) {
       + 'SELECT call_id, call_start, entry_queue, final_queue, disposition, '
       +        'abandon_stage, wait_seconds, hold_seconds, is_internal, '
       +        'num_transfers, first_agent, journey, '
-      +        'dial_in_number, origin_agent, origin_dept '   // Step 2 1b: the From label
+      +        'dial_in_number, origin_agent, origin_dept, '   // Step 2 1b: the From label
+      // CNH-7: the hand-over mark (isPlacedHandOverRow_). Read through to_jsonb,
+      // like every column cdr-import added later (INV-63).
+      +        "to_jsonb(inbound_calls)->>'related_call_id' AS related_call_id, "
+      +        "to_jsonb(inbound_calls)->>'related_call_kind' AS related_call_kind "
       + 'FROM inbound_calls WHERE call_date = ?::date '
       + 'AND (journey LIKE ? OR first_agent = ?) '
       + 'ORDER BY call_start LIMIT ' + (AGENT_DAY_MAX_CALLS_ + 1) + ') t');

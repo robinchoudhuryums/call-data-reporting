@@ -9,8 +9,11 @@
 // ONE rule now names that shape (inboundCalls.js::icPlacedHandOverCutoff_ /
 // icPlacedHandOverRoots_); the outbound capture and the Direct build both use
 // it. Every fixture below runs through BOTH, so the two cannot drift apart.
-// The inbound capture is deliberately unchanged -- whether such a call is an
-// inbound record at all is the owner's open question (Operator State #104).
+// CNH-7 (owner ruling 2026-12-22, "keep it and mark it"): the inbound capture
+// keeps the call -- the colleague did take it -- and MARKS it internal, naming
+// the placer and linking it to its own outbound record, so no inbound figure
+// counts a call no customer placed. The tests at the end pin the mark, that
+// nothing else on the record moves, and how the dashboard words it.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -177,15 +180,123 @@ test('CNH-3: 8x8\'s recording leg does not hide the dial, and an ordinary outbou
   assert.deepEqual(outEvents(direct(plain)), ['Bob:P1']);
 });
 
-// ── the inbound half is the owner's ──────────────────────────────────────────
+// ── CNH-7: the inbound record is kept and marked ─────────────────────────────
 
-test('CNH-3: the inbound capture still records the call (unchanged) -- so it is in BOTH tables until the owner rules', function () {
-  const inb = J(h.call('buildInboundCallRecords_', handOver()));
-  assert.equal(inb.length, 1);
-  assert.deepEqual([inb[0].callId, inb[0].disposition, inb[0].firstAgent, inb[0].dialIn], ['H1', 'answered', 'Anna', null]);
-  assert.equal(J(outbound(handOver()))[0].callId, 'H1', 'the same call id, by design for now');
-  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'outboundCalls.js'), 'utf8');
-  assert.match(src, /The ONE\s+\/\/ exception is a call an employee placed and handed to a colleague \(CNH-3,/);
+const inbound = function (rows) { return J(h.call('buildInboundCallRecords_', rows)); };
+
+test('CNH-7: the inbound record is kept, marked internal, names the placer and links to its own outbound record', function () {
+  const built = h.call('buildInboundCallRecords_', handOver());
+  assert.equal(built._handOversMarked, 1);
+  const r = J(built)[0];
+  // What the ruling changes:
+  assert.equal(r.isInternal, true, 'every inbound metric query excludes is_internal rows');
+  assert.equal(r.handOver, true);
+  assert.deepEqual([r.originAgent, r.originDept], ['Bob', 'CSR'], 'the PLACER, from the dial leg');
+  assert.deepEqual([r.relatedCallId, r.relatedCallKind], ['H1', 'outbound'], 'its own id: the placer\'s outbound record of this call');
+  assert.equal(J(outbound(handOver()))[0].callId, r.relatedCallId, 'and that record exists (CNH-3)');
+  // What it does not: the external reading the record always had.
+  assert.deepEqual([r.callId, r.disposition, r.firstAgent, r.dialIn], ['H1', 'answered', 'Anna', null]);
+  assert.equal(r.callerNumber, OUTSIDE, 'still hashed at write -- Caller Lookup finds the call');
+  assert.ok(r.journey.length >= 1);
+});
+
+test('CNH-7: nothing but the five mark fields differs from the unmarked record', function () {
+  const marked = inbound(handOver())[0];
+  // The same legs without the mark: a rule that names no hand-over.
+  const saved = h.ctx.icPlacedHandOverRoots_;
+  h.ctx.icPlacedHandOverRoots_ = function () { return {}; };
+  let plain;
+  try { plain = inbound(handOver())[0]; } finally { h.ctx.icPlacedHandOverRoots_ = saved; }
+  assert.equal(plain.isInternal, false);
+  const MARK = ['isInternal', 'handOver', 'originAgent', 'originDept', 'relatedCallId', 'relatedCallKind'];
+  Object.keys(marked).concat(Object.keys(plain)).forEach(function (k) {
+    if (MARK.indexOf(k) !== -1) return;
+    assert.deepEqual(marked[k], plain[k], k + ' must not move');
+  });
+});
+
+test('CNH-7: only that shape is marked -- an ordinary call, a transfer continuation and an internal request are not', function () {
+  const ordinary = inbound([
+    leg({ cid: 'N1', start: '11:00:00', stop: '11:05:00', dir: 'Incoming', talk: '0:04:00', caller: '+12145550000', callee: '101',
+      calleeName: 'Anna', answered: true, dialIn: '18005550100', depts: 'CSR' }),
+  ])[0];
+  assert.deepEqual([ordinary.isInternal, !!ordinary.handOver, !!ordinary.relatedCallId, !!ordinary.originAgent], [false, false, false, false]);
+  // A call another call transferred into is OBX-1's continuation, not a placed call.
+  const named = inbound(handOver([leg({ cid: 'Z', start: '9:50:00', stop: '9:59:00', dir: 'Incoming', talk: '0:05:00', caller: '+12145550000',
+    callee: '101', calleeName: 'Anna', to: 'H1', answered: true })]));
+  named.forEach(function (r) { assert.ok(!r.handOver, r.callId + ' is not a hand-over'); });
+  // An employee dialing a queue (internal origin) keeps its own reading.
+  const internal = inbound([
+    leg({ cid: 'I1', start: '13:00:00', stop: '13:01:00', dir: 'Internal', caller: '102', callerName: 'Bob', callee: '103',
+      calleeName: 'A_Q_CSR', depts: 'CSR' }),
+  ]);
+  internal.forEach(function (r) { assert.ok(r.isInternal && !r.handOver && r.relatedCallId !== r.callId); });
+});
+
+test('CNH-7: a placer 8x8 does not name leaves the origin blank, never a number', function () {
+  const rows = handOver();
+  rows[0][9] = '';                       // the dial leg's caller name
+  const r = inbound(rows)[0];
+  assert.deepEqual([r.isInternal, r.handOver, r.originAgent], [true, true, null]);
+  rows[0][9] = '+1 (903) 555-0100';      // a phone-shaped "name"
+  assert.equal(inbound(rows)[0].originAgent, null);
+});
+
+test('CNH-7: the mark is applied LAST, and the assist diagnostics do not take a hand-over for a request', function () {
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'inboundCalls.js'), 'utf8');
+  const body = src.slice(src.indexOf('function buildInboundCallRecords_('), src.indexOf('function icMarkPlacedHandOvers_('));
+  assert.match(body, /icPersonTransferEnrich_\([\s\S]{0,200}\);\s*\n\s*\/\/ CNH-7[^\n]*\n\s*icMarkPlacedHandOvers_\(records, groups, rawRows\);\s*\n\s*return records;\s*\n\}/,
+    'after every pass, so each of them saw the record as the external call it is');
+  assert.match(src, /var internal = records\.filter\(function \(r\) \{ return r\.isInternal && !r\.handOver; \}\);/);
+  assert.match(src, /if \(!r\.isInternal \|\| r\.handOver\) \{/);
+});
+
+// ── CNH-7: how the dashboard reads the mark ──────────────────────────────────
+
+const dash = loadGas({ files: ['Config.gs', 'Util.gs', 'CallerLookup.gs', 'AgentDay.gs', 'SystemHealth.gs'] });
+const DASH = path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
+
+test('CNH-7: the mark is the self-link -- an internal request, an outbound-linked assist and an ordinary call are not hand-overs', function () {
+  const is = function (r) { return dash.call('isPlacedHandOverRow_', r); };
+  assert.equal(is({ call_id: 'H1', is_internal: true, related_call_id: 'H1', related_call_kind: 'outbound' }), true);
+  assert.equal(is({ call_id: 'H1', is_internal: true, related_call_id: 'H1', related_call_kind: 'OUTBOUND ' }), true, 'the sheet copy may carry case / spaces');
+  assert.equal(is({ call_id: 'A1', is_internal: true, related_call_id: 'O9', related_call_kind: 'outbound' }), false, 'an assist placed during ANOTHER outbound call');
+  assert.equal(is({ call_id: 'A1', is_internal: true, related_call_id: 'A1', related_call_kind: 'inbound' }), false);
+  assert.equal(is({ call_id: 'A1', is_internal: true, related_call_id: 'A1', related_call_kind: null }), false, 'a missing kind reads inbound');
+  assert.equal(is({ call_id: 'A1', is_internal: true, related_call_id: null }), false);
+  assert.equal(is({ call_id: 'C1', is_internal: false, related_call_id: 'C1', related_call_kind: 'outbound' }), false);
+  assert.equal(is({ call_id: '', is_internal: true, related_call_id: '', related_call_kind: 'outbound' }), false);
+  assert.equal(is(null), false);
+});
+
+test('CNH-7: the call path and the agent-day row carry the mark, and say who placed the call', function () {
+  const row = { call_date: '2026-12-10', call_id: 'H1', is_internal: true, related_call_id: 'H1', related_call_kind: 'outbound',
+    origin_agent: 'Bob', origin_dept: 'CSR', first_agent: 'Anna', disposition: 'answered' };
+  const shaped = J(dash.call('callerLookupShapeCall_', row));
+  assert.deepEqual([shaped.handOver, shaped.isInternal, shaped.originAgent, shaped.relatedCallId, shaped.relatedCallKind],
+    [true, true, 'Bob', 'H1', 'outbound']);
+  assert.equal(J(dash.call('callerLookupShapeCall_', Object.assign({}, row, { related_call_id: 'O9' }))).handOver, false);
+  const day = J(dash.call('agentDayShapeInbound_', row, null));
+  assert.equal(day.handOver, true);
+  const from = J(dash.call('agentDayInboundFrom_', row, { roster: { Bob: ['CSR'] }, depts: { CSR: true } }));
+  assert.deepEqual(from, { kind: 'staff', name: 'Bob', dept: 'CSR', handOver: true });
+  const req = J(dash.call('agentDayInboundFrom_', Object.assign({}, row, { related_call_id: null }), { roster: { Bob: ['CSR'] }, depts: { CSR: true } }));
+  assert.deepEqual(req, { kind: 'staff', name: 'Bob', dept: 'CSR' }, 'an internal request reads as before');
+  // The agent-day read asks for the two link columns, through to_jsonb (INV-63).
+  const ad = fs.readFileSync(path.join(DASH, 'AgentDay.gs'), 'utf8');
+  assert.match(ad, /to_jsonb\(inbound_calls\)->>'related_call_id' AS related_call_id, "\s*\n\s*\+\s*"to_jsonb\(inbound_calls\)->>'related_call_kind' AS related_call_kind "/);
+});
+
+test('CNH-7: the client says "handed over", never "internal request", and links the outbound record', function () {
+  const dept = fs.readFileSync(path.join(DASH, 'script-5-dept.html'), 'utf8');
+  assert.match(dept, /if \(c\.handOver\) \{[\s\S]{0,200}Placed by <strong>'[\s\S]{0,260}not a call the customer placed, so it is left out of the inbound figures/);
+  assert.match(dept, /if \(c\.handOver && c\.relatedCallId && c\.callDate\) \{[\s\S]{0,420}data-cj-kind="outbound">view the outbound call’s path/);
+  assert.ok(dept.indexOf('if (c.handOver) {') < dept.indexOf("} else if (c.isInternal && c.originAgent) {"), 'the hand-over wording wins over "Internal request from"');
+  assert.match(dept, /c\.handOver \? '<span class="cj-internal-tag">handed over<\/span> · '/);
+  const esc = fs.readFileSync(path.join(DASH, 'script-10-escalations.html'), 'utf8');
+  assert.match(esc, /if \(c\.handOver\)\s+facts\.push\('handed over by a colleague'\);[^\n]*\n\s*else if \(c\.isInternal\)\s+facts\.push\('internal'\);/);
+  assert.match(esc, /return p\.handOver \? 'Outside party, via ' \+ label : label;/);
+  assert.match(esc, /c\.handOver \? ' <span class="ap-path">· handed over<\/span>'/);
 });
 
 test('CNH-3: without the shared rule in the project the Direct build behaves as before (no half-applied rule)', function () {
@@ -194,12 +305,13 @@ test('CNH-3: without the shared rule in the project the Direct build behaves as 
   assert.deepEqual(J(res.events).filter(function (e) { return e.direction === 'out'; }), []);
 });
 
-test('CNH-3: not retroactive, so the build ledger carries it as a rule (v2: Outbound, Direct, DirectCalls)', function () {
-  const hd = loadGas({ files: ['Config.gs', 'Util.gs', 'SystemHealth.gs'] });
-  const rule = J(hd.ctx.IMPORT_RULE_CHANGES_).filter(function (c) { return c.id === 'CNH-3'; })[0];
-  assert.ok(rule, 'the dashboard\'s rule register names it');
-  assert.equal(rule.version, 2);
-  assert.deepEqual(rule.outputs, ['Outbound', 'Direct', 'DirectCalls']);
+test('CNH-3 / CNH-7: not retroactive, so the build ledger carries each as a rule (v2 outbound side, v3 inbound side)', function () {
+  const rules = J(dash.ctx.IMPORT_RULE_CHANGES_);
+  const r2 = rules.filter(function (c) { return c.id === 'CNH-3'; })[0];
+  const r3 = rules.filter(function (c) { return c.id === 'CNH-7'; })[0];
+  assert.ok(r2 && r3, 'the dashboard\'s rule register names both');
+  assert.deepEqual([r2.version, r2.outputs], [2, ['Outbound', 'Direct', 'DirectCalls']]);
+  assert.deepEqual([r3.version, r3.outputs], [3, ['Inbound']]);
   const hb = loadGas({ project: 'cdr-import', files: ['buildDQEHistoricalData.js'] });
-  assert.ok(hb.ctx.BUILD_LEDGER_RULES_VERSION_ >= 2);
+  assert.ok(hb.ctx.BUILD_LEDGER_RULES_VERSION_ >= 3);
 });

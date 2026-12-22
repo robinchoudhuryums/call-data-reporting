@@ -2063,7 +2063,7 @@ items for anything it flags or doesn't cover.)
 101. `probeDirectLineNumbers` (DLN-1, dashboard, read-only): why a person shows more than one direct-line number -- labels each as shared line / someone else's / a number change / a second DID
 102. The monthly direct-line report import (DDR-1, cdr-import, CDR Tools -> Reports): one month's Direct Calls CSV -> outside calls per person into the owner's report tab; `DIRECT_DIAL_REPORT_DEST`
 103. `probeNeonQueryTimeout` (NTQ-1, dashboard, read-only): the largest `setQueryTimeout` the platform accepts, and which configured timeouts are over it -- those run unbounded, since every wrapper swallows the refusal
-104. A caller's own number stored as the dial-in (DID-5): on a call an employee placed and handed to a colleague, 8x8 puts the outside party's number in col Q; run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push -- reports hide such rows meanwhile and Health `dialin-party` counts them (CNH-1/2); the placer keeps the outbound call (CNH-3)
+104. A caller's own number stored as the dial-in (DID-5): on a call an employee placed and handed to a colleague, 8x8 puts the outside party's number in col Q; run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push -- reports hide such rows meanwhile and Health `dialin-party` counts them (CNH-1/2); the placer keeps the outbound call (CNH-3) and the inbound record is marked internal, out of inbound figures (CNH-7)
 105. The `History Status` tab (HST-1, cdr-import) + the Health `history-owed` row: per date what history holds, what it is owed and the next action; refreshed nightly by the prune (#43) or CDR Tools → Refresh History Status
 
 ## Cycle Workflow Config

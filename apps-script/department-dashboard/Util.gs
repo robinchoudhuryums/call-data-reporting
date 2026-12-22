@@ -2116,3 +2116,20 @@ function dialInVerdict_(dial, partyHashes) {
 function dialInShown_(dial, partyHashes) {
   return dialInVerdict_(dial, partyHashes) === 'line' ? String(dial).trim() : null;
 }
+
+// ── CNH-7 (cycle 262, owner ruling 2026-12-22): a placed-and-handed-over call ──
+// A call an EMPLOYEE placed and then handed to a colleague is kept in
+// `inbound_calls` (the colleague took a live call) but is not a call a
+// customer placed. cdr-import marks it `is_internal` -- so every inbound
+// figure already leaves it out -- names the PLACER in origin_agent / origin_dept,
+// and links it to ITSELF as an outbound call (related_call_id = its own id,
+// related_call_kind = 'outbound': the placer's outbound record of the same
+// call). That self-link is the mark: no internal REQUEST's related call is
+// itself. A view that shows such a row says "handed over by <placer>", never
+// "internal request". PURE; works on a Neon row and on a sheet-fallback row.
+function isPlacedHandOverRow_(r) {
+  if (!r || !r.is_internal) return false;
+  var id = String(r.call_id == null ? '' : r.call_id).trim();
+  var rel = String(r.related_call_id == null ? '' : r.related_call_id).trim();
+  return !!id && rel === id && String(r.related_call_kind == null ? '' : r.related_call_kind).trim().toLowerCase() === 'outbound';
+}

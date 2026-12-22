@@ -456,7 +456,11 @@ function callJourneyDeptPredicate_(dept, deptQueues) {
  *
  * So the reachable set is exactly "outbound calls that a queue in my dept was
  * asked to help with" -- never an arbitrary outbound call, never another
- * dept's outbound activity at large. Admins are entitled to everything and
+ * dept's outbound activity at large. CNH-7 adds one more linking record of the
+ * same kind: a call a colleague PLACED and handed to someone in my dept links
+ * to ITSELF as an outbound call (Util.gs::isPlacedHandOverRow_), so the dept
+ * that can already drill its inbound record can open the outbound record of
+ * that same call -- the same legs, nothing wider. Admins are entitled to everything and
  * skip the derivation. Fails CLOSED on any error.
  *
  * What comes back carries NO caller identity: `callee_hash` and the write

@@ -1501,7 +1501,7 @@ function logPipelineHealth_(ss, event) {
 // to a Date (the F-3 class). Best-effort: a ledger failure never fails a build.
 // The tab is created on first use, trimmed to its six columns (#62).
 var BUILD_LEDGER_SHEET_ = 'Build Ledger';
-var BUILD_LEDGER_RULES_VERSION_ = 2;   // v2: CNH-3 (a call an employee placed and handed to a colleague is the placer's outbound call)
+var BUILD_LEDGER_RULES_VERSION_ = 3;   // v3: CNH-7 (such a call is MARKED in inbound_calls and left out of inbound figures). v2: CNH-3 (it is the placer's outbound call)
 var BUILD_LEDGER_HEADERS_ = ['Date', 'Output', 'Built At', 'Rules Version', 'Rows', 'Build Stamp'];
 var BUILD_LEDGER_OUTPUTS_ = ['DQE', 'Direct', 'Inbound', 'Outbound', 'CDR', 'QCD', 'CSR', 'DirectCalls'];   // FO-261-12 added the last four
 

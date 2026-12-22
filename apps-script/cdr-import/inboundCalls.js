@@ -401,9 +401,8 @@ function icIsCallerIncoming_(leg) {
  *     Call ID -- that is OBX-1's continuation, never a placed call.
  * The value is the first caller-Incoming leg's start (ms): legs before it are
  * the placer's own dial. The ONE rule the outbound capture and the Direct
- * build share (outbound-handover.test.js drives both on one fixture). Whether
- * the INBOUND capture should still record the call is the owner's open
- * question (Operator State #104); nothing here changes it.
+ * build share (outbound-handover.test.js drives both on one fixture). The
+ * INBOUND capture keeps the call and MARKS it (icMarkPlacedHandOvers_, CNH-7).
  */
 function icPlacedHandOverCutoff_(legs) {
   var firstInc = NaN;
@@ -1111,7 +1110,54 @@ function buildInboundCallRecords_(rawRows, opts) {
   icPersonTransferEnrich_(groups, recordByRoot, agentBusy, opts && opts.ixtStats,
     { otherBusy: outboundBusy, otherSources: outboundSources });
 
+  // CNH-7: LAST, so every pass above saw these records exactly as before.
+  icMarkPlacedHandOvers_(records, groups, rawRows);
   return records;
+}
+
+/**
+ * CNH-7 (cycle 262, scan F4's inbound half; owner ruling 2026-12-22: "keep it
+ * and mark it"). A call an EMPLOYEE placed and then handed to a colleague is
+ * still captured -- the colleague did take a live call, and the journey, Caller
+ * Lookup and the agent-day view should show it -- but it is not a call a
+ * customer placed, so it must not count in any inbound figure. It is MARKED
+ * the way an internal-origin call already is, in columns that already exist:
+ *   is_internal       = TRUE   -- every inbound metric query excludes these rows
+ *   origin_agent/dept = the PLACER (the dial leg's caller; roster-canonical
+ *                       like every origin agent, PC-1), null when unnamed
+ *   related_call_id   = its OWN call id, related_call_kind = 'outbound' --
+ *                       the placer's outbound record of the same call (CNH-3)
+ * That self-link is what tells a hand-over from an internal request: no other
+ * record's related call is itself. Nothing else on the record moves -- its
+ * disposition, first agent, wait, caller hash and journey are the external
+ * reading it always had. The shape is icPlacedHandOverRoots_, the rule the
+ * outbound capture and the Direct build share. `handOver` is for callers of
+ * this builder (the diagnostics); it is not stored. Not retroactive.
+ */
+function icMarkPlacedHandOvers_(records, groups, rawRows) {
+  var placed = icPlacedHandOverRoots_(rawRows);
+  var n = 0;
+  (records || []).forEach(function (r) {
+    var at = placed[r.callId];
+    if (at == null || r.isInternal) return;
+    var dial = null, dialT = NaN;
+    (groups[r.callId] || []).forEach(function (l) {
+      if (String(l[IC_COL.DIRECTION] == null ? '' : l[IC_COL.DIRECTION]).trim() !== 'Outgoing') return;
+      if (!icExternalNumber_(l[IC_COL.CALLEE])) return;
+      var t = icParseTs_(l[IC_COL.START]);
+      if (isNaN(t) || t >= at) return;
+      if (isNaN(dialT) || t < dialT) { dialT = t; dial = l; }
+    });
+    r.isInternal = true;
+    r.handOver = true;
+    r.originAgent = dial ? icOriginAgentName_(dial) : null;
+    r.originDept = dial ? icOriginDeptLabel_(dial) : null;
+    r.relatedCallId = r.callId;
+    r.relatedCallKind = 'outbound';
+    n++;
+  });
+  if (n) records._handOversMarked = n;
+  return n;
 }
 
 // ---- IXT-1 (owner 2026-10-27): transfers and consults to a PERSON ------------
@@ -2853,7 +2899,8 @@ function previewOutboundAssistLinks(dateIso) {
   var rows = sheet.getDataRange().getDisplayValues();
   rows.shift();
   var records = buildInboundCallRecords_(rows) || [];
-  var internal = records.filter(function (r) { return r.isInternal; });
+  // CNH-7: a placed-and-handed-over call is marked internal but is not an assist request.
+  var internal = records.filter(function (r) { return r.isInternal && !r.handOver; });
 
   // A CDR root is a leg TREE, not a call: a warm transfer can put an internal
   // assist and a colleague's external leg under ONE root, so that root is
@@ -2979,7 +3026,7 @@ function previewInternalWaitStart(dateIso) {
     var day = { iso: sheets[i].iso, internal: 0, changed: 0, suspect: 0, externalChanged: 0 };
     recs.forEach(function (r) {
       var before = r._waitFirstLeg, after = r.waitSeconds;
-      if (!r.isInternal) {
+      if (!r.isInternal || r.handOver) {   // CNH-7: a hand-over is measured as the external call it is
         out.external++;
         if (before !== after) { out.externalChanged++; day.externalChanged++; }
         return;
