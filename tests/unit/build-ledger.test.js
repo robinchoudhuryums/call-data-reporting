@@ -257,12 +257,16 @@ test('ST3 row: no ledger tab yet reads muted with the operator item, never a war
   assert.match(rows[0].hint, /#96/);
 });
 
+// The version the build stamps today (v2 since CNH-3): a fixture row that means
+// "built on the current rules" carries it, not a literal.
+const CUR = String(hb.ctx.BUILD_LEDGER_RULES_VERSION_);
+
 test('ST3 row: an empty ledger is muted; one on the current rules is ok and names the ledger\'s start', function () {
   assert.equal(healthRows(makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD] } }))[0].status, 'muted');
   const ok = healthRows(makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD,
-    ['2026-11-27', 'DQE', '2026-11-28T08:00:00Z', '1', '40', '']] } }))[0];
+    ['2026-11-27', 'DQE', '2026-11-28T08:00:00Z', CUR, '40', '']] } }))[0];
   assert.equal(ok.status, 'ok');
-  assert.match(ok.value, /1 date\(s\) recorded since 2026-11-27, all on the current rules \(v1\)/);
+  assert.match(ok.value, new RegExp('1 date\\(s\\) recorded since 2026-11-27, all on the current rules \\(v' + CUR + '\\)'));
   assert.match(ok.hint, /Dates before 2026-11-27 were built before the ledger began/);
 });
 
@@ -323,20 +327,21 @@ test('BRS-9 row: unrecorded dates turn an otherwise-ok register to a warning tha
     } finally { hd.ctx.IMPORT_RULE_CHANGES_ = saved; }
     return out[0];
   }
-  const ledger = [['2026-12-01', 'DQE', '2026-12-02T08:00:00.000Z', '1', '40', ''],
-    ['2026-12-03', 'DQE', '2026-12-04T08:00:00.000Z', '1', '40', '']];
+  const ledger = [['2026-12-01', 'DQE', '2026-12-02T08:00:00.000Z', CUR, '40', ''],
+    ['2026-12-03', 'DQE', '2026-12-04T08:00:00.000Z', CUR, '40', '']];
   const clean = rowsFor(ledger, [dqeRow(11, 30), dqeRow(12, 1), dqeRow(12, 3)]);
   assert.equal(clean.status, 'ok', 'every DQE date since the ledger began is recorded');
   assert.doesNotMatch(clean.value, /no ledger row/);
 
   const gap = rowsFor(ledger, [dqeRow(11, 30), dqeRow(12, 1), dqeRow(12, 3), dqeRow(12, 4), dqeRow(12, 4)]);
   assert.equal(gap.status, 'warn');
-  assert.match(gap.value, /all on the current rules \(v1\); 1 DQE date\(s\) with no ledger row -- 2026-12-04$/);
+  assert.match(gap.value, new RegExp('all on the current rules \\(v' + CUR + '\\); 1 DQE date\\(s\\) with no ledger row -- 2026-12-04$'));
   assert.match(gap.hint, /after the ledger began \(2026-12-02\)/);
   assert.match(gap.hint, /re-import each to record it \(#56\)/);
 
   // Beside dates on an older rule, both are listed.
-  const both = rowsFor(ledger, [dqeRow(12, 1), dqeRow(12, 3), dqeRow(12, 4)], RULES_V2);
+  const onV1 = ledger.map(function (r) { const c = r.slice(); c[3] = '1'; return c; });   // built before XX-1
+  const both = rowsFor(onV1, [dqeRow(12, 1), dqeRow(12, 3), dqeRow(12, 4)], RULES_V2);
   assert.equal(both.status, 'warn');
   assert.match(both.value, /XX-1: 2 date\(s\)/);
   assert.match(both.value, /1 DQE date\(s\) with no ledger row -- 2026-12-04/);

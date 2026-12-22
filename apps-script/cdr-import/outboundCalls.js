@@ -79,7 +79,10 @@ function buildOutboundCallRecords_(rawRows, opts) {
   var keepTransferTargets = !!(opts && opts.keepTransferTargets);
 
   // Group legs by ROOT call id (Parent if present, else own) -- identical to
-  // the inbound stitching so a call can never land in both tables.
+  // the inbound stitching, so a call lands in one table only. The ONE
+  // exception is a call an employee placed and handed to a colleague (CNH-3,
+  // Gate 1): the placer's dial is kept here while the inbound capture still
+  // records the group, until the owner rules on that half (#104).
   var groups = {};
   var rootOf = {};
   for (var i = 0; i < rawRows.length; i++) {
@@ -113,8 +116,14 @@ function buildOutboundCallRecords_(rawRows, opts) {
     // 'Outgoing' talk legs belong to the inbound journey, not here). NX-2: an
     // Incoming CALL-RECORDING leg is not one -- 8x8 marks it Incoming "from" the
     // dialled number, and this gate used to drop those outbound calls.
+    // CNH-3 (scan F4): EXCEPT a call an employee PLACED and then handed to a
+    // colleague -- 8x8 writes the hand-over leg with the dialed party as an
+    // Incoming caller, and this gate used to drop the whole call, so the
+    // placer had no outbound record (icPlacedHandOverCutoff_ is the rule).
+    // Only the legs before the hand-over are the placer's dial.
     var hasIncoming = legs.some(icIsCallerIncoming_);
-    if (hasIncoming) return;
+    var handOverAt = hasIncoming ? icPlacedHandOverCutoff_(legs) : null;
+    if (hasIncoming && handOverAt == null) return;
 
     // Gate 1b (OBX-1): a transfer's continuation is not a new outbound call.
     if (transferFrom[root] && !keepTransferTargets) {
@@ -125,9 +134,11 @@ function buildOutboundCallRecords_(rawRows, opts) {
     // Gate 2: external Outgoing legs (agent dialing out to a real number).
     var extLegs = legs.filter(function (l) {
       return String(l[IC_COL.DIRECTION] == null ? '' : l[IC_COL.DIRECTION]).trim() === 'Outgoing'
-        && icExternalNumber_(l[IC_COL.CALLEE]);
+        && icExternalNumber_(l[IC_COL.CALLEE])
+        && (handOverAt == null || icParseTs_(l[IC_COL.START]) < handOverAt);   // CNH-3
     });
     if (!extLegs.length) return;
+    if (handOverAt != null) records._handOverKept = (records._handOverKept || 0) + 1;
 
     var first = extLegs[0];
     var calleeNumber = icExternalNumber_(first[IC_COL.CALLEE]);

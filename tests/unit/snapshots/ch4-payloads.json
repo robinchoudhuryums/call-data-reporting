@@ -763,6 +763,14 @@
    },
    {
     "section": "neon",
+    "key": "dialin-party",
+    "label": "Caller numbers stored as dial-ins",
+    "status": "muted",
+    "value": "Neon unreachable — not measured this load",
+    "hint": ""
+   },
+   {
+    "section": "neon",
     "key": "neon-storage",
     "label": "Neon storage by table",
     "status": "muted",
@@ -2041,6 +2049,14 @@
    },
    {
     "section": "neon",
+    "key": "dialin-party",
+    "label": "Caller numbers stored as dial-ins",
+    "status": "warn",
+    "value": "could not check 2 table(s)",
+    "hint": "direct_calls: conn.createStatement is not a function; inbound_calls: conn.createStatement is not a function."
+   },
+   {
+    "section": "neon",
     "key": "neon-storage",
     "label": "Neon storage by table",
     "status": "warn",
@@ -2536,7 +2552,7 @@
     "hint": ""
    }
   ],
-  "warnCount": 27,
+  "warnCount": 28,
   "part": "all"
  },
  "health/rich-fast": {
@@ -3199,6 +3215,14 @@
    },
    {
     "section": "neon",
+    "key": "dialin-party",
+    "label": "Caller numbers stored as dial-ins",
+    "status": "warn",
+    "value": "could not check 2 table(s)",
+    "hint": "direct_calls: conn.createStatement is not a function; inbound_calls: conn.createStatement is not a function."
+   },
+   {
+    "section": "neon",
     "key": "neon-storage",
     "label": "Neon storage by table",
     "status": "warn",
@@ -3222,7 +3246,7 @@
     "hint": ""
    }
   ],
-  "warnCount": 4,
+  "warnCount": 5,
   "part": "neon"
  },
  "health/throwing": {
@@ -3403,6 +3427,14 @@
     "status": "warn",
     "value": "probe failed",
     "hint": "boom"
+   },
+   {
+    "section": "neon",
+    "key": "dialin-party",
+    "label": "Caller numbers stored as dial-ins",
+    "status": "warn",
+    "value": "could not check 2 table(s)",
+    "hint": "direct_calls: conn.createStatement is not a function; inbound_calls: conn.createStatement is not a function."
    },
    {
     "section": "neon",
@@ -3773,7 +3805,7 @@
     "hint": "boom"
    }
   ],
-  "warnCount": 27,
+  "warnCount": 28,
   "part": "all"
  },
  "overview/admin": {

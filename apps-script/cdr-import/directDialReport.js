@@ -42,6 +42,18 @@ var DDR_COLS_ = Object.freeze({
 });
 var DDR_MONTHS_ = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
+/**
+ * PURE (CNH-6, cycle 262 Batch 2, scan F24). A name as it may be written into
+ * the report tab. The parser strips the CSV's leading-quote guard so a name
+ * matches column A; written back bare with setValue, a name the phone feed
+ * starts with = + - or @ would be EVALUATED in the owner's spreadsheet. The
+ * apostrophe makes it text again (Sheets shows the name without it).
+ */
+function ddrSafeCellText_(v) {
+  var s = String(v == null ? '' : v);
+  return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+}
+
 /** PURE. Name key for matching: trimmed, single-spaced, case-folded, no leading apostrophe. */
 function ddrNameKey_(s) {
   return String(s == null ? '' : s).replace(/^'/, '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -300,7 +312,7 @@ function buildDirectDialMonth() {
       for (var k = names.length - 1; k >= 0; k--) { if (String(names[k] || '').trim()) { at = k + 3; break; } }
       if (!names.some(function (n) { return String(n || '').trim(); })) at = 2;
       plan.notListed.forEach(function (n, i) {
-        dsh.getRange(at + i, 1).setValue(n.name);
+        dsh.getRange(at + i, 1).setValue(ddrSafeCellText_(n.name));   // CNH-6
         dsh.getRange(at + i, plan.monthCol).setValue(n.total);
         total += n.total;
       });

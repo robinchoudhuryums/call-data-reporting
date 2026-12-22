@@ -346,7 +346,9 @@ test('DID-2: the report reads the split from direct_calls -- work window, outsid
   const sql = conn.sql.find((x) => x.indexOf('WITH m AS') === 0);
   assert.match(sql, /c\.direction = 'in' AND c\.side = 'ext' AND c\.in_window/);
   assert.match(sql, /WHEN j\.via = 'menu' THEN 'main'/);
-  assert.match(sql, /CASE WHEN cls = 'line' THEN dial_in END AS num, count\(\*\) AS n FROM k GROUP BY 1, 2, 3, 4, 5/, 'DID-4: a direct-line row names its number');
+  assert.match(sql, /CASE WHEN cls = 'line' THEN dial_in END AS num, min\(oh\) FILTER \(WHERE cls = 'line'\) AS ph1, max\(oh\) FILTER \(WHERE cls = 'line'\) AS ph2, count\(\*\) AS n FROM k GROUP BY 1, 2, 3, 4, 5/,
+    'DID-4: a direct-line row names its number; CNH-1: with the proof the guard needs');
+  assert.match(sql, /j\.dial_in, c\.other_hash AS oh, CASE/, 'the party hash is read server-side only');
   assert.match(sql, /j\.dial_in = ANY\(ARRAY\[\]::text\[\]\) OR j\.dial_in IN \(SELECT n FROM m\)/, 'labelled main lines + every number seen with a menu');
   // RC-2 (broad-scan 2026-11-24, scan F44): a call with no dial-in recorded is
   // unknown, never "their direct line"; both cdr-import columns via to_jsonb.

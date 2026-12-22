@@ -1065,3 +1065,47 @@ test('R49: an early CSR-family leg DQE skipped for ANOTHER reason is not called 
   assert.equal(out.orphanCauses['in-window-non-queue'], 1,
     'it lands in the in-window bucket (the vocabulary\'s fallback for a non-window miss)');
 });
+
+// ── CNH-4 (cycle 262 Batch 2, scan F51): the tabs keep no caller number ──────
+// The detail and census tabs used to hold the caller fields verbatim, on the
+// argument that the same workbook holds the raw legs. The raw legs are pruned
+// at ~14 days; these tabs are not. Each row still names its Call_Legs row.
+const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
+function tabText_(ss, name) {
+  return ss.getSheetByName(name).getDataRange().getValues().map((r) => r.join(' | ')).join('\n');
+}
+
+test('CNH-4: the detail tab reduces every phone-shaped caller field to its shape', () => {
+  const NUM = '12145559876';
+  const grid = [HEADER,
+    // The existing "no one was credited" shape, with a full caller number on it.
+    raw({ status: '2', type: 'incoming', talk: '0:01:00', callId: 'legC', parent: 'P9', callerId: '5551234', caller: NUM }),
+  ];
+  const out = h.fn('qddAnalyzeDay_')(grid, ctx_());
+  assert.ok(out.detail.length && out.orphanSample.length, 'the fixture reaches both leg lists');
+  assert.ok(JSON.stringify(out).includes(NUM), 'the analysis itself still holds the raw value (the log path reduces it too)');
+  const rep = Object.assign({ tabName: 'QCD vs DQE', verdict: 'v', source: 's', date: '2026-07-08', dept: 'CSR', rows: grid.length - 1,
+    realD: { 35: 0, 36: 0, 37: 0 }, qcdReconciled: true, dqeReconciled: true, dqeMismatches: [],
+    deptQcd: 0, deptDqe: 0, deptStored: 0, agents: [], detailTruncated: 0 }, out);
+  const ss = makeFakeSpreadsheet({ sheets: {} });
+  h.fn('qddWriteReportTab_')(ss, rep);
+  const text = tabText_(ss, 'QCD vs DQE');
+  assert.ok(!text.includes(NUM), 'no caller number on the tab');
+  assert.match(text, /\(11-digit number\)/, 'its shape is there instead');
+  assert.match(text, /\(7-digit number\)/, 'a short caller-ID number too');
+  assert.match(text, /legC/, 'call ids are untouched -- they are what the operator looks up');
+});
+
+test('CNH-4: the census tab reduces its caller-ID samples the same way', () => {
+  const src = DIAG_SRC.slice(DIAG_SRC.indexOf('function qddCensusWriteTab_'));
+  assert.match(src, /\.concat\(u\.samples\.map\(qddLogSafe_\)\)/);
+  assert.ok(!/\.concat\(u\.samples\)\)/.test(src), 'never the raw samples');
+  // And in the detail writer every caller-side field goes through the reducer.
+  const tab = DIAG_SRC.slice(DIAG_SRC.indexOf('function qddWriteReportTab_'), DIAG_SRC.indexOf('function qddCensusWriteTab_'));
+  ['o.caller', 'o.callerName', 'o.callerId', 'sib.caller', 'sib.callerName', 'sib.callerId', 'sib.callee', 'd.caller', 'd.callerName', 'd.callerId', 'd.rawCallee']
+    .forEach((f) => {
+      const bare = new RegExp('[^_(.\\w]' + f.replace('.', '\\.') + '\\b(?!Name|Id)');
+      assert.ok(!bare.test(tab), f + ' is written to the tab without qddLogSafe_');
+      assert.ok(tab.includes('qddLogSafe_(' + f + ')'), f + ' goes through qddLogSafe_');
+    });
+});

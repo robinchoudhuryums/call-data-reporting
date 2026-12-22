@@ -1203,8 +1203,13 @@ test('DID-5: the hand-over repair matches stored hashes in both capture forms, n
   const tri = J(h.call('dcHandOverTriples_', ['9039167672', '19039167672', '248', '12x'], function (x) { return 'H(' + x + ')'; }));
   assert.deepEqual(tri, [
     ['9039167672', 'H(+9039167672)', 'H(+19039167672)'],
-    ['19039167672', 'H(+19039167672)', ''],
+    // CNH-2: eleven digits are also tested without their country code (the
+    // caller cell and col Q do not always agree on it).
+    ['19039167672', 'H(+19039167672)', 'H(+9039167672)'],
   ]);
+  // An 11-digit value that does not start with 1 has no second form.
+  assert.deepEqual(J(h.call('dcHandOverTriples_', ['44123456789'], function (x) { return 'H(' + x + ')'; })),
+    [['44123456789', 'H(+44123456789)', '']]);
 });
 
 function handOverConn_(log, distinct) {
@@ -1218,7 +1223,15 @@ function handOverConn_(log, distinct) {
         setString: function (i, v) { binds[i - 1] = v; },
         executeQuery: function () {
           let rows = [];
-          if (/SELECT DISTINCT/.test(q)) rows = (/FROM direct_calls/.test(q) ? distinct.direct : distinct.inbound).map((v) => [v]);
+          const which = /(?:FROM|UPDATE) direct_calls/.test(q) ? 'direct' : 'inbound';
+          if (/^SELECT DISTINCT/.test(q)) rows = distinct[which].map((v) => [v]);
+          // CNH-2: which values matched a hand-over, and the rows with no party hash by value.
+          else if (/^SELECT v\.d FROM/.test(q)) { log.party.push({ q: q, binds: binds.slice() }); rows = ((distinct.party || {})[which] || []).map((v) => [v]); }
+          else if (/ IS NULL AND .* GROUP BY 1$/.test(q)) {
+            log.nulls.push(q);
+            const m = (distinct.nulls || {})[which] || {};
+            rows = Object.keys(m).map((k) => [k, String(m[k])]);
+          }
           else if (/count\(\*\)/.test(q)) { log.counts.push({ q: q, binds: binds.slice() }); rows = [['2']]; }
           let i = -1;
           return { next: function () { i++; return i < rows.length; }, getString: function (n) { return rows[i][n - 1]; }, close: function () {} };
@@ -1233,13 +1246,13 @@ function handOverConn_(log, distinct) {
 function runHandOver_(fn, distinct) {
   const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'directCallMetrics.js'] });
   hw.state.props.HMAC_SECRET = 'sekret';
-  const log = { updates: [], counts: [], timeouts: [] };
+  const log = { updates: [], counts: [], timeouts: [], party: [], nulls: [] };
   const lines = [];
   hw.ctx.getReachableNeonConn_ = function () { return handOverConn_(log, distinct); };
   hw.ctx.dcLog_ = function () { lines.push(Array.prototype.slice.call(arguments).join(' | ')); };
   const out = J(hw.call(fn));
   const hash = (x) => hw.call('cdrHashPhone_', x, 'sekret');
-  return { out, log, lines, hash };
+  return { out, log, lines, hash, props: hw.state.props };
 }
 
 test('DID-5: previewDialInHandOvers changes nothing, counts per table, and logs no number', function () {
@@ -1268,6 +1281,76 @@ test('DID-5: repairDialInHandOvers sets via=colleague and clears the number on d
   assert.match(qs[3], /^UPDATE inbound_calls t SET dial_in_number = NULL, updated_at = now\(\) WHERE t\.dial_in_number IS NOT NULL AND length\(t\.dial_in_number\) < 10$/);
   assert.deepEqual(r.out.tables.map((t) => [t.handOvers, t.shortDialIns]), [[4, 4], [4, 4]]);
   qs.forEach((q) => assert.ok(!q.includes('?') || /VALUES/.test(q), 'only the VALUES list is bound: ' + q));
+});
+
+// ── CNH-2 (cycle 262 Batch 2, scan F3): rows with no stored hash, and a record of the run ──
+// direct: 9039167672 matches a hand-over (party); 12145550101 is a real line
+// with hashed rows. Rows with NO party hash hold three values: the real line
+// (proven by its hashed rows), the hand-over number (its hashed rows prove
+// nothing -- they ARE the hand-over) and a value seen on no hashed row.
+const UNPROVEN_FIX = {
+  direct: ['9039167672', '12145550101'], inbound: ['19722281820'],
+  party: { direct: ['9039167672'], inbound: [] },
+  nulls: { direct: { '12145550101': 5, '9039167672': 1, '3105550000': 2 }, inbound: { '19722281820': 4 } },
+};
+
+test('CNH-2: which dial-ins on hash-less rows nothing proves are a company line (pure)', function () {
+  const u = J(h.call('dcUnprovenDialIns_', { '12145550101': 5, '9039167672': 1, '3105550000': 2 },
+    ['9039167672', '12145550101'], ['9039167672']));
+  assert.deepEqual(u, { values: ['3105550000', '9039167672'], rows: 3 });
+  assert.deepEqual(J(h.call('dcUnprovenDialIns_', {}, ['1'], [])), { values: [], rows: 0 });
+  assert.deepEqual(J(h.call('dcUnprovenDialIns_', { '5': 2 }, [], [])), { values: ['5'], rows: 2 }, 'never on a hashed row: unproven');
+});
+
+test('CNH-2: the preview counts the hash-less rows it cannot check, writes nothing and records nothing', function () {
+  const r = runHandOver_('previewDialInHandOvers', UNPROVEN_FIX);
+  assert.equal(r.log.updates.length, 0);
+  assert.deepEqual(r.out.tables.map((t) => [t.table, t.unproven, t.unprovenCleared]), [['direct_calls', 3, 0], ['inbound_calls', 0, 0]]);
+  assert.match(r.log.nulls[0], /^SELECT dial_in, count\(\*\)::text FROM direct_calls WHERE dial_in IS NOT NULL AND length\(dial_in\) >= 10 AND other_hash IS NULL AND direction = 'in' AND side = 'ext' GROUP BY 1$/);
+  // The matched values are read with the SAME proof the repair applies.
+  assert.match(r.log.party[0].q, /^SELECT v\.d FROM \(VALUES .*\) v\(d, h1, h2\) WHERE EXISTS \(SELECT 1 FROM direct_calls t WHERE t\.dial_in = v\.d AND t\.other_hash IN \(v\.h1, v\.h2\) AND t\.direction = 'in' AND t\.side = 'ext'\)$/);
+  const text = r.lines.join('\n');
+  assert.match(text, /store NO party hash and a dial-in nothing else proves is a company line[^\n]*\| previewDialInHandOvers \| direct_calls \| 3\n/);
+  assert.ok(!/9039167672|2145550101|3105550000|9722281820/.test(text), 'counts only: ' + text);
+  assert.equal(r.props.DIALIN_REPAIR_LAST, undefined, 'a preview is not a repair');
+});
+
+test('CNH-2: repairDialInHandOvers leaves the hash-less rows and RECORDS the run -- counts, never a number', function () {
+  const r = runHandOver_('repairDialInHandOvers', UNPROVEN_FIX);
+  assert.equal(r.log.updates.length, 4, 'the hand-over and extension updates only');
+  assert.ok(r.log.updates.every((u) => !/IS NULL AND/.test(u.q)), 'no hash-less row is touched');
+  assert.match(r.props.DIALIN_REPAIR_LAST, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(r.props.DIALIN_REPAIR_LAST_RESULT,
+    'OK: direct_calls: 4 hand-over, 4 extension-length, 3 unproven left; inbound_calls: 4 hand-over, 4 extension-length, 0 unproven left');
+  assert.ok(!/\d{7,}/.test(r.props.DIALIN_REPAIR_LAST_RESULT));
+  assert.match(r.lines.join('\n'), /repairUnprovenDialIns\(\) clears them \(Operator State #104 says what that costs\)/);
+});
+
+test('CNH-2: repairUnprovenDialIns clears the dial-in on exactly those rows -- hash-less, that value, the same scope', function () {
+  const r = runHandOver_('repairUnprovenDialIns', UNPROVEN_FIX);
+  const un = r.log.updates.filter((u) => /IS NULL AND/.test(u.q));
+  assert.equal(un.length, 1, 'direct_calls has unproven rows; inbound_calls has none');
+  assert.equal(un[0].q, "UPDATE direct_calls t SET dial_in = NULL, updated_at = now() FROM (VALUES (?), (?)) v(d) "
+    + "WHERE t.dial_in = v.d AND t.other_hash IS NULL AND t.direction = 'in' AND t.side = 'ext'");
+  assert.deepEqual(un[0].binds, ['3105550000', '9039167672']);
+  assert.ok(!/via =/.test(un[0].q), 'via is left alone: a call with no dial-in reads unsplit, not "via a colleague"');
+  assert.equal(r.log.updates.length, 5, 'and it is the full repair too');
+  assert.deepEqual(r.out.tables.map((t) => t.unprovenCleared), [4, 0]);
+  assert.match(r.props.DIALIN_REPAIR_LAST_RESULT, /^OK: direct_calls: 4 hand-over, 4 extension-length, 4 unproven cleared; inbound_calls: .* 0 unproven cleared$/);
+});
+
+test('CNH-2: an applying run that fails records the failure; a preview that fails records nothing', function () {
+  const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'directCallMetrics.js'] });
+  hw.state.props.HMAC_SECRET = 'sekret';
+  hw.ctx.getReachableNeonConn_ = function () { return null; };
+  assert.throws(() => hw.call('previewDialInHandOvers'), /Neon unreachable/);
+  assert.equal(hw.state.props.DIALIN_REPAIR_LAST_RESULT, undefined);
+  assert.throws(() => hw.call('repairDialInHandOvers'), /Neon unreachable/);
+  assert.match(hw.state.props.DIALIN_REPAIR_LAST_RESULT, /^FAILED: repairDialInHandOvers: Neon unreachable/);
+  assert.match(hw.state.props.DIALIN_REPAIR_LAST, /^\d{4}-/);
+  // A run cut short says so, in the prefix the Health classifiers already read.
+  assert.match(hw.call('dcHandOverResult_', { stoppedAtBudget: true, tables: [{ table: 'direct_calls', handOvers: 1, shortDialIns: 0, unproven: 0 }] }),
+    /^PARTIAL: stopped at the time budget -- run it again\. direct_calls: 1 hand-over/);
 });
 
 test('DID-5: the repair refuses to run without HMAC_SECRET (it could not match a stored hash)', function () {

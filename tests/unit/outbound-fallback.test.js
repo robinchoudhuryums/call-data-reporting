@@ -195,7 +195,8 @@ function fakeTab(rows, width) {
 function install(opts) {
   opts = opts || {};
   h.state.cache.clear();
-  h.state.props = { ADMIN_EMAILS: 'x@x.com', SPREADSHEET_ID: 'fake' };
+  // HMAC_SECRET: a stored dial-in is shown only with proof it is not the caller's own number (CNH-1).
+  h.state.props = { ADMIN_EMAILS: 'x@x.com', SPREADSHEET_ID: 'fake', HMAC_SECRET: 'sekret' };
   h.state.userEmail = 'x@x.com';
   h.ctx.resolveUser_ = function () { return { role: 'admin', department: null, email: 'x@x.com' }; };
   h.ctx.getAllDepartments_ = function () { return ['CSR', 'Sales']; };

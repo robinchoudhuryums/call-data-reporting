@@ -2032,3 +2032,87 @@ function answerTargetsPropertyString_(req) {
   }
   return parts.join(', ');
 }
+
+// ── CNH-1 (cycle 262 Batch 2, scan F3): a stored "dial-in" is shown only when
+// it is proven not to be the row's own party number ──────────────────────────
+// On a call an employee places and hands to a colleague, 8x8 writes the
+// OUTSIDE party's own number where the dialed company line normally is. The
+// capture stopped storing that on 2026-12-16 (DID-5) and the repair clears
+// stored rows (Operator State #104) -- but the repair is a manual, one-time
+// step, and until it has run every reader of `direct_calls.dial_in` /
+// `inbound_calls.dial_in_number` would show a caller's number as "the line
+// dialed" (INV-62). So a reader never shows a stored dial-in on trust: it
+// applies the repair's OWN proof -- the number hashed in the capture's forms
+// against the party hash stored on the same row -- and shows the number only
+// when that proves it is NOT the party's. The hash stays on the server.
+//   'line'    -- show it: a DIAL_IN_LABELS key, or a stored party hash that is
+//                not this number's
+//   'party'   -- the party's OWN number (a hand-over row the repair has not
+//                reached): never shown
+//   'unknown' -- no proof either way (no party hash stored, or HMAC_SECRET
+//                unset in this project): not shown
+//   'none'    -- blank, or under 10 digits (an extension, never a line)
+// FAILS CLOSED: 'unknown' is withheld. A caller hidden by mistake costs one
+// "dialed ..." fact; a caller's number shown by mistake is the leak.
+// ENFORCED by tests/unit/dial-in-guard.test.js, whose sweep fails when a
+// dashboard file ships a stored dial-in without this guard.
+var DIAL_IN_GUARD_MEMO_ = null;   // per execution: { secret, labels, own: { digits: { hash: true } } }
+
+function dialInGuardState_() {
+  if (DIAL_IN_GUARD_MEMO_) return DIAL_IN_GUARD_MEMO_;
+  var secret = null, labels = {};
+  try { secret = PropertiesService.getScriptProperties().getProperty('HMAC_SECRET') || null; } catch (e) { secret = null; }
+  try { if (typeof inboundDialInLabels_ === 'function') labels = inboundDialInLabels_() || {}; } catch (e2) { labels = {}; }
+  DIAL_IN_GUARD_MEMO_ = { secret: secret, labels: labels, own: {} };
+  return DIAL_IN_GUARD_MEMO_;
+}
+
+/** PURE. The forms the capture would have hashed `digits` in, had it been the PARTY on a call. */
+function dialInPartyForms_(digits) {
+  var out = ['+' + digits];
+  if (digits.length === 10) out.push('+1' + digits);
+  if (digits.length === 11 && digits.charAt(0) === '1') out.push('+' + digits.slice(1));
+  return out;
+}
+
+/** HMAC-SHA256 hex -- byte-identical to cdr-import's cdrHashPhone_ / callerLookupHashPhone_ (pinned in dial-in-guard.test.js). */
+function dialInHashHex_(text, secret) {
+  return Utilities.computeHmacSha256Signature(text, secret)
+    .map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+
+/** PURE over the labels. A DIAL_IN_LABELS key in either the 10- or 11-digit form. */
+function dialInIsLabelled_(digits, labels) {
+  if (!digits || !labels) return false;
+  return !!(labels[digits]
+    || (digits.length === 11 && digits.charAt(0) === '1' && labels[digits.slice(1)])
+    || (digits.length === 10 && labels['1' + digits]));
+}
+
+/**
+ * The verdict for one stored dial-in. `partyHashes` is the party hash stored
+ * on the SAME row (or, for a grouped read, the min and max of the group's
+ * party hashes -- a caller's own number can only ever pair with its own one
+ * or two forms, so a group is 'party' only when EVERY hash given is its own).
+ */
+function dialInVerdict_(dial, partyHashes) {
+  var digits = String(dial == null ? '' : dial).replace(/\D/g, '');
+  if (digits.length < 10) return 'none';
+  var st = dialInGuardState_();
+  if (dialInIsLabelled_(digits, st.labels)) return 'line';
+  var hs = (Array.isArray(partyHashes) ? partyHashes : [partyHashes])
+    .map(function (h) { return String(h == null ? '' : h).trim(); })
+    .filter(function (h) { return h !== ''; });
+  if (!hs.length || !st.secret) return 'unknown';
+  var own = st.own[digits];
+  if (!own) {
+    own = st.own[digits] = {};
+    dialInPartyForms_(digits).forEach(function (f) { own[dialInHashHex_(f, st.secret)] = true; });
+  }
+  return hs.every(function (h) { return own[h]; }) ? 'party' : 'line';
+}
+
+/** The stored dial-in when it may be shown (verdict 'line'), else null. */
+function dialInShown_(dial, partyHashes) {
+  return dialInVerdict_(dial, partyHashes) === 'line' ? String(dial).trim() : null;
+}

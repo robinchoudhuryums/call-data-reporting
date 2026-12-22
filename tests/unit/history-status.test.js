@@ -321,6 +321,7 @@ test('HST-1: the nightly prune republishes the tab -- on a clean run and on a fa
 
 // ── the publish, end to end ─────────────────────────────────────────────────
 
+const LEDGER_CUR = String(h.ctx.BUILD_LEDGER_RULES_VERSION_);   // the version the build stamps today
 const TAGS = {};
 ['2026-12-17', '2026-12-16', '2026-12-15', '2026-12-10'].forEach(function (iso) { TAGS[iso] = h.call('hsDateTag_', iso); });
 
@@ -342,7 +343,7 @@ function workbooks(opts) {
       [new Date(2026, 11, 17, 7, 1), 'processIntegratedHistory:Direct', 'success', 3, '', TAGS['2026-12-16'] + ' | agents=3'],
     ].concat(opts.health || []),
     'Build Ledger': [['Date', 'Output', 'Built At', 'Rules Version', 'Rows', 'Build Stamp'],
-      ['2026-12-17', 'DQE', '2026-12-18 07:00:00', '1', '20', 's'], ['2026-12-17', 'Direct', '2026-12-18 07:00:01', '1', '4', 's']],
+      ['2026-12-17', 'DQE', '2026-12-18 07:00:00', LEDGER_CUR, '20', 's'], ['2026-12-17', 'Direct', '2026-12-18 07:00:01', LEDGER_CUR, '4', 's']],
   };
   if (opts.pendingArchive) sheets['Pending Archive'] = opts.pendingArchive;
   if (opts.mirrorQueue) sheets['Neon Mirror Queue'] = opts.mirrorQueue;
@@ -410,7 +411,7 @@ test('HST-1: the tab holds a row per date with what it has, what it is owed and 
   assert.equal(whole['Call_Legs tab'], 'held');
   assert.equal(whole.DQE, 'yes');
   assert.equal(whole.dqe_history, '5');
-  assert.equal(whole.Rules, 'v1 (2 outputs)');
+  assert.equal(whole.Rules, 'v' + LEDGER_CUR + ' (2 outputs)');
   assert.equal(whole.Owed, '');
   assert.equal(whole.Needs, '');
 
@@ -643,7 +644,11 @@ function verdictFor(props, stubs, wbOpts, today) {
   const target = workbooks(wbOpts);
   publish(target, stubs);
   const grid = target.getSheetByName('History Status').getDataRange().getDisplayValues();
-  return plain(dash.call('healthHistoryOwedVerdict_', grid, today || TODAY));
+  // The tab is stamped with the real clock, so "today" for the verdict is the
+  // day it was published unless the test says otherwise (a fixed date made
+  // these tests fail on any day but the one they were written on).
+  const publishedIso = dash.ctx.Utilities.formatDate(new Date(), 'America/Chicago', 'yyyy-MM-dd');
+  return plain(dash.call('healthHistoryOwedVerdict_', grid, today || publishedIso));
 }
 
 test('HST-1: the Health row names the dates that need a person and what to run', function () {

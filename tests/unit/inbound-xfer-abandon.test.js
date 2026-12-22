@@ -21,7 +21,7 @@ const { loadGas } = require('../harness/loadGas');
 // The SQL itself was executed against Postgres 16 on a fixture before it
 // shipped (fix-history S2C-2); these pins keep its shape from drifting.
 
-const h = loadGas({ files: ['Config.gs', 'InboundReport.gs'] });
+const h = loadGas({ files: ['Config.gs', 'Util.gs', 'InboundReport.gs'] });   // Util.gs: the CNH-1 dial-in guard
 
 function fakeConn(payload) {
   const cap = { sqls: [] };
@@ -231,7 +231,10 @@ test('S2C-6 sample tool: same threshold and wait rule; names what it did not cou
 // per-call data's last loaded day.
 test('RC-6 / RC-4: a capped breakdown keeps its top rows and is flagged; a window past the data is noted', function () {
   const many = [];
-  for (let i = 0; i < 51; i++) many.push({ label: 'Line ' + i, calls: i + 1, answered: 0, abandoned: 0 });
+  // CNH-1: a breakdown row is a stored dial-in, shown only with proof it is not
+  // the caller's own number -- so each carries a party hash, and the project a secret.
+  h.state.props.HMAC_SECRET = 'sekret';
+  for (let i = 0; i < 51; i++) many.push({ label: '2145550' + ('00' + i).slice(-3), calls: i + 1, answered: 0, abandoned: 0, ph1: 'aa' + i, ph2: 'bb' + i });
   install(Object.assign({}, PAYLOAD, { byDialIn: many, dataThrough: '2026-06-14' }));
   const r = JSON.parse(JSON.stringify(h.call('computeInboundReport_', DEPT)));
   assert.equal(r.byDialIn.length, 50);

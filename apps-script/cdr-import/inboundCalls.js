@@ -383,6 +383,87 @@ function icIsCallerIncoming_(leg) {
     && !icIsRecordingLeg_(leg);
 }
 
+/**
+ * PURE (CNH-3, cycle 262 Batch 2, scan F4). The moment a call an EMPLOYEE
+ * PLACED was handed to a colleague, or null when `legs` (one call group) is
+ * not that shape. 8x8 writes the hand-over leg of such a call with the OUTSIDE
+ * party as caller, Direction Incoming -- so the group reads as an inbound call
+ * although no customer dialed in (the owner's call 1796368772296, DID-5).
+ * It is that shape only when ALL hold:
+ *   * the group BEGINS with the dial: its earliest leg (8x8's recording legs
+ *     aside) is an Outgoing leg to an outside number. A transfer's
+ *     continuation, in which the customer is merged in as an Outgoing leg
+ *     after the colleagues' Internal consult legs, does not begin that way;
+ *   * every caller-Incoming leg starts AFTER a dial to its own caller's
+ *     number (last ten digits) -- an anonymous caller, or any number nobody
+ *     dialed first, keeps the group an inbound call;
+ *   * (icPlacedHandOverRoots_) no other call names this one in Transfer To
+ *     Call ID -- that is OBX-1's continuation, never a placed call.
+ * The value is the first caller-Incoming leg's start (ms): legs before it are
+ * the placer's own dial. The ONE rule the outbound capture and the Direct
+ * build share (outbound-handover.test.js drives both on one fixture). Whether
+ * the INBOUND capture should still record the call is the owner's open
+ * question (Operator State #104); nothing here changes it.
+ */
+function icPlacedHandOverCutoff_(legs) {
+  var firstInc = NaN;
+  var incs = [];
+  (legs || []).forEach(function (l) {
+    if (!icIsCallerIncoming_(l)) return;
+    incs.push(l);
+    var t = icParseTs_(l[IC_COL.START]);
+    if (!isNaN(t) && (isNaN(firstInc) || t < firstInc)) firstInc = t;
+  });
+  if (!incs.length || isNaN(firstInc)) return null;
+  var dialed = {}, firstDial = NaN, firstLeg = NaN;
+  (legs || []).forEach(function (l) {
+    var t = icParseTs_(l[IC_COL.START]);
+    if (isNaN(t)) return;
+    if (!icIsRecordingLeg_(l) && (isNaN(firstLeg) || t < firstLeg)) firstLeg = t;
+    if (String(l[IC_COL.DIRECTION] == null ? '' : l[IC_COL.DIRECTION]).trim() !== 'Outgoing') return;
+    var n = icExternalNumber_(l[IC_COL.CALLEE]);
+    if (!n || t >= firstInc) return;
+    dialed[icDigits_(n).slice(-10)] = true;
+    if (isNaN(firstDial) || t < firstDial) firstDial = t;
+  });
+  if (isNaN(firstDial) || firstDial > firstLeg) return null;   // the group does not begin with the dial
+  for (var i = 0; i < incs.length; i++) {
+    var cd = icDigits_(incs[i][IC_COL.CALLER]);
+    if (cd.length < 10 || !dialed[cd.slice(-10)]) return null;
+  }
+  return firstInc;
+}
+
+/** PURE (CNH-3). { root call id: cutoff ms } for every placed-then-handed-over group in a day's leg rows. */
+function icPlacedHandOverRoots_(rawRows) {
+  var groups = {}, rootOf = {};
+  var clean = function (v) { var x = String(v == null ? '' : v).trim(); return (x && x.toUpperCase() !== 'N/A') ? x : ''; };
+  (rawRows || []).forEach(function (r) {
+    if (!r) return;
+    var own = clean(r[IC_COL.CALL_ID]);
+    if (!own) return;
+    var root = clean(r[IC_COL.PARENT_CALL_ID]) || own;
+    rootOf[own] = root;
+    (groups[root] = groups[root] || []).push(r);
+  });
+  // A call another call names in Transfer To Call ID is that transfer's continuation.
+  var continued = {};
+  (rawRows || []).forEach(function (r) {
+    if (!r) return;
+    var own = clean(r[IC_COL.CALL_ID]), to = clean(r[IC_COL.TRANSFER_TO]);
+    if (!own || !to) return;
+    var toRoot = rootOf[to] || to;
+    if (toRoot !== (rootOf[own] || own)) continued[toRoot] = true;
+  });
+  var out = {};
+  Object.keys(groups).forEach(function (root) {
+    if (continued[root]) return;
+    var c = icPlacedHandOverCutoff_(groups[root]);
+    if (c != null) out[root] = c;
+  });
+  return out;
+}
+
 // SQL literal builders for the INLINE inbound insert (mirrors the phone-child
 // inline approach: eliminates ~14 JDBC bind-bridge calls per row, the
 // dominant per-row Apps Script cost). Free-text fields are single-quote
@@ -2399,6 +2480,29 @@ function previewInternalTransferPaths(dateIso) {
  * extensions, queue tokens, and timings. CDR Import editor:
  *   previewInternalTransferChains('2026-07-20')   // no arg -> latest sheet
  */
+/**
+ * PURE. Classifies a CALLER cell for the chain preview's log without printing
+ * who called. CNH-5 (cycle 262 Batch 2, scan F53): the `other` branch used to
+ * print the cell's first 24 characters -- a 6-9 digit number (a short or
+ * partial caller number) or a caller's name, against this tool's own "never
+ * printed". It now prints the cell's SHAPE; the anonymous markers the capture
+ * itself recognizes (icIsAnonymous_) are the only words shown.
+ */
+function icChainCallerInfo_(cell) {
+  var raw = String(cell == null ? '' : cell).trim();
+  if (icExternalNumber_(raw)) return { kind: 'external', ext: '', show: '(external caller)' };
+  if (/queue/i.test(raw)) return { kind: 'queue', ext: icDigits_(raw), show: raw.slice(0, 40) };
+  var d = icDigits_(raw);
+  if (d && /^\d{2,5}$/.test(d)) return { kind: 'ext', ext: d, show: 'ext ' + d };
+  var show = '(blank)';
+  if (raw) {
+    show = d.length >= 6 ? '(' + d.length + '-digit number)'
+      : icIsAnonymous_(raw) ? '(anonymous)'
+      : '(text, ' + raw.length + ' chars)';
+  }
+  return { kind: 'other', ext: '', show: show };
+}
+
 function previewInternalTransferChains(dateIso) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = null, iso = dateIso || '';
@@ -2429,14 +2533,7 @@ function previewInternalTransferChains(dateIso) {
   Object.keys(groups).forEach(function (root) { captured[root] = groups[root].some(isIncoming); });
 
   // Classify a caller cell without leaking PHI.
-  var callerInfo = function (cell) {
-    var raw = String(cell == null ? '' : cell).trim();
-    if (icExternalNumber_(raw)) return { kind: 'external', ext: '', show: '(external caller)' };
-    if (/queue/i.test(raw)) return { kind: 'queue', ext: icDigits_(raw), show: raw.slice(0, 40) };
-    var d = icDigits_(raw);
-    if (d && /^\d{2,5}$/.test(d)) return { kind: 'ext', ext: d, show: 'ext ' + d };
-    return { kind: 'other', ext: '', show: raw ? raw.slice(0, 24) : '(blank)' };
-  };
+  var callerInfo = icChainCallerInfo_;
 
   // Flatten every leg with parsed fields, for the neighborhood scan.
   var allLegs = [];

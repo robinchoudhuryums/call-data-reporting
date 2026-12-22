@@ -49,7 +49,7 @@
 // last date with data, workdays with no rows are listed, the prior comparison
 // is dropped when either window has a gap, and the full int/ext split ships.
 // v7 (DID-2): the outside inbound calls split by how they arrived (`via`).
-const DIRECT_CALL_CACHE_KEY_PREFIX = 'directCall:v9';   // v9: DID-4 each agent's direct-line numbers (`lineNumbers`). v8: RC-2 a call with no dial-in recorded is `unsplit`, never their line. v7: DID-2: their line vs a main line
+const DIRECT_CALL_CACHE_KEY_PREFIX = 'directCall:v10';   // v10: CNH-1 a hand-over row the #104 repair has not reached reads `colleague`, and a direct-line number is listed only when proven a company line (`meta.lineNumbersWithheld`). v9: DID-4 each agent's direct-line numbers (`lineNumbers`). v8: RC-2 a call with no dial-in recorded is `unsplit`, never their line. v7: DID-2: their line vs a main line
 const DIRECT_CALL_MAX_RANGE_DAYS = 366;
 
 /**
@@ -547,7 +547,7 @@ function directCallViaRows_(conn, scope, from, to) {
     var deptPred = scope.companyView ? '' : ' AND c.department = ' + directCallSqlLit_(scope.dept);
     var sql = "WITH m AS (SELECT DISTINCT to_jsonb(d)->>'dial_in' AS n FROM direct_calls d "
       + "WHERE to_jsonb(d)->>'via' = 'menu' AND COALESCE(to_jsonb(d)->>'dial_in', '') <> '' AND d.call_date >= '" + to + "'::date - " + DIRECT_VIA_MAIN_LOOKBACK_DAYS + '), '
-      + 'k AS (SELECT c.agent_name, c.department, c.outcome, j.dial_in, CASE '
+      + 'k AS (SELECT c.agent_name, c.department, c.outcome, j.dial_in, c.other_hash AS oh, CASE '
       +   "WHEN j.via IS NULL THEN 'unsplit' WHEN j.via = 'colleague' THEN 'colleague' WHEN j.via = 'menu' THEN 'main' "
       +   "WHEN COALESCE(j.dial_in, '') = '' THEN 'unsplit' "   // RC-2: no dial-in recorded is unknown
       +   "WHEN j.dial_in = ANY(" + labelArr + ") OR j.dial_in IN (SELECT n FROM m) THEN 'main' ELSE 'line' END AS cls "
@@ -559,6 +559,9 @@ function directCallViaRows_(conn, scope, from, to) {
       // DID-4: a direct-line row also names the number it came in on, so the
       // CSV can say which numbers it took for each person's direct line.
       + "SELECT agent_name AS agent, department AS dept, cls, outcome, CASE WHEN cls = 'line' THEN dial_in END AS num, "
+      // CNH-1: the dial-in guard's proof for a `line` group -- its two extreme
+      // party hashes. directCallGuardViaRows_ reads and removes them.
+      + "min(oh) FILTER (WHERE cls = 'line') AS ph1, max(oh) FILTER (WHERE cls = 'line') AS ph2, "
       + 'count(*) AS n FROM k GROUP BY 1, 2, 3, 4, 5) t';
     var stmt = conn.createStatement();
     var rs = stmt.executeQuery(sql);
@@ -566,11 +569,47 @@ function directCallViaRows_(conn, scope, from, to) {
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct');
     rs.close(); stmt.close();
     var parsed = j ? JSON.parse(j) : null;
-    return Array.isArray(parsed) ? parsed : null;
+    return Array.isArray(parsed) ? directCallGuardViaRows_(parsed) : null;
   } catch (e) {
     Logger.log('directCallViaRows_ skipped (DID-2): ' + (e && e.message ? e.message : e));
     return null;
   }
+}
+
+/**
+ * CNH-1 (cycle 262 Batch 2, scan F3). A `line` group's number is judged by the
+ * repair's own proof before anything reads it (Util.gs::dialInVerdict_), one
+ * verdict per NUMBER across all its groups -- proven a company line by any
+ * group wins, then proven the party's own number, then unknown:
+ *   party   -- a hand-over the #104 repair has not reached: the rows read
+ *              `colleague` (what the repair stores) and carry no number;
+ *   unknown -- still counted `their direct line`, but the number is withheld
+ *              (`withheld` on the returned array counts those numbers).
+ * The proof hashes are removed from every row. PURE apart from the guard's reads.
+ */
+function directCallGuardViaRows_(rows) {
+  if (!Array.isArray(rows)) return rows;
+  var rank = { line: 3, party: 2, unknown: 1, none: 0 };
+  var verdict = {};
+  var digitsOf = function (r) { return String(r.num == null ? '' : r.num).replace(/\D/g, ''); };
+  rows.forEach(function (r) {
+    if (r.cls !== 'line') return;
+    var d = digitsOf(r);
+    if (!d) return;
+    var v = dialInVerdict_(d, [r.ph1, r.ph2]);
+    if (!verdict[d] || rank[v] > rank[verdict[d]]) verdict[d] = v;
+  });
+  var withheld = {};
+  rows.forEach(function (r) {
+    delete r.ph1; delete r.ph2;
+    if (r.cls !== 'line') return;
+    var d = digitsOf(r);
+    if (!d) return;
+    if (verdict[d] === 'party') { r.cls = 'colleague'; r.num = null; }
+    else if (verdict[d] !== 'line') { r.num = null; withheld[d] = true; }
+  });
+  rows.withheld = Object.keys(withheld).length;
+  return rows;
 }
 
 /** PURE. One empty split block. */
@@ -614,6 +653,9 @@ function directCallApplyVia_(payload, rows) {
     if (num) { var m = numsByAgent[ak] = numsByAgent[ak] || {}; m[num] = (m[num] || 0) + n; }
   });
   payload.meta.viaAvailable = true;
+  // CNH-1: how many direct-line numbers are counted but not listed because
+  // nothing proves them a company line (0 in the ordinary case).
+  payload.meta.lineNumbersWithheld = Number(rows.withheld) || 0;
   if (payload.kpis) payload.kpis.via = total;
   (payload.agents || []).forEach(function (a) {
     a.via = byAgent[a.agent + '|' + a.dept] || directCallViaEmpty_();

@@ -804,7 +804,10 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `CALLBACK_NUMBERS_MANAGERS` + the #63 release), one call per request under an
   hourly cap, re-checked against the live worklist, proven against the stored
   `caller_hash`, and logged to `Callback Number Log` BEFORE it is sent.
-  ENFORCED by `callback-worklist.test.js` and `drive-admin.js`.
+  **A stored dial-in is not exempt (CNH-1):** show `dial_in` / `dial_in_number`
+  only through `Util.gs::dialInShown_` -- an unrepaired hand-over row holds the
+  CALLER's number there (#104). ENFORCED by `callback-worklist.test.js`,
+  `drive-admin.js` and `dial-in-guard.test.js` (a sweep over every reader).
 - **`buildDQEHistoricalData.js` is also duplicated** between
   `apps-script/cdr-report/` and `apps-script/cdr-import/`. Same INV-16
   byte-identical discipline as `neonWrite.js`. cdr-import calls it
@@ -1575,7 +1578,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   top 5 tables (neon-retention.test.js). Every other row is described in its Operator State item
   (`build-stamp` / `deploy-currency` #2, `retention-risk` #40/#43, `workbook-cells` #62,
   `backup-scrub` #28, `fallback-inbound` / `fallback-outbound` #49/#50, `queue-unmapped` #41,
-  `percall-ledger` #35, `rule-register` #96, `history-owed` #105, the Release readiness section #63/#95, ...).
+  `percall-ledger` #35, `rule-register` #96, `history-owed` #105, `dialin-party` #104, the Release readiness section #63/#95, ...).
   **Install readiness: a trigger being
   installed does NOT mean its engine runs.** Eight engines gate their handler
   BODY on an `*_ENABLED` Script Property (`NEON_KEEPWARM`, `INGEST_WATCHDOG`,
@@ -2060,7 +2063,7 @@ items for anything it flags or doesn't cover.)
 101. `probeDirectLineNumbers` (DLN-1, dashboard, read-only): why a person shows more than one direct-line number -- labels each as shared line / someone else's / a number change / a second DID
 102. The monthly direct-line report import (DDR-1, cdr-import, CDR Tools -> Reports): one month's Direct Calls CSV -> outside calls per person into the owner's report tab; `DIRECT_DIAL_REPORT_DEST`
 103. `probeNeonQueryTimeout` (NTQ-1, dashboard, read-only): the largest `setQueryTimeout` the platform accepts, and which configured timeouts are over it -- those run unbounded, since every wrapper swallows the refusal
-104. A caller's own number stored as the dial-in (DID-5): on a call an employee placed and handed to a colleague, 8x8 puts the outside party's number in col Q; run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push
+104. A caller's own number stored as the dial-in (DID-5): on a call an employee placed and handed to a colleague, 8x8 puts the outside party's number in col Q; run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push -- reports hide such rows meanwhile and Health `dialin-party` counts them (CNH-1/2); the placer keeps the outbound call (CNH-3)
 105. The `History Status` tab (HST-1, cdr-import) + the Health `history-owed` row: per date what history holds, what it is owed and the next action; refreshed nightly by the prune (#43) or CDR Tools → Refresh History Status
 
 ## Cycle Workflow Config

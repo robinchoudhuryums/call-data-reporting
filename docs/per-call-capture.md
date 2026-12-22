@@ -418,7 +418,7 @@ INV-06 sync obligation; text `HH:MM:SS` in raw PST so it compares to
 **Out-of-window calls are RESEARCH data, never a dept metric (owner
 ruling)** -- report them separately, never in a dept total. Scoped surfaces:
 `compareInboundVsQcdAbandons_`, the whole `computeInboundReport_` payload
-(`inbound:v18`), and `getInboundInsurerDaily` (so the drill reconciles with
+(`inbound:v19`), and `getInboundInsurerDaily` (so the drill reconciles with
 the byInsurer row it hangs off). Two deliberate NON-scopings: `coverageStart`
 (answers "when did capture begin", not a dept metric) and **the abandon
 HEATMAP, already bounded by its own 8 AM-5 PM CST band -- the INV-18
@@ -505,7 +505,7 @@ and the SQL was run against Postgres 16 on a fixture (both shapes) before it
 shipped.
 
 **"Transfers not answered" is a SEPARATE tile, counted QCD's way (S2C-6,
-owner ruling 2026-09-28, `inbound:v18`).** CSRs are told to drop a transfer
+owner ruling 2026-09-28; the key is `inbound:v19` today).** CSRs are told to drop a transfer
 attempt after ~2 minutes on hold when the target never answers, and QCD counts
 that dropped attempt as an abandon for the TARGET queue. "Abandoned on hold"
 above deliberately does not (it counts callers who hung up), so the attempts
@@ -546,6 +546,26 @@ fixture (unlinked, exactly-60 s, synthetic-event and out-of-window cases).
 > real dial -- a redial, two employees calling the same insurer, a crossing
 > call -- and stays counted.
 
+> **A call an employee places and hands to a colleague (CNH-3, Operator
+> State #104).** 8x8 writes the hand-over leg with the DIALED party as an
+> Incoming caller (and that party's own number in col Q -- DID-5). Three
+> engines met that one shape and disagreed: the outbound capture dropped the
+> whole call at its no-Incoming gate, the Direct build filed the placer's dial
+> as "own talk on an inbound call" (and lost it), and the inbound capture
+> recorded an answered inbound call nobody placed. ONE rule now names the
+> shape -- `inboundCalls.js::icPlacedHandOverCutoff_` / `icPlacedHandOverRoots_`:
+> the group BEGINS with an Outgoing leg to an outside number (recording legs
+> aside), every caller-Incoming leg starts after a dial to its own caller's
+> number, and no other call names the group in Transfer To Call ID. The
+> outbound capture keeps the placer's dial (only the legs before the
+> hand-over count toward connected / talk / attempts) and the Direct build
+> credits it as their outbound call; the colleague's inbound direct call is
+> unchanged (`via = colleague`). **The inbound capture is deliberately
+> unchanged**, so such a call is in `inbound_calls` AND `outbound_calls` under
+> one call id until the owner rules on it -- a reader that joins the two by id
+> must not assume they are disjoint. Not retroactive (build-ledger rule v2).
+> Pinned on one fixture through both engines by `outbound-handover.test.js`.
+
 **Outbound-call capture is Neon-only and rides the daily import (Option
 B -- the per-call outbound twin of the inbound capture).**
 `cdr-import/outboundCalls.js::writeOutboundCallsToNeon` runs right after
@@ -555,10 +575,13 @@ call and upserting to Neon `outbound_calls` (`ON CONFLICT (call_date,
 call_id) DO UPDATE`; authoritative per-date replace + the P-1
 `expectedDateIso` stray-record guard, since -- like inbound_calls --
 there is NO sheet primary). A leg group is outbound when it has NO
-Incoming leg (an answered inbound queue call carries the agent's own
-'Outgoing' talk leg, so direction alone would misfile it) AND at least
-one Direction='Outgoing' leg to an external (>=10-digit) number AND no
-other call names it in Transfer To Call ID (OBX-1, the note above).
+caller-Incoming leg (`icIsCallerIncoming_`, NX-2: 8x8's CallRecording leg
+is not one; an answered inbound queue call carries the agent's own
+'Outgoing' talk leg, so direction alone would misfile it) -- OR is a call
+an employee placed and then handed to a colleague (CNH-3, below) -- AND
+has at least one Direction='Outgoing' leg to an external (>=10-digit)
+number AND no other call names it in Transfer To Call ID (OBX-1, the note
+above).
 Captures: `callee_hash` (HMAC of the canonical `+<digits>` form via
 `cdrHashPhone_` -- the SAME hash space as `inbound_calls.caller_hash` /
 `call_history_phones` / `insurance_numbers`), the dialing agent (name +
@@ -991,7 +1014,7 @@ in the response.
 > attSec}` (`directCallObExt_`) and render as a small "+N to outside numbers"
 > line -- the Outbound view owns them. Storage is unchanged (both halves are
 > still captured), the missed-while-busy rule still counts every call, and the
-> direct-LINE figures (Overview, Insights) are inbound-only. `directCall:v9`.
+> direct-LINE figures (Overview, Insights) are inbound-only. `directCall:v10`.
 
 > **An extension AND the name on the leg (DCA-1, Operator State #83).**
 > Former employees stay on `DO NOT EDIT!` with their old extension, and 8x8
@@ -1083,7 +1106,7 @@ date's sheet rows as contiguous blocks rather than one `deleteRow` per row
 `direct-call-metrics.test.js` the block delete). Dashboard read
 surface: `DirectCallReport.gs::getDirectCallReport({from,to,department?})`
 (ONE json_build_object round-trip; answer rate EXCLUDES the busy
-carve-out; cached `directCall:v9` (D1: coverage-aware); R11-M `kpisPrior`/`deptsPrior` feed
+carve-out; cached `directCall:v10` (D1: coverage-aware); R11-M `kpisPrior`/`deptsPrior` feed
 the client delta chips). **D1 (2026-10-21): the report covers only days that
 exist** -- a coverage read first (`max(call_date)` + the dates with rows), the
 window CLAMPED to the last date with data (`meta.to`, the asked end in

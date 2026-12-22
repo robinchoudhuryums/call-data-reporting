@@ -3252,7 +3252,11 @@ When something looks wrong, before assuming a code bug, check:
       `excluded-agent`, `outside-dqe-window`, `not-flagged-answered`); the
       mirror-image count of DQE-answered legs the CSR block does not count,
       by queue; and up to 500 rows of leg detail with the deciding fields
-      (caller, caller-ID col W, direction, status, start/end).
+      (caller, caller-ID col W, direction, status, start/end). **A phone-shaped
+      caller field is written as its SHAPE** ("(11-digit number)") on the tab
+      as in the log (CNH-4): the tab outlives the ~14-day Call_Legs window, so
+      it must not keep a number its source no longer holds. Each row names its
+      Call_Legs sheet row -- read the caller there while that tab exists.
     - **Read the PARENT JOIN line second.** Two disjoint leg sets over the same
       agents leave one question: same calls seen on different legs, or different
       calls? The tool keys every leg by its CALL and reports whether each
@@ -4082,7 +4086,7 @@ When something looks wrong, before assuming a code bug, check:
     named under the band, and the CSV and print carry the note. The report
     emails never include them (an email has no admin view to compare; the
     subscriber queue email shares the report's cache helper, which never
-    reads the switch). Cached reports re-key on deploy (`inbound:v18`,
+    reads the switch). Cached reports re-key on deploy (`inbound:v19`,
     `inboundHeatmap:v5`, `outboundReport:v12`, `outboundDirect:v6`). **Still
     not covered:** the callbacks alert reason's own miss list (#78 -- it
     already skips the day as a workday), the admin-only Outbound report's
@@ -4605,7 +4609,7 @@ When something looks wrong, before assuming a code bug, check:
     stores, on each outside inbound row of Neon `direct_calls`, `via`
     (straight / menu / colleague -- #91's rule) and `dial_in` (the COMPANY
     number dialed, never the caller's; two idempotent ADD COLUMNs). The Direct
-    Calls report (`directCall:v9`; its CSV also lists each person's direct-line numbers, DID-4), the Team Direct Calls card and the agent
+    Calls report (`directCall:v10`; its CSV also lists each person's direct-line numbers, DID-4), the Team Direct Calls card and the agent
     panel's Direct tab call a call **"their direct line"** only when it arrived
     straight on a number that is NOT a main line; a menu step (the caller typed
     the extension -- no menu option routes to one person), or any call on a
@@ -5151,9 +5155,49 @@ When something looks wrong, before assuming a code bug, check:
     (#49) -- until then that tab still shows the old value; (4) re-run
     `probeDirectLineNumbers` (#101): the single-call odd numbers should be gone.
     Re-imports (#56) and `rebuildDirectCallHeldDates()` (#90) write the fixed
-    reading on their own. **Still open:** the inbound capture records such a
-    hand-over as an inbound call at all (it has an Incoming leg); whether it
-    should is a separate question for the owner.
+    reading on their own.
+    **Until the repair runs, the reports hide these rows (CNH-1, cycle 262).**
+    A stored dial-in is never shown on trust: the dashboard applies the
+    repair's own proof at read time (`Util.gs::dialInShown_` -- the number
+    hashed in both country-code forms against the caller hash stored on the
+    same row) and shows it only when that proves it is NOT the caller's. A
+    hand-over row reads "via a colleague" on the Direct report, exactly as
+    the repair would store it; its number is in no payload, CSV or email.
+    The guard FAILS CLOSED: a row with no stored caller hash, or a dashboard
+    project with no `HMAC_SECRET` (#17), shows no unlabelled dial-in at all
+    (`DIAL_IN_LABELS` lines, #33, always show). On the Direct CSV a line
+    "Direct-line numbers not listed" counts numbers that are counted but
+    could not be proven. **The Health row "Caller numbers stored as
+    dial-ins" (`dialin-party`, Neon section) counts what is still stored** --
+    rows and call dates, never a number -- and is the way to tell whether
+    the repair is still owed. It reads OK at zero.
+    **What the repair now covers (CNH-2):** an 11-digit dial-in is also tested
+    against the hash of its ten-digit form (the caller cell and col Q do not
+    always agree on the country code -- that pairing used to be missed). A
+    row with NO stored caller hash cannot be proven either way: the preview
+    and the repair COUNT those whose number nothing else proves is a company
+    line (`unproven`) and leave them; **`repairUnprovenDialIns()`** clears
+    them. Run it deliberately -- it cannot tell a caller's number from a real
+    line that only anonymous callers ever dialed, and clears both (such a
+    call then reads `unsplit` on the Direct report; a re-import of the date,
+    #56, restores a real line). Every applying run records itself in the
+    cdr-import properties `DIALIN_REPAIR_LAST` / `DIALIN_REPAIR_LAST_RESULT`
+    (`OK:` / `PARTIAL:` / `FAILED:`, counts only; `listCdrImportScriptProperties()`
+    shows them). **Not cleared by any of this:** Neon backups taken before the
+    repair (#28) and the `Inbound Calls` export tab until its next export.
+    **The placer's outbound call (CNH-3):** such a call used to be dropped
+    from Outbound and from the placer's Direct figures, because its hand-over
+    leg made the whole call read as inbound. The outbound capture and the
+    Direct build now share one rule for the shape
+    (`inboundCalls.js::icPlacedHandOverCutoff_`: the call BEGINS with a dial to
+    an outside number, every Incoming leg is that same number, and no other
+    call transferred into it) and credit the placer an outbound call, with
+    only their own talk. Not retroactive -- build-ledger rule **v2** (#96):
+    the Health `rule-register` row names the dates built before it; re-import
+    them (#56) if the handful of calls matters. **Still open (owner):** the
+    inbound capture records the same call as an answered inbound call (its
+    first agent the colleague), so it is in BOTH tables until you rule
+    whether it should be an inbound record at all.
 
 105. **The `History Status` tab -- what each date holds and is still owed
     (HST-1, cdr-import; Health row `history-owed`).** Correcting history

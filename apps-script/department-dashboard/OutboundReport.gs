@@ -1762,7 +1762,8 @@ function obCallbackListDetail_(conn, keys) {
     + 'SELECT c.call_date::text AS call_date, c.call_id, '
     +   cstStart + ' AS cst_start, '
     +   'c.entry_queue, c.final_queue, c.abandon_stage, c.abandoned_on_hold, '
-    +   'c.wait_seconds, c.hold_seconds, c.dial_in_number, c.disposition '
+    +   'c.wait_seconds, c.hold_seconds, c.dial_in_number, c.disposition, '
+    +   'c.caller_hash '   // CNH-1: the dial-in guard's proof; obDetailRowsByKey_ never copies it out
     + 'FROM inbound_calls c WHERE (c.call_date, c.call_id) IN ('
     +   keys.map(function (k) { return "('" + k.iso + "'::date, " + inboundSqlLit_(k.id) + ')'; }).join(', ')
     + ')) t';
@@ -1794,7 +1795,8 @@ function obDetailRowsByKey_(arr) {
       abandonedOnHold: !!c.abandoned_on_hold,
       waitSeconds: c.wait_seconds == null ? null : Number(c.wait_seconds),
       holdSeconds: c.hold_seconds == null ? null : Number(c.hold_seconds),
-      dialIn: num ? ((digits && labels[digits]) || num) : null,
+      // CNH-1: shown only when proven not the caller's own number (Util.gs::dialInShown_).
+      dialIn: dialInShown_(num, c.caller_hash) ? ((digits && labels[digits]) || num) : null,
       disposition: c.disposition || null,   // CE-3: 'missed' rows read "not answered"
     };
   });
@@ -2268,6 +2270,7 @@ function obDirectDetailFromGrid_(ibGrid, keys) {
       abandoned_on_hold: String(r[7] == null ? '' : r[7]).trim().toUpperCase() === 'TRUE',
       wait_seconds: num(r[9]), hold_seconds: num(r[8]),
       dial_in_number: String(r[4] == null ? '' : r[4]).trim(), disposition: String(r[5] == null ? '' : r[5]).trim(),
+      caller_hash: String(r[3] == null ? '' : r[3]).trim(),   // CNH-1
     });
   }
   return obDetailRowsByKey_(raw);

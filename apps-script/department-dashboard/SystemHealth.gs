@@ -889,6 +889,20 @@ function healthNeonLiveRows_(add, ctx) {
         }
       }
     } catch (e) { add('neon', 'percall-ledger', 'Per-call stores, day by day', 'warn', 'probe failed', String(e && e.message || e)); }
+    // CNH-2 (cycle 262 Batch 2, scan F3): stored rows that still hold a caller's
+    // own number where the dialed line belongs -- the DID-5 repair (#104) is a
+    // manual one-time step and left no trace of having run. Rides the shared
+    // connection (R21); counts and dates only, never a number.
+    try {
+      if (neonConfigured) {
+        if (!sharedNeonConn) {
+          add('neon', 'dialin-party', HEALTH_DIALIN_LABEL_, 'muted', 'Neon unreachable — not measured this load');
+        } else {
+          var dv = healthDialInPartyVerdict_(healthDialInPartyProbe_(sharedNeonConn));
+          add('neon', 'dialin-party', HEALTH_DIALIN_LABEL_, dv.status, dv.value, dv.hint);
+        }
+      }
+    } catch (e) { add('neon', 'dialin-party', HEALTH_DIALIN_LABEL_, 'warn', 'probe failed', String(e && e.message || e)); }
     // Storage by table (roadmap parallel track): the THIRD capacity row. The
     // egress gauge counts what we read; this one measures what we STORE --
     // the figure that reached 89% of the free tier twice with nothing on this
@@ -1526,6 +1540,94 @@ function healthUnmappedQueueRow_(add, ctx) {
   } catch (e) { add('config', 'queue-unmapped', label, 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
+// ── CNH-2 (cycle 262 Batch 2, scan F3): caller numbers stored as dial-ins ────
+// One grouped read over the two tables that store a "number dialed in". Only
+// numbers with at most two distinct party hashes come back -- a caller's own
+// number can pair with nothing else -- plus a count of extension-length values.
+// The verdict is Util.gs::dialInVerdict_, the readers' own rule, so this row
+// counts exactly the rows the reports are hiding.
+var HEALTH_DIALIN_LABEL_ = 'Caller numbers stored as dial-ins';
+var HEALTH_DIALIN_TARGETS_ = [
+  { table: 'direct_calls', dial: "to_jsonb(t)->>'dial_in'", hash: 't.other_hash', scope: "t.direction = 'in' AND t.side = 'ext'" },
+  { table: 'inbound_calls', dial: 't.dial_in_number', hash: 't.caller_hash', scope: 'TRUE' },
+];
+
+/** Rows { tb, n, h1, h2, c, first, last } and { tb, short } per table; a table that cannot be read is { tb, error }. */
+function healthDialInPartyProbe_(conn) {
+  var out = [];
+  HEALTH_DIALIN_TARGETS_.forEach(function (tg) {
+    try {
+      var sql = "SELECT json_build_object('cand', (SELECT COALESCE(json_agg(x), '[]') FROM ("
+        + 'SELECT ' + tg.dial + ' AS n, min(' + tg.hash + ') AS h1, max(' + tg.hash + ') AS h2, count(*) AS c, '
+        + 'min(t.call_date)::text AS first, max(t.call_date)::text AS last '
+        + 'FROM ' + tg.table + ' t WHERE ' + tg.scope + ' AND length(COALESCE(' + tg.dial + ", '')) >= 10 "
+        + 'GROUP BY 1 HAVING count(DISTINCT ' + tg.hash + ') <= 2) x), '
+        + "'short', (SELECT count(*) FROM " + tg.table + ' t WHERE length(COALESCE(' + tg.dial + ", '')) BETWEEN 1 AND 9))::text AS j";
+      var st = conn.createStatement();
+      try { st.setQueryTimeout(30); } catch (eT) { /* best-effort (NTQ-2: 30 s is the platform maximum) */ }
+      var rs = st.executeQuery(sql);
+      var j = rs.next() ? rs.getString('j') : null;
+      rs.close(); st.close();
+      if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'coverage');
+      var o = j ? JSON.parse(j) : {};
+      (o.cand || []).forEach(function (r) { r.tb = tg.table; out.push(r); });
+      out.push({ tb: tg.table, short: Number(o.short) || 0 });
+    } catch (e) {
+      var msg = String(e && e.message || e);
+      // A table the capture has not created yet is not a fault (the ncMissingTableError_ rule).
+      if (!(typeof ncMissingTableError_ === 'function' && ncMissingTableError_(msg))) out.push({ tb: tg.table, error: msg });
+    }
+  });
+  return out;
+}
+
+/** The Health row { status, value, hint } for a probe's rows. No number ever reaches it. */
+function healthDialInPartyVerdict_(rows) {
+  var by = {};
+  var slot = function (tb) { return by[tb] || (by[tb] = { party: 0, unknown: 0, short: 0, first: '', last: '', error: '' }); };
+  (rows || []).forEach(function (r) {
+    var b = slot(r.tb);
+    if (r.error) { b.error = r.error; return; }
+    if (r.short != null) { b.short += Number(r.short) || 0; return; }
+    var v = dialInVerdict_(r.n, [r.h1, r.h2]);
+    if (v !== 'party' && v !== 'unknown') return;
+    b[v] += Number(r.c) || 0;
+    if (v === 'party') {
+      if (r.first && (!b.first || r.first < b.first)) b.first = r.first;
+      if (r.last && r.last > b.last) b.last = r.last;
+    }
+  });
+  var tables = Object.keys(by);
+  var sum = function (k) { return tables.reduce(function (n, t) { return n + by[t][k]; }, 0); };
+  var per = function (k) { return tables.filter(function (t) { return by[t][k]; }).map(function (t) { return t + ' ' + by[t][k]; }).join(', '); };
+  var errors = tables.filter(function (t) { return by[t].error; }).map(function (t) { return t + ': ' + by[t].error; });
+  var party = sum('party'), unknown = sum('unknown'), short = sum('short');
+  var hidden = 'Reports already hide these (they show a stored dial-in only when it is proven not to be the caller\'s own number).';
+  var extra = (unknown ? ' ' + unknown + ' more row(s) hold a dial-in nothing proves is a company line (no stored caller hash) -- '
+      + 'hidden too; repairUnprovenDialIns() in cdr-import clears them (read #104 first: it also clears a real line only anonymous callers ever dialed).' : '')
+    + (short ? ' ' + short + ' row(s) hold an extension-length value; the repair clears those.' : '')
+    + (errors.length ? ' Could not check: ' + errors.join('; ') + '.' : '');
+  var secretSet = !!dialInGuardState_().secret;
+  if (!secretSet) {
+    return { status: 'warn', value: 'HMAC_SECRET is not set in this project',
+      hint: 'Without it no stored dial-in can be checked against its caller hash, so every report hides every dial-in '
+        + 'number that is not a DIAL_IN_LABELS line. Set HMAC_SECRET to the value cdr-import uses (Operator State #17).' + extra };
+  }
+  if (party) {
+    var first = tables.map(function (t) { return by[t].first; }).filter(Boolean).sort()[0] || '';
+    var last = tables.map(function (t) { return by[t].last; }).filter(Boolean).sort().slice(-1)[0] || '';
+    return { status: 'warn',
+      value: party + ' row(s) still hold a caller\'s own number as the dial-in (' + per('party') + ')'
+        + (first ? ', calls from ' + first + (last && last !== first ? ' to ' + last : '') : ''),
+      hint: hidden + ' To remove them from storage: in cdr-import run previewDialInHandOvers(), take a Neon backup, then '
+        + 'repairDialInHandOvers() (Operator State #104). Neon backups taken before the repair keep the old rows until they age out (#28).' + extra };
+  }
+  if (errors.length) return { status: 'warn', value: 'could not check ' + errors.length + ' table(s)', hint: errors.join('; ') + '.' };
+  return { status: 'ok',
+    value: 'none found' + (unknown ? ' · ' + unknown + ' row(s) with an unproven dial-in (hidden)' : '') + (short ? ' · ' + short + ' extension-length' : ''),
+    hint: extra ? hidden + extra : '' };
+}
+
 /**
  * ST3 (broad-scan cycle 261, owner option B): the "rule changed -- dates still
  * on the old rule" register. cdr-import (and cdr-report's DQE safety net)
@@ -1545,6 +1647,10 @@ var IMPORT_RULE_CHANGES_ = [
     rule: 'the rules in force when the ledger began -- including this cycle\'s TT-1 (DQE talk on an '
       + 'agent\'s own outgoing answer leg) and VT-1 (CDR Historical rows for every roster name and '
       + 'extension), which no date built before the ledger carries' },
+  { version: 2, id: 'CNH-3', outputs: ['Outbound', 'Direct', 'DirectCalls'],
+    rule: 'a call an employee placed and then handed to a colleague is the placer\'s outbound call -- it used to be '
+      + 'left out of Outbound and of the placer\'s Direct figures (cycle 262, scan F4). Such calls are few, so a date '
+      + 'on the old rule is short by at most a handful of outbound calls' },
 ];
 var HEALTH_BUILD_LEDGER_SHEET_ = 'Build Ledger';
 var HEALTH_RULE_REGISTER_SHOW_ = 6;

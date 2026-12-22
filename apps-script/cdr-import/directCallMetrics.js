@@ -415,6 +415,21 @@ function computeDirectCallMetrics(rawDisplayData, maps, opts) {
   function isIncomingCall(cid, parent) {
     return incomingCallIds.has(cid) || (parent && incomingCallIds.has(parent));
   }
+  // CNH-3 (cycle 262 Batch 2, scan F4): a call an employee PLACED and then
+  // handed to a colleague has an Incoming leg (8x8 writes the dialed party as
+  // its caller), so the placer's own dial took the "own talk on an inbound
+  // call" branch, found no inbound event of theirs to credit, and vanished.
+  // The outbound capture's rule (inboundCalls.js::icPlacedHandOverRoots_)
+  // names those calls and when the hand-over began; a leg that started before
+  // it is the placer's dial -- an OUTBOUND call of theirs. The colleague's
+  // inbound event is untouched (DID-5: via = colleague).
+  const placedHandOvers = (typeof icPlacedHandOverRoots_ === 'function') ? icPlacedHandOverRoots_(rawDisplayData) : {};
+  function isPlacersDial(root, r) {
+    const at = placedHandOvers[root];
+    if (at == null) return false;
+    const t = icParseTs_(r[C.START]);
+    return !isNaN(t) && t < at;
+  }
   // agent name -> cid -> the talk seconds of their OWN Outgoing leg on an
   // inbound call; credited to that call's inbound event after the scan.
   const ownTalkOnInbound = {};
@@ -661,7 +676,8 @@ function computeDirectCallMetrics(rawDisplayData, maps, opts) {
     // PC-4: the agent's own Outgoing leg on an INBOUND call is that call's
     // talk, not an outbound call -- remembered and credited to the inbound
     // event below (the leg may precede the Incoming leg in the grid).
-    if (callerAgent && !exclusions.has(callerAgent.name) && dir === 'Outgoing' && isIncomingCall(cid, parent)) {
+    if (callerAgent && !exclusions.has(callerAgent.name) && dir === 'Outgoing' && isIncomingCall(cid, parent)
+        && !isPlacersDial(root, r)) {   // CNH-3
       if (talk > 0) {
         const own = ownTalkOnInbound[callerAgent.name] || (ownTalkOnInbound[callerAgent.name] = {});
         own[root] = Math.max(own[root] || 0, talk);   // D2: by root, like the events
@@ -681,7 +697,7 @@ function computeDirectCallMetrics(rawDisplayData, maps, opts) {
     //     forking leg.
     if (callerAgent && !exclusions.has(callerAgent.name)
         && (dir === 'Outgoing' || (dir === 'Internal' && dcIsInternalDial_(callee, r[C.CTX])))
-        && !isIncomingCall(cid, parent)) {
+        && (!isIncomingCall(cid, parent) || (dir === 'Outgoing' && isPlacersDial(root, r)))) {   // CNH-3
       const b = ensure(callerAgent.name, callerAgent.dept);
       let ev = b.ob[root];
       if (!ev) { ev = b.ob[root] = { intExt: dcOutboundSide_(dir, callee, extToAgent), start: startSec, connected: false, talk: 0, legTalk: {}, legs: {}, caller: caller, callee: callee, root: root, firstCid: cid, otherName: dcClean_(r[C.CALLEE_NAME]), otherAgent: extOnly ? undefined : (calleeRes.agent || null) }; }
@@ -2318,24 +2334,67 @@ function dcDialInForDay_(rows, maps) {
 // and, on both, a dial-in under 10 digits (an extension) becomes NULL.
 // updated_at is bumped so the cdr-report export tabs re-read the dates.
 // Idempotent (a repaired row no longer matches); nothing is logged but counts.
+// CNH-2 (cycle 262 Batch 2, scan F3):
+//   * an 11-digit dial-in ('1' + ten digits) is also tested against the hash
+//     of its ten-digit form -- the caller cell and col Q do not always agree
+//     on the country code, and that pairing used to be missed;
+//   * a row with NO stored party hash cannot be proven either way. The
+//     preview and the repair COUNT those whose number nothing else proves is
+//     a company line (`unproven`); the repair leaves them, and
+//     repairUnprovenDialIns() clears them -- a separate, deliberate run,
+//     because it also clears a real line that only anonymous callers dialed;
+//   * every applying run records itself in DIALIN_REPAIR_LAST /
+//     DIALIN_REPAIR_LAST_RESULT (an OPS-8 prefix-coded outcome), since a
+//     one-time repair that leaves no trace cannot be told from one never run.
+//     The dashboard's Health row `dialin-party` reads the tables themselves.
 var DC_HANDOVER_TIMEOUT_S_ = 30;   // NTQ-2: the platform maximum
 var DC_HANDOVER_CHUNK_ = 300;
 var DC_HANDOVER_TARGETS_ = [
   { table: 'direct_calls', dial: 'dial_in', hash: 'other_hash', scope: "direction = 'in' AND side = 'ext'",
-    fix: "via = 'colleague', dial_in = NULL" },
+    fix: "via = 'colleague', dial_in = NULL", fixUnproven: 'dial_in = NULL' },   // via stays: no dial-in reads `unsplit`
   { table: 'inbound_calls', dial: 'dial_in_number', hash: 'caller_hash', scope: 'TRUE',
-    fix: 'dial_in_number = NULL' },
+    fix: 'dial_in_number = NULL', fixUnproven: 'dial_in_number = NULL' },
 ];
+var DC_HANDOVER_LAST_PROP_ = 'DIALIN_REPAIR_LAST';
+var DC_HANDOVER_RESULT_PROP_ = 'DIALIN_REPAIR_LAST_RESULT';
 
 /** EDITOR-RUN, read-only: how many stored rows repairDialInHandOvers() would change. */
 function previewDialInHandOvers() { return dcDialInHandOvers_(false); }
 /** EDITOR-RUN: clear caller numbers stored as dial-ins (preview first; Neon backup recommended). */
 function repairDialInHandOvers() { return dcDialInHandOvers_(true); }
+/**
+ * EDITOR-RUN (CNH-2): the repair above, PLUS clear the dial-in on rows that
+ * store no party hash and whose number nothing else proves is a company line.
+ * Read Operator State #104 first -- it cannot tell a caller's number from a
+ * real line only anonymous callers ever dialed, and clears both.
+ */
+function repairUnprovenDialIns() { return dcDialInHandOvers_(true, true); }
+
+/**
+ * PURE (CNH-2). Of the dial-in values that sit on rows with NO party hash,
+ * the ones nothing proves are a company line: a value is proven when it also
+ * sits on a hashed row that is not a hand-over (somebody else dialed it).
+ * nullCounts = { value: rows }, hashedVals = every value on a hashed row,
+ * partyVals = the values the hand-over test matched. Returns { values, rows }.
+ */
+function dcUnprovenDialIns_(nullCounts, hashedVals, partyVals) {
+  const hashed = {}, party = {};
+  (hashedVals || []).forEach(function (v) { hashed[String(v)] = true; });
+  (partyVals || []).forEach(function (v) { party[String(v)] = true; });
+  const out = { values: [], rows: 0 };
+  Object.keys(nullCounts || {}).sort().forEach(function (v) {
+    if (hashed[v] && !party[v]) return;
+    out.values.push(v);
+    out.rows += Number(nullCounts[v]) || 0;
+  });
+  return out;
+}
 
 /**
  * PURE. The (dial-in, hash, hash) triples to test one table's distinct stored
- * dial-ins against: both '+<digits>' and, for 10 digits, '+1<digits>'. A value
- * under 10 digits is an extension (the short repair handles it), never hashed.
+ * dial-ins against: '+<digits>' and the other country-code form ('+1<digits>'
+ * for ten digits, '+<last ten>' for eleven starting with 1). A value under 10
+ * digits is an extension (the short repair handles it), never hashed.
  */
 function dcHandOverTriples_(dialIns, hashFn) {
   const out = [];
@@ -2343,21 +2402,52 @@ function dcHandOverTriples_(dialIns, hashFn) {
     const digits = String(d == null ? '' : d).replace(/\D/g, '');
     if (digits.length < 10 || digits !== String(d)) return;
     const h1 = hashFn('+' + digits);
-    const h2 = digits.length === 10 ? hashFn('+1' + digits) : '';
+    // The other country-code form: +1 added to ten digits, or dropped from eleven (CNH-2).
+    const h2 = digits.length === 10 ? hashFn('+1' + digits)
+      : (digits.length === 11 && digits.charAt(0) === '1') ? hashFn('+' + digits.slice(1)) : '';
     if (h1) out.push([digits, h1, h2 || '']);
   });
   return out;
 }
 
-function dcDialInHandOvers_(apply) {
-  const label = apply ? 'repairDialInHandOvers' : 'previewDialInHandOvers';
+/** PURE (CNH-2). The OPS-8 prefix-coded outcome an applying run records. */
+function dcHandOverResult_(out) {
+  const parts = (out.tables || []).map(function (r) {
+    return r.table + ': ' + r.handOvers + ' hand-over, ' + r.shortDialIns + ' extension-length'
+      + (out.clearUnproven ? ', ' + r.unprovenCleared + ' unproven cleared' : ', ' + r.unproven + ' unproven left');
+  });
+  return (out.stoppedAtBudget ? 'PARTIAL: stopped at the time budget -- run it again. ' : 'OK: ') + parts.join('; ');
+}
+
+/** Best-effort: record an applying run (never throws). */
+function dcHandOverRecord_(result) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    props.setProperty(DC_HANDOVER_LAST_PROP_, new Date().toISOString());
+    props.setProperty(DC_HANDOVER_RESULT_PROP_, String(result).slice(0, 480));
+  } catch (e) { /* best-effort */ }
+}
+
+function dcDialInHandOvers_(apply, clearUnproven) {
+  const label = !apply ? 'previewDialInHandOvers' : (clearUnproven ? 'repairUnprovenDialIns' : 'repairDialInHandOvers');
+  try {
+    const out = dcDialInHandOversRun_(apply, clearUnproven, label);
+    if (apply) dcHandOverRecord_(dcHandOverResult_(out));
+    return out;
+  } catch (e) {
+    if (apply) dcHandOverRecord_('FAILED: ' + (e && e.message ? e.message : e));
+    throw e;
+  }
+}
+
+function dcDialInHandOversRun_(apply, clearUnproven, label) {
   let secret = null;
   try { secret = PropertiesService.getScriptProperties().getProperty('HMAC_SECRET'); } catch (e) { secret = null; }
   if (!secret) throw new Error(label + ': HMAC_SECRET is not set in this project, so stored hashes cannot be matched.');
   const conn = getReachableNeonConn_();
   if (!conn) throw new Error(label + ': Neon unreachable (NEON_* Script Properties set?).');
   const t0 = Date.now(), budget = 4.5 * 60 * 1000;
-  const out = { apply: !!apply, tables: [], stoppedAtBudget: false };
+  const out = { apply: !!apply, clearUnproven: !!(apply && clearUnproven), tables: [], stoppedAtBudget: false };
   const prep = function (sql, binds) {
     const st = conn.prepareStatement(sql);
     try { st.setQueryTimeout(DC_HANDOVER_TIMEOUT_S_); } catch (e) { /* best-effort */ }
@@ -2381,7 +2471,7 @@ function dcDialInHandOvers_(apply) {
     conn.setAutoCommit(true);   // each statement stands alone: an interrupted run keeps what it did
     for (let ti = 0; ti < DC_HANDOVER_TARGETS_.length; ti++) {
       const tg = DC_HANDOVER_TARGETS_[ti];
-      const res = { table: tg.table, handOvers: 0, shortDialIns: 0, distinctChecked: 0 };
+      const res = { table: tg.table, handOvers: 0, shortDialIns: 0, distinctChecked: 0, unproven: 0, unprovenCleared: 0 };
       out.tables.push(res);
       const st = prep('SELECT DISTINCT ' + tg.dial + ' FROM ' + tg.table + ' WHERE ' + tg.dial + ' IS NOT NULL AND '
         + tg.hash + ' IS NOT NULL AND ' + tg.scope);
@@ -2393,6 +2483,7 @@ function dcDialInHandOvers_(apply) {
       if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(bytes, 'repair:handover-dialin');   // EG-1
       const triples = dcHandOverTriples_(vals, function (x) { return cdrHashPhone_(x, secret); });
       res.distinctChecked = triples.length;
+      const partyVals = [];
       for (let i = 0; i < triples.length; i += DC_HANDOVER_CHUNK_) {
         if (Date.now() - t0 > budget) { out.stoppedAtBudget = true; break; }
         const chunk = triples.slice(i, i + DC_HANDOVER_CHUNK_);
@@ -2400,9 +2491,38 @@ function dcDialInHandOvers_(apply) {
         const binds = [];
         chunk.forEach(function (t) { binds.push(t[0], t[1], t[2]); });
         const match = 't.' + tg.dial + ' = v.d AND t.' + tg.hash + ' IN (v.h1, v.h2) AND ' + tg.scope.replace(/\b(direction|side)\b/g, 't.$1');
+        // CNH-2: WHICH values matched, read before an apply clears them -- the
+        // unproven test below must not take a hand-over's own hashed rows as
+        // proof that its number is a company line.
+        const pst = prep('SELECT v.d FROM ' + vsql + ' WHERE EXISTS (SELECT 1 FROM ' + tg.table + ' t WHERE ' + match + ')', binds);
+        const prs = pst.executeQuery();
+        while (prs.next()) { const pv = prs.getString(1); if (pv) partyVals.push(pv); }
+        prs.close(); pst.close();
         res.handOvers += run(tg, vsql, match, binds);
       }
       if (out.stoppedAtBudget) break;
+      // CNH-2: rows with no party hash, by value; those nothing proves a line.
+      const nst = prep('SELECT ' + tg.dial + ', count(*)::text FROM ' + tg.table + ' WHERE ' + tg.dial + ' IS NOT NULL AND length('
+        + tg.dial + ') >= 10 AND ' + tg.hash + ' IS NULL AND ' + tg.scope + ' GROUP BY 1');
+      const nrs = nst.executeQuery();
+      const nullCounts = {};
+      let nbytes = 0;
+      while (nrs.next()) { const nv = nrs.getString(1); if (nv) { nullCounts[nv] = Number(nrs.getString(2)) || 0; nbytes += nv.length + 4; } }
+      nrs.close(); nst.close();
+      if (typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(nbytes, 'repair:handover-dialin');   // EG-1
+      const unproven = dcUnprovenDialIns_(nullCounts, vals, partyVals);
+      res.unproven = unproven.rows;
+      if (out.clearUnproven) {
+        for (let u = 0; u < unproven.values.length; u += DC_HANDOVER_CHUNK_) {
+          if (Date.now() - t0 > budget) { out.stoppedAtBudget = true; break; }
+          const part = unproven.values.slice(u, u + DC_HANDOVER_CHUNK_);
+          const ust = prep('UPDATE ' + tg.table + ' t SET ' + tg.fixUnproven + ', updated_at = now() FROM (VALUES '
+            + part.map(function () { return '(?)'; }).join(', ') + ') v(d) WHERE t.' + tg.dial + ' = v.d AND t.' + tg.hash + ' IS NULL AND '
+            + tg.scope.replace(/\b(direction|side)\b/g, 't.$1'), part);
+          res.unprovenCleared += ust.executeUpdate(); ust.close();
+        }
+        if (out.stoppedAtBudget) break;
+      }
       const shortWhere = 't.' + tg.dial + ' IS NOT NULL AND length(t.' + tg.dial + ') < 10';
       if (apply) {
         const su = prep('UPDATE ' + tg.table + ' t SET ' + tg.dial + ' = NULL, updated_at = now() WHERE ' + shortWhere);
@@ -2417,6 +2537,13 @@ function dcDialInHandOvers_(apply) {
   out.tables.forEach(function (r) {
     dcLog_('[%s] %s: %s row(s) %s a caller\'s own number as the dial-in (hand-overs); %s row(s) %s an extension-length dial-in. %s distinct dial-in value(s) checked.',
       label, r.table, r.handOvers, apply ? 'cleared of' : 'hold', r.shortDialIns, apply ? 'cleared of' : 'hold', r.distinctChecked);
+    // CNH-2: counts only, as above.
+    if (out.clearUnproven) {
+      dcLog_('[%s] %s: %s row(s) with no stored party hash cleared of a dial-in nothing proves is a company line.', label, r.table, r.unprovenCleared);
+    } else if (r.unproven) {
+      dcLog_('[%s] %s: %s row(s) store NO party hash and a dial-in nothing else proves is a company line -- they cannot be checked. '
+        + 'The dashboard already hides them; repairUnprovenDialIns() clears them (Operator State #104 says what that costs).', label, r.table, r.unproven);
+    }
   });
   if (out.stoppedAtBudget) dcLog_('[%s] stopped at the time budget -- run it again to continue (it picks up what is left).', label);
   else if (!apply) dcLog_('[%s] nothing was changed. Take a Neon backup (dashboard: Admin -> Health -> Back up now), then run repairDialInHandOvers().', label);

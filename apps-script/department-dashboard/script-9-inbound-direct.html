@@ -1977,6 +1977,8 @@
     lines.push('');
     if (meta.clampedTo) lines.push(row(['Data runs through', meta.dataThrough, 'asked end', meta.requestedTo]));
     if (meta.missingCount) lines.push(row(['Workdays with no data', (meta.missingDates || []).join(' ')]));
+    // CNH-1: a direct-line number is listed only when the server can show it is a company line.
+    if (meta.lineNumbersWithheld) lines.push(row(['Direct-line numbers not listed', meta.lineNumbersWithheld, 'counted, but not shown to be a company line']));
     lines.push(row(['Agent', 'Dept', 'IB answered', 'IB missed (free)', 'IB missed (busy)',
       'Answer %', 'IB ATT sec', 'OB calls to colleagues', 'OB connected (colleagues)', 'OB ATT sec (colleagues)',
       'IB int answered', 'IB ext answered', 'OB int calls', 'OB ext calls',

@@ -589,15 +589,15 @@ test('R21 split: part=fast skips the live-Neon mirror block entirely (no connect
   assert.equal(data.part, 'fast');
 });
 
-test('R21 split: part=neon returns ONLY the two mirror rows, one shared connection', function () {
+test('R21 split: part=neon returns ONLY the live-Neon rows, one shared connection', function () {
   installHealth({ props: { NEON_HOST: 'h' } });
   let connCalls = 0;
   h.ctx.getDashboardNeonConn_ = function () { connCalls++; return { close: function () {} }; };
   const data = h.call('getSystemHealth', { part: 'neon' });
   assert.equal(connCalls, 1, 'exactly one shared connection');
-  assert.equal(data.rows.length, 2);
-  assert.ok(rowByKey(data, 'mirror-health'));
-  assert.ok(rowByKey(data, 'qcd-mirror-health'));
+  // The two mirror rows + CNH-2's dial-in row (it rides the same connection;
+  // the other neon rows need files this suite does not load).
+  assert.equal(data.rows.map(function (r) { return r.key; }).sort().join(','), 'dialin-party,mirror-health,qcd-mirror-health');
 });
 
 // ── Live presence (the "Active now" section) ─────────────────────────────

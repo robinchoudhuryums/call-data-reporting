@@ -335,6 +335,7 @@ function callerLookupSheetFallback_(hashes, from, to, out, user) {
           call_date: iso,
           call_id: String(r[1] == null ? '' : r[1]).trim(),
           insurer: String(r[2] == null ? '' : r[2]).trim(),
+          caller_hash: String(r[3] == null ? '' : r[3]).trim(),   // CNH-1: the guard's proof; never shipped
           dial_in_number: String(r[4] == null ? '' : r[4]).trim(),
           disposition: String(r[5] == null ? '' : r[5]).trim(),
           abandon_stage: String(r[6] == null ? '' : r[6]).trim(),
@@ -477,7 +478,9 @@ function callerLookupShapeCall_(r) {
     finalDept:       r.final_dept || null,
     numQueues:       Number(r.num_queues) || 0,
     numTransfers:    Number(r.num_transfers) || 0,
-    dialIn:          r.dial_in_number || null,
+    // CNH-1: never on trust -- a hand-over row the #104 repair has not reached
+    // holds the CALLER's own number here (Util.gs::dialInShown_).
+    dialIn:          dialInShown_(r.dial_in_number, r.caller_hash),
     insurer:         r.insurer || null,
     journey:         journey,
     // EXC-2 (#81): a call on an exception day is MARKED, never hidden (absent otherwise).
