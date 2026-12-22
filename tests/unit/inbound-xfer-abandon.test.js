@@ -248,3 +248,23 @@ test('RC-6 / RC-4: a capped breakdown keeps its top rows and is flagged; a windo
   h.call('computeInboundReport_', DEPT);
   assert.match(f.cap.sqls.join('\n'), /ORDER BY calls DESC LIMIT 51\) t\)/, 'one row past the cap is read');
 });
+
+// CNH-1 (cycle 262 Batch 2, scan F3), through the REAL report: a dial-in the
+// guard will not show never reaches the payload, and neither does its proof.
+test('CNH-1: the Inbound report folds a caller\'s own number out of "by advertised line" before anything reads it', function () {
+  h.state.props.HMAC_SECRET = 'sekret';
+  const own = h.call('dialInHashHex_', '+19039167672', 'sekret');
+  install(Object.assign({}, PAYLOAD, {
+    byDialIn: [
+      { label: '2145550101', calls: 9, answered: 9, abandoned: 0, avg_wait: 10, ph1: 'aa', ph2: 'bb', agent_label: 'Anna' },
+      { label: '9039167672', calls: 2, answered: 2, abandoned: 0, avg_wait: 40, ph1: own, ph2: own, agent_label: 'Bob' },
+    ],
+    byDialInInsurer: [{ dial_in: '9039167672', insurer: 'Acme', calls: 2, answered: 2, abandoned: 0, ph1: own, ph2: own }],
+  }));
+  const r = JSON.parse(JSON.stringify(h.call('computeInboundReport_', DEPT)));
+  assert.deepEqual(r.byDialIn.map(function (x) { return [x.label, x.calls]; }), [['2145550101 · Anna', 9], ['(none)', 2]]);
+  assert.deepEqual(r.byDialInInsurer.map(function (x) { return [x.dial_in, x.insurer, x.calls]; }), [['(none)', 'Acme', 2]]);
+  const text = JSON.stringify(r);
+  assert.ok(!text.includes('9039167672'), 'the caller\'s number is nowhere in the report');
+  assert.ok(!/ph1|ph2/.test(text) && !text.includes(own), 'nor the proof');
+});

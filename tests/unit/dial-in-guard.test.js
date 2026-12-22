@@ -267,6 +267,28 @@ test('CNH-1: rows with no number pass through; an unreadable split stays unreada
   assert.match(src, /return Array\.isArray\(parsed\) \? directCallGuardViaRows_\(parsed\) : null;/, 'the read returns guarded rows only');
 });
 
+test('CNH-1: the Direct read itself hands back guarded rows -- the number and its proof never leave it', function () {
+  withProps({ HMAC_SECRET: SECRET }, function () {
+    const sqls = [];
+    const conn = { createStatement: function () {
+      return { executeQuery: function (sql) {
+        sqls.push(sql);
+        let done = false;
+        const rows = [viaRow('Anna', 'line', 'answered', PARTY10, 2, H('+' + PARTY11)), viaRow('Anna', 'line', 'answered', LINE, 5, OTHER)];
+        return { next: function () { if (done) return false; done = true; return true; }, getString: function () { return JSON.stringify(rows); }, close: function () {} };
+      }, close: function () {} };
+    } };
+    const out = h.inExecution(function () {
+      return h.ctx.directCallViaRows_(conn, { companyView: true }, '2026-12-01', '2026-12-10');
+    });
+    assert.equal(out.withheld, 0);
+    const rows = J(out);
+    assert.deepEqual(rows.map(function (r) { return [r.cls, r.num, r.n]; }), [['colleague', null, 2], ['line', LINE, 5]]);
+    assert.ok(!/ph1|ph2/.test(JSON.stringify(rows)) && !JSON.stringify(rows).includes(PARTY10));
+    assert.match(sqls[0], /c\.other_hash AS oh, CASE/);
+  });
+});
+
 // ── the Health row ───────────────────────────────────────────────────────────
 
 function healthConn(byTable, log) {
