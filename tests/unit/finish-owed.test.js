@@ -132,6 +132,8 @@ test('FWO-1: the bulk run finishes with no UI at all -- a failing date is noted 
   const w = world({ tabs: ['2026-12-08', '2026-12-09', '2026-12-10'],
     results: { '2026-12-09': new Error('Source layout moved') } });
   queue(['2026-12-08', '2026-12-09', '2026-12-10']);
+  // A toast needs the spreadsheet UI too: in a trigger run it must not turn every date into a failure.
+  w.source.toast = function () { throw new Error('Cannot call toast() from this context.'); };
   const res = plain(h.call('bulkQueueRun_', {}));
   assert.equal(res.state, 'complete');
   assert.deepEqual(w.imports.map(function (c) { return c[0]; }), ['2026-12-08', '2026-12-09', '2026-12-10'], 'the date after the failure still ran');
@@ -496,6 +498,13 @@ test('FWO-1: dates a bulk run failed on are retried ONCE, only while their tabs 
   assert.match(lastMail().body, /Retrying 2 date\(s\) a bulk run failed on: 2026-12-02, 2026-12-04/);
   assert.equal(h.state.props.bulkQueue, undefined, 'the retry queue closed');
   assert.equal(w.imports.length, 2, 'once: the date that failed again was not queued a second time');
+
+  // Re-entering the step in the same session (its queue was closed by someone else) does not queue them again.
+  const w2 = world({ tabs: ['2026-12-04'] });
+  h.state.props.BULK_FAILED_DATES = JSON.stringify({ '2026-12-04': { at: 'x', why: 'c' } });
+  session({ stage: 1, retried: true });
+  drive();
+  assert.equal(w2.imports.length, 0);
 });
 
 test('FWO-1: Pending Archive rows no bulk run owns are archived; an archive that throws stops the session', function () {
