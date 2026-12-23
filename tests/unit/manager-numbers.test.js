@@ -513,6 +513,8 @@ test('QSV-5: the note names the department, the earlier period and the months, i
   const note = new Function(consts + grab('excDateLabel_') + grab('qsBasisNoteText_') + 'return qsBasisNoteText_;')();
   assert.equal(note({}), '');
   assert.equal(note({ depts: ['Spanish'], prior: null, months: [] }), '', 'nothing mixed: no note');
+  assert.equal(note({ depts: ['Spanish'], prior: null, months: [], admin: true }), '', 'not even the fix line, for an admin');
+  assert.equal(note({ depts: ['Spanish'], prior: { from: '2026-07-20', to: '' }, months: [] }), '', 'a period with no dates is not a period');
   assert.equal(note({ depts: ['Spanish'], prior: { from: '2026-07-20', to: '2026-07-20' }, months: [] }),
     'The earlier period (Mon Jul 20) counts calls from all queues for Spanish, because the queue names used then are not mapped to it. '
     + 'The current figures count only its own queues, so the changes shown are not like for like.');
