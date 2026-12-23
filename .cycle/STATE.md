@@ -6,7 +6,7 @@ Phase: implement
 Scope: broad (/broad-scan, whole codebase)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-12-23
+Updated: 2026-12-24
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -14,7 +14,6 @@ counter starts at 0 here because no earlier count was kept.)
 
 ## Open follow-on items
 (One line each: ID | where -- what | -> disposition. Rule: the FOLLOW-ON IDS step of the implement commands, since the 2026-11-23 command sync. Older follow-ons are still prose inside the entries below and carry no IDs.)
-- FO-261-1 | Data.gs computeSummary_ (+ IR / Insights): the prior / trend window still takes the CURRENT window's queue-split verdict, so a mapping that changed mid-span narrows the prior to zero; a per-window verdict needs one pass per window | confirmed as F8 (Cycle 262)
 - FO-261-4 | script-6-ir.html resolveComparisonWindow_ 'prevPeriod' preview: the client mirror of computePriorWindow_ reads all-department exception days only, so the hint can differ by a day from the server's PE-5 window on a one-department day (the request sends priorMode; results are right) | -> this cycle (Batch 5)
 - FO-261-8 | TransferRetries.gs getTransferRetries: the admin case list neither leaves out nor marks an exception day (EXC-2 says a call-level view marks one) | confirmed as F33 (Cycle 262)
 - FO-261-17 | cdr-report neonbackfill.js: `backfillDQEHistory` (DO NOTHING) and `backfillQCDHistory` still bind every value per row; the INV-68 inline switch would speed them up | -> this cycle (Batch 7)
@@ -43,8 +42,14 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-262-31 | dashboard, the other Neon-fallback surfaces (Outbound report, callbacks, heatmap, agent-day, journey drill): each prints the tab copy's "through" date; none checked for a warning when that date is well behind the newest imported day (the CLR-1 rule) | -> next audit
 - FO-262-32 | dashboard CallerLookup.gs: lookup time with the CDR Import workbook open + raw search is unmeasured live; if slow, read coverage first and open the workbook only when something is behind | -> next audit
 - FO-262-33 | dashboard CallerLookup.gs `clRawCallsFromGrid_`: no parity test of the raw reading against the capture's record for the same legs (direction / answered / first agent) | -> next audit
+- FO-262-34 | Data.gs computeSummary_: an agent's `queueScoped` is ANDed over the PRIOR window's rows too, so under a mixed basis (QSV-2) a crossover agent's narrowed current row reads un-scoped in the combined de-dup (L7 leaves it summed unless the two depts' figures are equal) | -> next audit
+- FO-262-35 | client (My Department, IR, Insights): nothing on screen says a comparison / trend month is all-queue or that a zero is a quiet-window verdict; the chip is hidden by owner ruling, and IR / Insights publish no verdict | -> decision (show a short note when a comparison mixes bases, or stay silent)
+- FO-262-36 | Data.gs qsQuietWindow_: a dept whose MAIN raw queue is claimed by another dept but which still matches a minor queue reads zero on days the minor queue is silent; the attribution audit cannot see it -- a "narrowed share implausibly small" check would | -> next audit
+- FO-262-37 | CompanyOverview.gs, AgentHome.gs: still `verdictFromIso` (one span decides the fetch, NUM-4 / VS-1), so a rename inside the YTD / trend span is not judged per period there | -> next audit
 
 ## OPEN NOW (read this first)
+- **2026-12-24 -- Cycle 262 Batch 3 IMPLEMENTED (block `.cycle/blocks/262-batch3-broad-implement.md`).** F2 -> **QSV-1**, F8 (FO-261-1) -> **QSV-2**, F38 -> **QSV-3**, F50 -> **QSV-4**. Dashboard only. `applyQueueSplitToRows_` no longer rolls a window back just because nothing matched: it stays narrowed when it can be shown QUIET (`qsQuietWindow_` -- every observed queue name claimed by some dept AND the mapping live: a roster match in hand, else in the 28 days ending at the window via `qsMappingLive_`, cached `qsLive:v1`); unknown = fall open as before. `opts.verdictWindows` gives My Department / IR / Insights one verdict per shown window (months for the rest; all rolled back if the shown one falls open); `opts.evidenceSpan` declares rows complete. Narrowed caches re-keyed through `queueSplitCacheTag_()` (`dept-q2`). Picker Active group narrowed; agent-day uses one dept (`agentDayViewDept_`). Tests 3,686 (3,685 pass, 1 skipped); INV-16, module-deps, lint:gas, ci:ui clean; 45 of 45 bite checks bite. NOT walked: S80 and the overlapping scenarios; nothing has run in Apps Script.
+  **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t; no PR (not asked). Owner-side: deploy the dashboard; check Health `queue-unmapped` is clear (#41); warn sub-queue managers that one-day figures may drop; walk S80. Decisions open: FO-262-8, FO-262-26, FO-262-35 (say on screen when a comparison mixes bases?). Next in the plan: **Batch 4**, then Batches 5-9 and E1-E3.
 - **2026-12-23 -- Caller Lookup fixes IMPLEMENTED outside the scan plan, on an owner report (block `.cycle/blocks/262-caller-lookup-broad-implement.md`).** With Neon over its quota the lookup showed a number's last contact as weeks old when the raw call data held a call two days old: the list came from the `Inbound Calls` / `Outbound Calls` tab copies (copied FROM Neon, so frozen where Neon stopped) and the screen never read the fallback mark. **CLR-1**: every reply carries `meta.recordsThrough` / `recordsBehind` (newest imported day read from the DQE sheet, never Neon), the screen opens with "Last contact on record" and a coverage note that warns whenever the list may be short. **CLR-2**: for held dates with no per-call row, the raw `Call_Legs` tabs (CDR Import workbook, `CDR_IMPORT_SS_ID`) are searched for the number; `rawCalls` carry date, time, direction, answered, talk, staff names -- never a number, caller name or call id; listed first as "From the raw call data". Dashboard only. Tests 3,672 (3,671 pass, 1 skipped); INV-16, module-deps, lint:gas, ci:ui clean; 54 of 54 bite checks bite. NOT walked: S79; nothing has run in Apps Script.
   **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t; no PR (not asked). Owner-side: deploy the dashboard, confirm `CDR_IMPORT_SS_ID` is set there, walk S79 (compare one raw-data call with its tab). Decisions still open: FO-262-8 and FO-262-26. Next in the plan: **Batch 3**, then Batches 4-9 and E1-E3.
 - **2026-12-23 -- Cycle 262 Expansion H3 IMPLEMENTED (block `.cycle/blocks/262-h3-broad-implement.md`).** G3 -> **RLG-1**, G7 -> **NCK-1** + **XDR-1**, FO-262-16 (in RLG-1), FO-262-23 -> **RLG-2**, FO-262-4 -> **HPR-1**, FO-262-18 -> **HPR-2**. `runLedger.js` (ONE identical file in cdr-import and cdr-report; each project's `runLedgerHome_`) appends a row per APPLY run of a one-time repair to the `Run Ledger` tab of the CDR Report workbook -- #104, #72, #73, #90, the five DQE sheet repairs, and every Finish-what-is-owed session's start and end; notes are blanked of number- and hash-shaped text. Dashboard Health rows `run-ledger` and `finish-owed` (pipeline section; CH-4 golden regenerated, additive). The bulk run's Neon copy runs the zero-talk and duplicate checks per date and WARNS in its summary (it still copies). The export tabs drain changed older dates under a 4-minute budget (first ten always). Two read-only Diagnostics tools in new `historyProbes.js`. Tests 3,662 (3,661 pass, 1 skipped); INV-16, module-deps, lint:gas, ci:ui clean; 42 of 42 bite checks bite. NOT walked: S78 and the pipeline scenarios; nothing has run in Apps Script.
@@ -69,7 +74,7 @@ One line per batch; findings F1-F51 are described in `262-scan.md`, F52-F64 here
 - **Batch 1 -- DONE** (F1, F5, F11, F25, F19, F20 = BRS-1..6).
 - **Batch 1b -- DONE** (F52, F64, F34, FO-262-1 = BRS-7..10).
 - **Batch 2 -- DONE** (F3, F4, F51, F53, F24 = CNH-1..7; F4's inbound half on the owner's ruling of 2026-12-22).
-- **Batch 3 -- queue-split verdict** (~9-10 h): F2 (incl. the day quick view), F8, F38, F50.
+- **Batch 3 -- DONE** (F2, F8, F38, F50 = QSV-1..4; FO-261-1 closed).
 - **Batch 4 -- pipeline names and averages** (~6-8 h): F49, F55, F39, F33.
 - **Batch 5 -- manager-facing client** (~11-13 h): F40 (owner picks), F7, F41, F9, F10, F46, F43, F42, F23, F60, FO-261-4.
 - **Batch 6 -- status signals** (~9-10 h): F44, F6, F48, F58, F59, F57, F17, F18, F47.
@@ -83,7 +88,7 @@ One line per batch; findings F1-F51 are described in `262-scan.md`, F52-F64 here
 - **Expansion H3 -- DONE** (G3 = RLG-1, G7 = NCK-1 + XDR-1, FO-262-4 = HPR-1, FO-262-16, FO-262-18 = HPR-2, FO-262-23 = RLG-2). Was: history correction: checks and records: G7 = zero-talk + duplicate checks inside the Neon copy's summary, export tabs drained under a time budget; G3 = run ledger for one-time repairs on Health. Also FO-262-4 (list the dates the bulk archive wrote before BRS-7), FO-262-16, FO-262-18, FO-262-23 (a "Finish what is owed" session in flight or stalled, on Health).
 - **Expansion E1** (~9-11 h; after Batch 2): ST3, ST2. **E2** (~7 h; after Batch 3): ST1, G5. **E3** (~3 h; after Batch 9): ST5.
 - **Not batched:** G1, ST4 (RingCentral cutover -> /roadmap); G4 (team-tools repo).
-- **Suggested order:** (1, 1b, H1, 2, H2, H3 done) -> Batches 3-9 -> E1-E3.
+- **Suggested order:** (1, 1b, H1, 2, H2, H3, 3 done) -> Batches 4-9 -> E1-E3.
 
 New findings from the 2026-12-18 addendum (the only durable copy of their text):
 - **F52** (Medium) cdr-import autoImport.js processBatchArchive: CSR Transfer (and CDR / Q Path / QCD) counts are read from the DISPLAY text; Pending Archive is cleared with clearContent, which keeps old cell formats, so a count landing in a time-formatted cell reads NaN -> 0 and the row is recomputed from it. Bulk path only. Reproduced in the harness.
