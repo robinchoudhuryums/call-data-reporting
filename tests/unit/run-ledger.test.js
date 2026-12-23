@@ -64,7 +64,10 @@ test('RLG-1: a row is plain text in a tab created on first use and kept to its o
   const row = ledgerRows(ss)[0];
   assert.match(row.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'an ISO stamp kept as text, never coerced to a Date');
   assert.deepEqual([row.project, row.tool, row.outcome, row.rows, row.notes], ['cdr-report', 'repairX', 'ok', '12', 'rows=12, changed=3']);
-  assert.ok(Object.keys(sh._numberFormats || {}).length > 0, 'the range was formatted before it was written');
+  const fmts = (sh._numberFormats || []).filter(function (f) { return f.format === '@'; });
+  assert.ok(fmts.some(function (f) { return f.startRow === 1; }), 'the header row is plain text');
+  assert.ok(fmts.some(function (f) { return f.startRow === 2 && f.startCol === 1 && f.numCols === 7; }),
+    'the DATA row is formatted plain text before it is written (an ISO stamp would otherwise coerce to a Date)');
   // A second row appends; an outcome outside the vocabulary is not invented into the tab.
   rep.call('runLedgerRecord_', 'repairY', 'weird', '', '');
   assert.deepEqual(ledgerRows(ss).map(function (r) { return [r.tool, r.outcome, r.rows]; }), [['repairX', 'ok', '12'], ['repairY', 'ok', '']]);
@@ -211,6 +214,22 @@ test('RLG-1: cdr-import -- the name rewrite, the held-date rebuild and the dial-
       'repairDialInHandOvers:ok', 'repairUnprovenDialIns:ok', 'repairDialInHandOvers:FAILED'],
       'no row for either preview');
     assert.equal(rows[1].notes, 'rebuilt=1 item(s), held=3, partial=true', 'a rebuild stopped at its budget says so');
+
+    // The real rebuild: an empty held tab is skipped and is NOT "run it again"; a date that throws is.
+    imp.ctx.rebuildDirectCallHeldDates_ = saved.b;
+    const savedBuild = imp.ctx.buildDirectCallFromRaw_;
+    imp.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Call_Legs_2026-12-20': [['hdr']], 'Call_Legs_2026-12-21': [['hdr'], ['x']] } });
+    imp.state.spreadsheetsById = { TGT: makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': [['h']] } }) };
+    imp.ctx.buildDirectCallFromRaw_ = function () { return { wrote: 4, neon: { events: 9 } }; };
+    let out = plain(imp.call('rebuildDirectCallHeldDates'));
+    assert.deepEqual(out, { rebuilt: ['2026-12-21'], held: 2, failed: 0, stoppedAtBudget: false, partial: false });
+    imp.ctx.buildDirectCallFromRaw_ = function () { throw new Error('roster unreadable'); };
+    out = plain(imp.call('rebuildDirectCallHeldDates'));
+    assert.deepEqual([out.failed, out.partial], [1, true]);
+    imp.ctx.buildDirectCallFromRaw_ = savedBuild;
+    const rb = ledgerRows(imp.state.spreadsheetsById.TGT).map(function (r) { return r.tool + ':' + r.outcome; });
+    assert.deepEqual(rb, ['rebuildDirectCallHeldDates:ok', 'rebuildDirectCallHeldDates:partial']);
+    imp.state.spreadsheetsById = { TGT: target };
     assert.equal(rows[2].notes, 'OK: inbound_calls: 3 hand-over, 1 extension-length, 2 unproven left');
     assert.equal(rows.every(function (r) { return r.project === 'cdr-import'; }), true);
     // FO-262-16: the property record the repair already kept is still written (#104's own tests read it).

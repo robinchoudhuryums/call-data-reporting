@@ -1958,9 +1958,11 @@ function rebuildDirectCallHeldDates_(fromIso) {
   });
   tabs.sort(function (a, b) { return a.iso < b.iso ? -1 : 1; });
   const t0 = Date.now(), done = [];
+  let stoppedAtBudget = false, failed = 0;   // RLG-1: what makes the run `partial` in the Run Ledger
   for (let i = 0; i < tabs.length; i++) {
     if (Date.now() - t0 > 4.5 * 60 * 1000) {
       dcLog_('[direct-rebuild] stopped at the time budget -- run rebuildDirectCallHeldDates("%s") to continue.', tabs[i].iso);
+      stoppedAtBudget = true;
       break;
     }
     const p = tabs[i].iso.split('-');
@@ -1975,11 +1977,15 @@ function rebuildDirectCallHeldDates_(fromIso) {
         neon.unreachable ? 'unreachable' : (neon.error ? 'error: ' + neon.error : 'ok'));
       done.push(tabs[i].iso);
     } catch (e) {
+      failed++;
       dcLog_('[direct-rebuild] %s failed: %s', tabs[i].iso, e && e.message ? e.message : e);
     }
   }
   dcLog_('[direct-rebuild] rebuilt %s of %s held date(s).', String(done.length), String(tabs.length));
-  return { rebuilt: done, held: tabs.length, partial: done.length < tabs.length };
+  // `partial` = run it again: it stopped at its budget, or a date failed. An
+  // empty tab that was skipped is neither.
+  return { rebuilt: done, held: tabs.length, failed: failed, stoppedAtBudget: stoppedAtBudget,
+           partial: stoppedAtBudget || failed > 0 };
 }
 
 function diagnoseDirectCallAttribution(dateIso) {
