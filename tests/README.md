@@ -398,7 +398,14 @@ tests/
                               INCONCLUSIVE -- plus the compare*Sources sweep),
                               caller-lookup (QF-1: both shapers list a queue
                               before its same-second first ring, and the
-                              capture and display copies of that rule agree),
+                              capture and display copies of that rule agree;
+                              CLR-1: recordsThrough / recordsBehind on the
+                              live path and the fallback, the screen's
+                              coverage note and "last contact on record";
+                              CLR-2: the raw Call_Legs read -- only dates with
+                              no per-call row, judged by the call's own date,
+                              no number / caller name / call id in a raw call,
+                              column + time parity with cdr-import's IC_COL),
                               answer-targets
                               (R12-25/R23 display standards),
                               access-control-editor, neon-coverage

@@ -266,6 +266,31 @@ sheets with no raw number stored anywhere, shaped by the same
 `callerLookupShapeCall_`/`...Outbound_`. The day-level "Earlier outbound
 activity" has NO sheet primary and reports `historyAvailable:false`.
 
+**Every reply says how far it reaches (CLR-1), and the raw tabs answer for
+the days the records lack (CLR-2; owner report 2026-12-23).** The tab copies
+are made FROM Neon, so with Neon unavailable they freeze where it stopped --
+the fallback is a second copy of the same gap, not a second source. So:
+`meta.recordsThrough` gives each table's newest date and `meta.recordsBehind`
+the dates between that and the newest imported day (capped at the range asked
+for), on the live path (`clNeonCoverage_`, one metered statement per table)
+and the fallback alike; the client's `clCoverageNote_` prints them, warns
+whenever the list may be short, and names the newest entry "Last contact on
+record". Then, for each date in the range that has a raw `Call_Legs_<date>`
+tab (the CDR Import workbook, `CDR_IMPORT_SS_ID`) and NO per-call row for a
+direction, `callerLookupRawSection_` searches that tab for the number and
+returns `rawCalls`. Four rules: (1) a raw call carries a date, a time, a
+direction, answered-or-not, talk time and STAFF names -- never a number, a
+caller's name or a call id (a name beside an outside number is the caller's
+own and is never read); (2) a date is searched for a direction only when that
+table has no row at all for it, so a raw call cannot repeat a listed record --
+an unread coverage (null) is "unknown", never "lacks", and searches nothing;
+(3) a call is judged and labelled by its OWN date (its earliest leg's), not
+the tab it sits in; (4) it is a plain reading of the legs, NOT the capture's
+record -- direction from the earliest leg naming the number, answered only
+with talk time, no journey -- and the screen says so. A change to `IC_COL` or
+`icParseTs_` in cdr-import is a two-project edit here too (`CL_RAW_COL_`,
+`clRawStart_` / `clRawDate_`; parity-pinned by `caller-lookup.test.js`).
+
 > **The one place a number is shown (P11, Operator State #95).** The callback
 > worklist reads a caller's number back out of the day's `Call_Legs_<date>` tab
 > in the CDR Import workbook -- one call per request, admin-gated, logged

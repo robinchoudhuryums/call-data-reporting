@@ -1742,12 +1742,129 @@
       .getCallerLookup({ phone: phone, from: from, to: to });
   }
 
+  // CLR-1 (owner report 2026-12-23): what the list is drawn from and how far
+  // it reaches. PURE -- plain text, no DOM -- so caller-lookup.test.js runs it.
+  // Returns { warn, lines }. With Neon over its quota the lookup answered from
+  // tab copies that had frozen weeks earlier and the screen showed that as the
+  // caller's whole history; the server had marked the result, and nothing here
+  // read the mark. `warn` is true whenever the list may be short of the truth.
+  function clCoverageNote_(meta, rawCount) {
+    meta = meta || {};
+    const lines = [];
+    let warn = false;
+    const raw = meta.raw || null;
+    if (meta.recordsUnavailable) {
+      warn = true;
+      lines.push('The call records could not be read at all: Neon is unreachable and there is no tab copy.');
+    } else if (meta.fallbackSource === 'sheet') {
+      warn = true;
+      lines.push('Neon is unreachable, so this list comes from the Inbound Calls / Outbound Calls tab copies'
+        + (meta.fallbackThrough ? ', which run through ' + meta.fallbackThrough : '')
+        + '. The copies are made from Neon, so they stop where Neon stopped.');
+    }
+    const rt = meta.recordsThrough || null;
+    if (rt && !meta.recordsUnavailable) {
+      const a = meta.inboundAvailable === false ? null : (rt.inbound || 'none');
+      const b = meta.outboundAvailable === false ? null : (rt.outbound || 'none');
+      if (a !== null && b !== null) {
+        lines.push(a === b ? 'Call records on file through ' + a + '.'
+          : 'Call records on file: inbound through ' + a + ', outbound through ' + b + '.');
+      } else if (a !== null || b !== null) {
+        lines.push('Call records on file: ' + (a !== null ? 'inbound through ' + a : 'outbound through ' + b) + '.');
+      }
+    }
+    const gap = meta.recordsBehind || null;
+    if (gap) {
+      warn = true;
+      lines.push((gap.from ? (gap.from === gap.to ? gap.to + ' is' : gap.from + ' to ' + gap.to + ' are')
+          : 'Days up to ' + gap.to + ' are')
+        + ' not in the call records yet, so a call on ' + (gap.from === gap.to ? 'that day' : 'those days')
+        + ' is missing from them.');
+    }
+    if (raw && raw.available && raw.dates && raw.dates.length) {
+      const n = raw.dates.length;
+      lines.push('The raw call data was searched for the ' + n + ' day' + (n === 1 ? '' : 's')
+        + ' the records lack (' + raw.dates[0] + (n > 1 ? ' to ' + raw.dates[n - 1] : '') + '): '
+        + (rawCount ? rawCount + ' call' + (rawCount === 1 ? '' : 's') + ' found, listed first.'
+          : 'no call to or from this number on ' + (n === 1 ? 'it' : 'them') + '.'));
+    }
+    if (raw && raw.unreached && raw.unreached.length) {
+      warn = true;
+      lines.push(raw.unreached.length + ' more day' + (raw.unreached.length === 1 ? ' was' : 's were')
+        + ' not reached in time — look up a shorter range to cover ' + (raw.unreached.length === 1 ? 'it' : 'them') + '.');
+    }
+    if (gap) {
+      if (!raw || !raw.available) {
+        lines.push(raw && raw.reason === 'not-configured'
+          ? 'The raw call data could not be searched: the dashboard has no CDR_IMPORT_SS_ID property (Operator State #95).'
+          : 'The raw call data could not be searched.');
+      } else if (!(raw.dates && raw.dates.length) && !(raw.unreached && raw.unreached.length)) {
+        lines.push('No raw call data is held for ' + (gap.from === gap.to ? 'that day' : 'those days')
+          + ', so ' + (gap.from === gap.to ? 'it' : 'they') + ' cannot be checked here.');
+      } else if (gap.from) {
+        const inGap = (raw.dates || []).filter(function (d) { return d >= gap.from && d <= gap.to; }).length
+          + (raw.unreached || []).filter(function (d) { return d >= gap.from && d <= gap.to; }).length;
+        const span = Math.round((Date.parse(gap.to + 'T00:00:00Z') - Date.parse(gap.from + 'T00:00:00Z')) / 86400000) + 1;
+        if (span > inGap) {
+          lines.push((span - inGap) + ' day' + (span - inGap === 1 ? '' : 's')
+            + ' in that span ' + (span - inGap === 1 ? 'has' : 'have') + ' no raw data held and cannot be checked here.');
+        }
+      }
+    }
+    return { warn: warn, lines: lines };
+  }
+
+  // CLR-1: PURE. The newest contact in what was found -- { date, dir } or null.
+  // It is the last contact ON RECORD: the caller says so, and says more when
+  // the coverage note warns.
+  function clLastContact_(calls, outCalls, rawCalls, history) {
+    let best = null;
+    const take = function (date, start, dir) {
+      if (!date) return;
+      const key = date + ' ' + (start || '');
+      if (!best || key > best.key) best = { key: key, date: date, dir: dir };
+    };
+    (calls || []).forEach(function (c) { take(c.callDate, c.callStart, 'in'); });
+    (outCalls || []).forEach(function (c) { take(c.callDate, c.callStart, 'out'); });
+    (rawCalls || []).forEach(function (c) { take(c.callDate, c.callStart, c.dir === 'out' ? 'out' : 'in'); });
+    (history || []).forEach(function (e) { take(e.callDate, '', 'out'); });
+    return best ? { date: best.date, dir: best.dir } : null;
+  }
+
+  // CLR-2: calls read straight from the raw call data, for days the call
+  // records do not hold. A plain reading of the legs -- no path, no queue --
+  // and labelled as such, so it is never mistaken for the record.
+  function clRawHtml_(rawCalls) {
+    const rows = rawCalls.map(function (c) {
+      const facts = [];
+      facts.push(c.answered ? 'answered' : (c.dir === 'out' ? 'no answer' : 'not answered'));
+      if (c.answered && c.talkSeconds > 0) facts.push(fmtDuration(c.talkSeconds) + ' talk');
+      return '<div class="cl-history-row cl-raw-row">'
+        + '<span class="cl-history-date">' + escapeHtml(clDayLabel_(c.callDate))
+        + (c.callStart ? ' · ' + escapeHtml(clCstTime_(c.callStart)) : '') + '</span>'
+        + '<span class="cl-chip ' + (c.dir === 'out' ? 'cl-chip-dir-out' : 'cl-chip-dir-in') + '">'
+        + (c.dir === 'out' ? 'Outbound' : 'Inbound') + '</span>'
+        + '<span class="cl-history-agent">' + escapeHtml((c.people && c.people.length) ? c.people.join(', ') : '(no one named)') + '</span>'
+        + '<span class="cl-history-facts">' + facts.join(' · ') + '</span>'
+        + '</div>';
+    }).join('');
+    return '<details class="cl-day cl-raw" open>'
+      + '<summary class="cl-day-head">'
+      +   '<span class="cl-day-date">From the raw call data</span>'
+      +   '<span class="cl-day-count">not yet in the call records — time, direction and who only; no call path</span>'
+      + '</summary>'
+      + '<div class="cl-day-cards">' + rows + '</div>'
+      + '</details>';
+  }
+
   function clRenderResults_(data) {
     const meta = (data && data.meta) || {};
     if (meta.configured === false) { clShowOnly_('cl-unconfigured'); return; }
     if (meta.available === false)  { clShowOnly_('cl-unavailable');  return; }
     const calls = (data && data.calls) || [];
     const outCalls = (data && data.outboundCalls) || [];
+    const rawCalls = (data && data.rawCalls) || [];
+    const cover = clCoverageNote_(meta, rawCalls.length);
     // Day-level historical outbound: only for dates the per-call capture
     // doesn't cover (a covered date's per-call records ARE those calls --
     // showing the aggregate too would double-tell the same story).
@@ -1761,25 +1878,36 @@
     const inboundUnknown = meta.inboundAvailable === false;
     const inboundUnknownNote = 'Inbound calls could not be read (Neon is unreachable and the Inbound Calls '
       + 'tab is missing), so this is not the caller’s full history.';
-    if (!calls.length && !outCalls.length && !history.length) {
+    if (!calls.length && !outCalls.length && !history.length && !rawCalls.length) {
       const hint = $('cl-empty-hint');
-      if (hint) hint.textContent = inboundUnknown
+      // CLR-1: "no calls found" is only as good as what was searched -- say what that was.
+      if (hint) hint.textContent = (meta.recordsUnavailable
+        ? 'No call to or from this number was found in the raw call data between ' + (meta.from || '?') + ' and ' + (meta.to || '?') + '.'
+        : inboundUnknown
         ? 'No outbound calls to this number between ' + (meta.from || '?') + ' and ' + (meta.to || '?')
           + '. ' + inboundUnknownNote
         : 'No calls to or from this number between '
         + (meta.from || '?') + ' and ' + (meta.to || '?')
         + '. Inbound capture starts the day the inbound mirror first ran; per-call outbound starts '
-        + 'with the outbound capture (day-level outbound reaches back through the CDR mirror).';
+        + 'with the outbound capture (day-level outbound reaches back through the CDR mirror).')
+        + (cover.lines.length ? ' ' + cover.lines.join(' ') : '');
+      const emptyTitle = document.querySelector('#cl-empty .empty-state-title');
+      if (emptyTitle) emptyTitle.textContent = cover.warn ? 'No calls found in what could be searched' : 'No calls found';
       clShowOnly_('cl-empty');
       return;
     }
     const title = $('cl-results-title');
     if (title) {
       const parts = [];
-      parts.push(inboundUnknown ? 'inbound unavailable'
-        : calls.length + ' inbound' + (meta.truncated ? ' (truncated)' : ''));   // F34
-      parts.push(outCalls.length + ' outbound' + (meta.outboundTruncated ? ' (truncated)' : '')
-        + (history.length ? ' (+' + history.length + ' earlier day-summar' + (history.length === 1 ? 'y' : 'ies') + ')' : ''));
+      if (meta.recordsUnavailable) {
+        parts.push('call records unavailable');   // CLR-2: only the raw data answered
+      } else {
+        parts.push(inboundUnknown ? 'inbound unavailable'
+          : calls.length + ' inbound' + (meta.truncated ? ' (truncated)' : ''));   // F34
+        parts.push(outCalls.length + ' outbound' + (meta.outboundTruncated ? ' (truncated)' : '')
+          + (history.length ? ' (+' + history.length + ' earlier day-summar' + (history.length === 1 ? 'y' : 'ies') + ')' : ''));
+      }
+      if (rawCalls.length) parts.push(rawCalls.length + ' from the raw call data');   // CLR-2
       title.textContent = parts.join(' · ')
         + (calls.length && calls[0].insurer ? ' · ' + calls[0].insurer : '');
     }
@@ -1794,9 +1922,24 @@
       const kb = (b.callDate || '') + ' ' + (b.callStart || '');
       return ka < kb ? 1 : (ka > kb ? -1 : 0);
     });
-    let html = merged.length ? clGroupByDayHtml_(merged) : '';
-    if (inboundUnknown) html += '<div class="ds-note">' + escapeHtml(inboundUnknownNote) + '</div>';   // F34
-    if (meta.outboundAvailable === false) {
+    // CLR-1: the newest contact, named as what it is -- the last one ON RECORD --
+    // above the note on how far the records reach.
+    const lastC = clLastContact_(calls, outCalls, rawCalls, history);
+    let html = '<div class="cl-coverage ' + (cover.warn ? 'ds-note is-warn' : 'is-quiet') + '" role="' + (cover.warn ? 'alert' : 'note') + '">'
+      + '<div>'
+      + (lastC ? '<div class="cl-last-contact"><strong>Last contact on record:</strong> ' + escapeHtml(clDayLabel_(lastC.date))
+        + ' (' + (lastC.dir === 'out' ? 'outbound' : 'inbound') + ')'
+        + (cover.warn ? ' — the records are not complete, see below' : '') + '</div>' : '')
+      + cover.lines.map(function (l) { return '<div class="cl-coverage-line">' + escapeHtml(l) + '</div>'; }).join('')
+      + '</div></div>';
+    if (rawCalls.length) html += clRawHtml_(rawCalls);
+    if (merged.length) html += clGroupByDayHtml_(merged);
+    const recordsGone = !!meta.recordsUnavailable;   // one note covers both tables
+    if (inboundUnknown && !recordsGone) html += '<div class="ds-note">' + escapeHtml(inboundUnknownNote) + '</div>';   // F34
+    if (meta.outboundAvailable === false && !recordsGone && meta.fallbackSource === 'sheet') {
+      html += '<div class="ds-note">Outbound calls could not be read (Neon is unreachable and the Outbound Calls tab is missing), '
+        + 'so this is not the full history of calls to this number.</div>';
+    } else if (meta.outboundAvailable === false && !recordsGone) {
       html += '<div class="ds-note">Per-call outbound capture isn’t live yet '
         + '(deploy cdr-import and run <code>backfillOutboundCalls</code>) — showing inbound calls'
         + (history.length ? ' plus day-level outbound summaries' : '') + '.</div>';

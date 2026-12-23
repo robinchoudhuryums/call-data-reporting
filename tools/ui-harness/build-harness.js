@@ -377,6 +377,42 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       st.reviewed.unshift({ date: req.date, agent: req.agent, addedBy: 'admin@ums.com', addedAt: '2026-11-16T00:00:00Z' });
       return st;
     },
+    // CLR-1 / CLR-2: Caller Lookup. Three replies the driver picks with
+    // window.__CL_CASE__: the owner's case (Neon unreachable, tab copies frozen
+    // weeks back, two calls found in the raw call data), current records, and
+    // nothing found while the records are behind. No reply carries a number.
+    getCallerLookup: function (req) {
+      var from = (req && req.from) || '2026-07-01', to = (req && req.to) || '2026-08-19';
+      var kind = window.__CL_CASE__ || 'degraded';
+      var meta = { from: from, to: to, available: true, configured: true, matches: 0, truncated: false,
+        inboundAvailable: true, outboundAvailable: true, outboundMatches: 0, historyAvailable: true,
+        dataThrough: '2026-08-19', generatedAt: '2026-08-20T12:00:00Z' };
+      if (kind === 'current') {
+        meta.recordsThrough = { inbound: '2026-08-19', outbound: '2026-08-19' };
+        meta.recordsBehind = null;
+        meta.raw = { available: true, dates: [], unreached: [], reason: '' };
+        meta.matches = 1;
+        return { meta: meta, rawCalls: [], outboundCalls: [], outboundHistory: [],
+          calls: [{ callDate: '2026-08-18', callStart: '07:10:00', callId: 'c1', disposition: 'answered', entryQueue: 'A_Q_CSR',
+            finalQueue: 'A_Q_CSR', firstAgent: 'Anna Agent', waitSeconds: 20, holdSeconds: 0, journey: null }] };
+      }
+      meta.recordsThrough = { inbound: '2026-07-28', outbound: '2026-07-30' };
+      meta.recordsBehind = { from: '2026-07-29', to: '2026-08-19' };
+      if (kind === 'empty') {
+        meta.raw = { available: false, dates: [], unreached: [], reason: 'not-configured' };
+        return { meta: meta, calls: [], outboundCalls: [], outboundHistory: [], rawCalls: [] };
+      }
+      meta.fallbackSource = 'sheet'; meta.fallbackThrough = '2026-07-28'; meta.historyAvailable = false;
+      meta.raw = { available: true, dates: ['2026-08-10', '2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14',
+        '2026-08-17', '2026-08-18', '2026-08-19'], unreached: [], reason: '' };
+      meta.matches = 1;
+      return { meta: meta, outboundCalls: [], outboundHistory: [],
+        calls: [{ callDate: '2026-07-27', callStart: '08:05:00', callId: 'c0', disposition: 'answered', entryQueue: 'A_Q_CSR',
+          finalQueue: 'A_Q_CSR', firstAgent: 'Anna Agent', waitSeconds: 12, holdSeconds: 0, journey: null }],
+        rawCalls: [
+          { callDate: '2026-08-18', callStart: '09:30:00', dir: 'out', answered: true, talkSeconds: 185, people: ['Bob Agent'], legs: 1 },
+          { callDate: '2026-08-17', callStart: '07:45:10', dir: 'in', answered: false, talkSeconds: 0, people: [], legs: 1 }] };
+    },
     // P11: the callback worklist. The list is the REAL getCallbackWorklist
     // payload (no number in it); a lookup answers one call at a time: the
     // pending caller's number, "could not be confirmed" for the missed one,

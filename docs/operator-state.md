@@ -2257,6 +2257,18 @@ When something looks wrong, before assuming a code bug, check:
     is created in the Neon console by hand (the outbound writer auto-creates its
     own hash index; the inbound writer does not). Without it every lookup is a
     sequential scan -- slow, not wrong.
+    **How to read a result (CLR-1 / CLR-2, 2026-12-23).** Every result opens
+    with how far the call records reach. A plain grey line ("Call records on
+    file through <date>") means they are current. A warning box means the
+    list may be short: Neon was unreachable and the tab copies answered
+    (they stop where Neon stopped), or recent days are not in the records
+    yet. For those days the lookup searches the raw `Call_Legs` tabs and
+    lists what it finds first, under "From the raw call data" -- date, time,
+    direction, who, talk time; no call path. That search needs
+    **`CDR_IMPORT_SS_ID`** on the dashboard project (#95); without it the
+    warning says the raw data could not be searched. A day with no raw tab
+    held (older than the retention window, #43) cannot be checked from the
+    dashboard at all, and the warning counts those days.
 55. **The `DO NOT EDIT!` insurance reference block (cols X-AG) has exactly one
     reader, and it is fixed-column.** `cdr-report/insuranceNumbers.js::readInsuranceNumberRows_`
     reads `INSURANCE_BLOCK_START_COL`=24 .. `INSURANCE_BLOCK_END_COL`=33 and feeds
@@ -4787,7 +4799,8 @@ When something looks wrong, before assuming a code bug, check:
     `CALLBACK_NUMBERS_MANAGERS`, the `Callback Number Log` sheet,
     `probeCallbackNumberLookup`.** (`CDR_IMPORT_SS_ID` is also what the Health
     page's two `Call_Legs` retention rows read the tabs through -- #43,
-    BRS-8 -- so set it even if the worklist is not in use.) The callers who hung up in a queue over the
+    BRS-8 -- so set it even if the worklist is not in use; Caller Lookup
+    reads the same tabs for days the call records lack, #54, CLR-2.) The callers who hung up in a queue over the
     last 14 days and have NOT been called back (late call-backs and callers
     who got through later are left out), pending ones first by days left,
     then the missed ones newest first. It is the ONE page in the dashboard

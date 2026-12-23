@@ -4805,6 +4805,12 @@
     font-size: 12px;
   }
   .cl-history-row:last-child { border-bottom: none; }
+  /* CLR-1: how far the call records reach. Quiet when they are current; the
+     shared .ds-note (warn edge) when the list may be short of the truth. */
+  .cl-coverage.is-quiet { margin: 6px 0 12px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+  .cl-coverage .cl-last-contact { color: var(--ink); }
+  .cl-coverage.is-warn .cl-coverage-line { color: var(--ink); }
+  .cl-raw-row .cl-chip { flex: none; }
   .cl-history-date { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--ink); font-weight: 600; }
   .cl-history-agent { color: var(--ink); }
   .cl-history-facts { color: var(--muted); margin-left: auto; }

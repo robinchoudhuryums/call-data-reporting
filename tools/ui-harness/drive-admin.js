@@ -188,7 +188,59 @@ const MODALS = [
   // been reporting `{ found: false }` for this modal ever since -- invisibly,
   // because that driver never asserts. Read selectors off the router.
   { name: 'System Health',  btn: '#system-health-btn',   sel: '#health-modal',         adminMenu: true },
-  { name: 'Caller Lookup',  btn: '#caller-lookup-btn',   sel: '#caller-lookup-modal',  adminMenu: false },
+  // CLR-1 / CLR-2 (owner report 2026-12-23): the lookup used to show a list
+  // drawn from frozen tab copies as the caller's whole history. The rendered
+  // page must say how far the records reach, name the newest entry as the last
+  // contact ON RECORD, and list calls found only in the raw call data first.
+  { name: 'Caller Lookup',  btn: '#caller-lookup-btn',   sel: '#caller-lookup-modal',  adminMenu: false,
+    probe: async function (page, record) {
+      const run = async function (kind) {
+        await page.evaluate((k) => { window.__CL_CASE__ = k; }, kind);
+        await page.fill('#cl-phone', '(214) 555-0123');
+        await page.fill('#cl-from', '2026-07-01'); await page.fill('#cl-to', '2026-08-19');
+        await page.click('#cl-lookup-btn'); await page.waitForTimeout(450);
+        return page.evaluate(() => {
+          const vis = (id) => { const e = document.getElementById(id); return !!e && e.style.display !== 'none'; };
+          const cov = document.querySelector('#cl-call-list .cl-coverage');
+          const list = document.getElementById('cl-call-list');
+          const kids = list ? Array.from(list.children).map((e) => e.className) : [];
+          return { results: vis('cl-results'), empty: vis('cl-empty'),
+            title: (document.getElementById('cl-results-title') || {}).textContent || '',
+            cov: cov ? cov.textContent.replace(/\s+/g, ' ').trim() : '', covRole: cov ? cov.getAttribute('role') : '',
+            covWarn: !!cov && cov.classList.contains('ds-note'),
+            rawRows: Array.from(document.querySelectorAll('#cl-call-list .cl-raw-row')).map((r) => r.textContent.replace(/\s+/g, ' ').trim()),
+            rawFirst: kids.findIndex((c) => /cl-raw/.test(c)), recFirst: kids.findIndex((c) => /cl-day/.test(c) && !/cl-raw/.test(c)),
+            emptyTitle: (document.querySelector('#cl-empty .empty-state-title') || {}).textContent || '',
+            emptyHint: (document.getElementById('cl-empty-hint') || {}).textContent || '',
+            digits: /5550123|555-0123/.test((document.getElementById('cl-results') || {}).textContent || '') };
+        });
+      };
+      const d = await run('degraded');
+      record('CLR-1: a list drawn from the frozen tab copies says so, with how far the records reach',
+        d.results && d.covWarn && d.covRole === 'alert'
+          && /Neon is unreachable, so this list comes from the Inbound Calls \/ Outbound Calls tab copies, which run through 2026-07-28/.test(d.cov)
+          && /Call records on file: inbound through 2026-07-28, outbound through 2026-07-30\./.test(d.cov)
+          && /2026-07-29 to 2026-08-19 are not in the call records yet/.test(d.cov), d.cov);
+      record('CLR-1: the newest entry is named the last contact ON RECORD -- and it is the raw-data call, not the weeks-old record',
+        /Last contact on record: Tue · Aug 18, 2026 \(outbound\) — the records are not complete/.test(d.cov), d.cov);
+      record('CLR-2: calls found only in the raw call data are listed first, labelled, with no number',
+        d.rawRows.length === 2 && /Outbound/.test(d.rawRows[0]) && /Bob Agent/.test(d.rawRows[0]) && /answered · 0:03:05 talk/.test(d.rawRows[0])
+          && /Inbound/.test(d.rawRows[1]) && /not answered/.test(d.rawRows[1]) && /\(no one named\)/.test(d.rawRows[1])
+          && d.rawFirst !== -1 && d.rawFirst < d.recFirst && /2 from the raw call data/.test(d.title) && !d.digits,
+        JSON.stringify({ rows: d.rawRows, title: d.title, order: [d.rawFirst, d.recFirst] }));
+      const c = await run('current');
+      record('CLR-1: current records carry one quiet line and no warning',
+        c.results && !c.covWarn && c.covRole === 'note' && /Last contact on record: /.test(c.cov) && !/not complete/.test(c.cov)
+          && /Call records on file through 2026-08-19\.$/.test(c.cov) && c.rawRows.length === 0, c.cov);
+      const e = await run('empty');
+      record('CLR-1: "no calls found" says what could not be searched',
+        e.empty && !e.results && e.emptyTitle === 'No calls found in what could be searched'
+          && /2026-07-29 to 2026-08-19 are not in the call records yet/.test(e.emptyHint)
+          && /The raw call data could not be searched: the dashboard has no CDR_IMPORT_SS_ID property/.test(e.emptyHint), e.emptyHint);
+      const c2 = await run('current');
+      record('CLR-1: an empty warning does not outlive its lookup', c2.results && !c2.empty && !c2.covWarn, c2.cov);
+      await page.evaluate(() => { window.__CL_CASE__ = ''; });
+    } },
   // F1 (broad-scan 2026-09-09): the coaching worklist. It was the one admin
   // route in the router table with no rendered coverage -- thorough server
   // pins, and no assertion that the modal had ever OPENED, which is the

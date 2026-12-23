@@ -3048,7 +3048,9 @@
           The number is normalized and HMAC-hashed before querying &mdash; it
           is never stored, logged, or sent anywhere raw. Calls captured since
           the journey extension show the full leg-by-leg path; older rows
-          show a summary.
+          show a summary. Every result says how far the call records reach;
+          for recent days they do not hold yet, the raw call data is searched
+          instead and those calls are listed first.
         </div>
         <div id="cl-error" role="status" class="status status-error" style="display:none;"></div>
         <div id="cl-status" role="status" class="status" style="display:none;"></div>
@@ -3062,7 +3064,7 @@
         <div id="cl-unavailable" class="empty-state" style="display:none;">
           <div class="empty-state-icon" aria-hidden="true">&#128246;</div>
           <div class="empty-state-title">Call data unavailable</div>
-          <div class="empty-state-hint">Couldn&rsquo;t read the call tables from Neon. Confirm the dashboard&rsquo;s <code>NEON_*</code> Script Properties are set and Neon is reachable.</div>
+          <div class="empty-state-hint">Couldn&rsquo;t read the call records: Neon is unreachable, there is no tab copy of them, and the raw call data could not be searched either. Confirm the dashboard&rsquo;s <code>NEON_*</code> Script Properties are set and Neon is reachable; setting <code>CDR_IMPORT_SS_ID</code> lets the lookup search the raw call data for recent days meanwhile.</div>
         </div>
         <div id="cl-empty" class="empty-state" style="display:none;">
           <div class="empty-state-icon" aria-hidden="true">&#128269;</div>

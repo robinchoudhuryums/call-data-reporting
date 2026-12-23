@@ -369,9 +369,9 @@ test('F34: a missing Inbound tab says inbound is UNAVAILABLE, never "no inbound 
     'department-dashboard', 'script-10-escalations.html'), 'utf8');
   const render = cl.slice(cl.indexOf('function clRenderResults_('), cl.indexOf('function clHistoryHtml_('));
   assert.match(render, /const inboundUnknown = meta\.inboundAvailable === false;/);
-  assert.match(render, /hint\.textContent = inboundUnknown\s*\? 'No outbound calls to this number/);
+  assert.match(render, /: inboundUnknown\s*\? 'No outbound calls to this number/);
   assert.match(render, /parts\.push\(inboundUnknown \? 'inbound unavailable'/);
-  assert.match(render, /if \(inboundUnknown\) html \+= '<div class="ds-note">' \+ escapeHtml\(inboundUnknownNote\)/);
+  assert.match(render, /if \(inboundUnknown && !recordsGone\) html \+= '<div class="ds-note">' \+ escapeHtml\(inboundUnknownNote\)/);
 });
 
 test('caller lookup fallback: no export tabs at all stays honestly unavailable', function () {
@@ -431,3 +431,369 @@ test('G4: the lookup names the journey horizon when its window reaches before it
   const client = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-10-escalations.html'), 'utf8');
   assert.match(client, /if \(meta\.journeyHeldFrom\) \{\s*html \+= '<div class="ds-note cl-journey-horizon">Call paths are kept for a limited time: calls before '/);
 });
+
+// ── CLR-1 / CLR-2 (owner report 2026-12-23) ─────────────────────────────────
+// With Neon over its quota the lookup answered from tab copies that had
+// frozen weeks earlier, and showed that as the caller's whole history: the
+// last contact read "weeks ago" for a number called two days before. Two
+// rules are pinned here:
+//   CLR-1  every result says how far the call records reach, and that the
+//          newest entry is the last contact ON RECORD;
+//   CLR-2  a date with a raw Call_Legs tab and no per-call row is searched in
+//          the raw tab -- without ever returning a number, a caller's name or
+//          a call id, and without repeating a call the records already list.
+const fs2 = require('fs');
+const path2 = require('path');
+const DASH_DIR = path2.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
+const NUM = '2145550123';
+const plainCl = function (v) { return JSON.parse(JSON.stringify(v)); };
+
+function clientFn(name) {
+  const text = fs2.readFileSync(path2.join(DASH_DIR, 'script-10-escalations.html'), 'utf8');
+  const start = text.indexOf('function ' + name + '(');
+  assert.notEqual(start, -1, name + ' is missing');
+  const open = text.indexOf('{', start);
+  let depth = 0, end = -1;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}') { depth--; if (depth === 0) { end = i + 1; break; } }
+  }
+  // eslint-disable-next-line no-new-func
+  return new Function('return (' + text.slice(start, end) + ');')();
+}
+
+// One raw leg, 26 columns wide (cdr-import's IC_COL positions).
+function rawLeg(o) {
+  const r = new Array(26).fill('');
+  r[0] = o.id; r[2] = o.start || ''; r[5] = o.dir || ''; r[6] = o.talk || '0:00:00';
+  r[8] = o.caller || ''; r[9] = o.callerName || ''; r[10] = o.callee || ''; r[11] = o.calleeName || '';
+  r[14] = o.parent || 'N/A'; r[25] = o.answered ? 'Answered' : '';
+  return r;
+}
+const RAW_HDR = new Array(26).fill('hdr');
+
+// A Neon connection that answers the three sections and the coverage read.
+function covConn(o) {
+  o = o || {};
+  const log = [];
+  return {
+    log: log,
+    prepareStatement: function (sql) {
+      const binds = [];
+      const isCov = /SELECT \(SELECT max\(call_date\)::text FROM (inbound_calls|outbound_calls)\)/.exec(sql);
+      return {
+        setString: function (i, v) { binds[i - 1] = v; },
+        setQueryTimeout: function () {},
+        executeQuery: function () {
+          let used = false;
+          let cols;
+          if (isCov) {
+            log.push('coverage ' + isCov[1] + ' ' + binds.join('..'));
+            if (o.covThrows) throw new Error('canceling statement due to statement timeout');
+            const k = isCov[1] === 'inbound_calls' ? 'in' : 'out';
+            cols = { m: o[k + 'Through'] === undefined ? null : o[k + 'Through'], j: JSON.stringify(o[k + 'Dates'] || []) };
+          } else if (/MIN\(call_date\)/.test(sql)) cols = { s: o.captureStart || null };
+          else if (/FROM inbound_calls c/.test(sql)) cols = { j: JSON.stringify(o.inbound || []) };
+          else if (/FROM outbound_calls o/.test(sql)) cols = { j: JSON.stringify(o.outbound || []) };
+          else cols = { j: '[]' };
+          return { next: function () { if (used) return false; used = true; return true; },
+                   getString: function (c) { return cols[c]; }, close: function () {} };
+        },
+        close: function () {},
+      };
+    },
+    close: function () {},
+  };
+}
+
+function clWorld(o) {
+  o = o || {};
+  clInstallFallback({ conn: o.conn || null, noIb: o.noIb, noOb: o.noOb, ibRows: o.ibRows, obRows: o.obRows });
+  dash.ctx.sheetScanDqeDateBounds_ = function () { return { min: '2025-01-01', max: o.dataThrough || '2026-08-31', rows: 9 }; };
+  const reads = [];
+  if (o.tabs) {
+    const sheets = {};
+    Object.keys(o.tabs).forEach(function (iso) { sheets['Call_Legs_' + iso] = [RAW_HDR].concat(o.tabs[iso]); });
+    sheets.Notes = [['x']];
+    const ss = makeFakeSpreadsheet({ sheets: sheets });
+    ss.getSheets().forEach(function (sh) {
+      const real = sh.getRange;
+      sh.getRange = function (r, c, nr, nc) { reads.push(sh.getName() + ':' + c + '+' + nc); return real.apply(sh, arguments); };
+    });
+    dash.ctx.cbwOpenImport_ = function () { return ss; };
+  } else {
+    dash.ctx.cbwOpenImport_ = function () { return null; };
+  }
+  return { reads: reads };
+}
+const lookup = function (from, to) { return plainCl(dash.call('getCallerLookup', { phone: NUM, from: from, to: to })); };
+
+test('CLR-1: the coverage rule -- records are behind when they stop before the newest imported day, capped at the range asked for', function () {
+  const m = function (cov, to, data, avail) { return plainCl(dash.call('clCoverageMeta_', cov, to, data, avail || {})); };
+  let r = m({ inboundThrough: '2026-08-31', outboundThrough: '2026-08-31' }, '2026-08-31', '2026-08-31');
+  assert.deepEqual(r.recordsThrough, { inbound: '2026-08-31', outbound: '2026-08-31' });
+  assert.equal(r.recordsBehind, null, 'current');
+  r = m({ inboundThrough: '2026-08-10', outboundThrough: '2026-08-12' }, '2026-08-31', '2026-08-28');
+  assert.deepEqual(r.recordsBehind, { from: '2026-08-11', to: '2026-08-28' }, 'the EARLIER table sets the gap; it ends at the newest imported day');
+  r = m({ inboundThrough: '2026-08-10', outboundThrough: '2026-08-10' }, '2026-08-05', '2026-08-28');
+  assert.equal(r.recordsBehind, null, 'the range asked for ends before the records do: nothing is missing from it');
+  r = m({ inboundThrough: '2026-08-10', outboundThrough: '2026-08-10' }, '2026-08-20', '2026-08-28');
+  assert.deepEqual(r.recordsBehind, { from: '2026-08-11', to: '2026-08-20' }, 'capped at the range asked for');
+  r = m({ inboundThrough: null, outboundThrough: null }, '2026-08-20', '2026-08-28');
+  assert.deepEqual(r.recordsBehind, { from: null, to: '2026-08-20' }, 'no record at all');
+  // A table that is unavailable has its own note; it is not also read as "behind".
+  r = m({ inboundThrough: '2026-08-28', outboundThrough: null }, '2026-08-28', '2026-08-28', { outbound: false });
+  assert.equal(r.recordsBehind, null);
+  assert.equal(dash.call('clIsoShift_', '2026-12-31', 1), '2027-01-01');
+});
+
+test('CLR-1: a live lookup says how far the records reach -- and that they are behind when Neon stopped receiving days', function () {
+  const conn = covConn({ inbound: [{ call_date: '2026-08-10', call_id: 'i1', disposition: 'answered', call_start: '07:00:00' }],
+    inThrough: '2026-08-10', outThrough: '2026-08-10' });
+  clWorld({ conn: conn, dataThrough: '2026-08-28' });
+  const res = lookup('2026-08-01', '2026-08-31');
+  assert.equal(res.calls.length, 1);
+  assert.equal(res.meta.fallbackSource, undefined, 'Neon answered: this is not the fallback');
+  assert.deepEqual(res.meta.recordsThrough, { inbound: '2026-08-10', outbound: '2026-08-10' });
+  assert.deepEqual(res.meta.recordsBehind, { from: '2026-08-11', to: '2026-08-28' },
+    'the reply no longer reads as the whole history');
+  assert.equal(res.meta.dataThrough, '2026-08-28');
+  assert.deepEqual(Object.keys(res).sort(), ['calls', 'meta', 'outboundCalls', 'outboundHistory', 'rawCalls']);
+
+  clWorld({ conn: covConn({ inThrough: '2026-08-28', outThrough: '2026-08-28' }), dataThrough: '2026-08-28' });
+  assert.equal(lookup('2026-08-01', '2026-08-31').meta.recordsBehind, null, 'current records carry no warning');
+
+  // The coverage read failing is "unknown", never "nothing on file": no raw search, and the gap is still said.
+  const w = clWorld({ conn: covConn({ covThrows: true }), dataThrough: '2026-08-28', tabs: { '2026-08-27': [] } });
+  const unk = lookup('2026-08-01', '2026-08-31');
+  assert.deepEqual(unk.meta.recordsThrough, { inbound: null, outbound: null });
+  assert.deepEqual(unk.meta.raw.dates, [], 'coverage unknown: the raw tab is not searched, so nothing can be listed twice');
+  assert.deepEqual(w.reads, []);
+});
+
+test('CLR-1: the sheet fallback reports the tab copies\' own reach', function () {
+  const hash = dash.call('callerLookupHashPhone_', '+1' + NUM, 'test-secret');
+  const ib = new Array(22).fill(''); ib[0] = '2026-08-05'; ib[1] = 'i1'; ib[3] = hash; ib[5] = 'answered';
+  const ob = new Array(12).fill(''); ob[0] = '2026-08-07'; ob[1] = 'o1'; ob[2] = hash; ob[3] = 'Ann'; ob[6] = 'TRUE'; ob[10] = '09:00:00';
+  clWorld({ ibRows: [ib], obRows: [ob], dataThrough: '2026-08-28' });
+  const res = lookup('2026-08-01', '2026-08-31');
+  assert.equal(res.meta.fallbackSource, 'sheet');
+  assert.equal(res.meta.fallbackThrough, '2026-08-05');
+  assert.deepEqual(res.meta.recordsThrough, { inbound: '2026-08-05', outbound: '2026-08-07' });
+  assert.deepEqual(res.meta.recordsBehind, { from: '2026-08-06', to: '2026-08-28' });
+  assert.equal(res.meta.raw.reason, 'not-configured', 'no CDR_IMPORT_SS_ID: said, not silent');
+});
+
+test('CLR-2: the raw reading of a tab -- direction from the first leg that names the number, answered only with talk, staff names only', function () {
+  const forms = dash.call('clRawDigitForms_', NUM);
+  assert.deepEqual(Object.keys(plainCl(forms)).sort(), ['1' + NUM, NUM].sort());
+  assert.deepEqual(Object.keys(plainCl(dash.call('clRawDigitForms_', '1' + NUM))).sort(), ['1' + NUM, NUM].sort());
+  const P = '+1' + NUM;
+  const rows = [
+    // A: inbound, through a queue (answered, zero talk -- not a person), then answered by an agent.
+    rawLeg({ id: 'A', start: '08/20/2026 7:00:00', dir: 'Incoming', caller: P, callerName: 'PATIENT NAME', callee: 'CallQueue (103)', calleeName: 'A_Q_CSR', answered: true }),
+    rawLeg({ id: 'A2', parent: 'A', start: '08/20/2026 7:00:30', dir: 'Incoming', caller: P, callerName: 'PATIENT NAME', callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:03:10' }),
+    // B: inbound, nobody picked up.
+    rawLeg({ id: 'B', start: '08/20/2026 9:15:00', dir: 'Incoming', caller: P, callee: 'CallQueue (103)', calleeName: 'A_Q_CSR', answered: true }),
+    // C: an agent dialled the number and it was answered.
+    rawLeg({ id: 'C', start: '08/20/2026 10:00:00', dir: 'Outgoing', caller: '202', callerName: 'Bob Agent', callee: P, calleeName: 'PATIENT NAME', answered: true, talk: '0:01:05' }),
+    // D: placed, then handed to a colleague -- the later legs show the number as the CALLER.
+    rawLeg({ id: 'D', start: '08/20/2026 11:00:00', dir: 'Outgoing', caller: '202', callerName: 'Bob Agent', callee: P, answered: true, talk: '0:00:40' }),
+    rawLeg({ id: 'D2', parent: 'D', start: '08/20/2026 11:01:00', dir: 'Incoming', caller: P, callee: '203', calleeName: 'Cal Agent', answered: true, talk: '0:02:00' }),
+    // E: someone else's call entirely.
+    rawLeg({ id: 'E', start: '08/20/2026 12:00:00', dir: 'Incoming', caller: '+19995550000', callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' }),
+    // F: a recording leg 8x8 marks Incoming is not a caller (NX-2).
+    rawLeg({ id: 'F', start: '08/20/2026 13:00:00', dir: 'Incoming', caller: P, callee: 'CallRecording 8x8', answered: true, talk: '0:05:00' }),
+    // G: an Internal leg that merely mentions the number is neither direction.
+    rawLeg({ id: 'G', start: '08/20/2026 14:00:00', dir: 'Internal', caller: '201', callee: P }),
+  ];
+  const both = function () { return { inbound: true, outbound: true }; };
+  const all = plainCl(dash.call('clRawCallsFromGrid_', rows, forms, '2026-08-20', both));
+  assert.deepEqual(all.map(function (c) { return [c.callStart, c.dir, c.answered, c.talkSeconds, c.people.join('+'), c.legs]; }), [
+    ['07:00:00', 'in', true, 190, 'Anna Agent', 2],
+    ['09:15:00', 'in', false, 0, '', 1],
+    ['10:00:00', 'out', true, 65, 'Bob Agent', 1],
+    ['11:00:00', 'out', true, 120, 'Cal Agent+Bob Agent', 2],
+  ], 'a queue\'s zero-talk "Answered" is not a pick-up; a placed-and-handed-over call is still a call TO the number');
+  // Only the direction the records lack is read.
+  assert.deepEqual(plainCl(dash.call('clRawCallsFromGrid_', rows, forms, '2026-08-20', function () { return { inbound: true, outbound: false }; })).map(function (c) { return c.dir; }), ['in', 'in']);
+  assert.deepEqual(plainCl(dash.call('clRawCallsFromGrid_', rows, forms, '2026-08-20', function () { return { inbound: false, outbound: true }; })).map(function (c) { return c.dir; }), ['out', 'out']);
+  assert.deepEqual(plainCl(dash.call('clRawCallsFromGrid_', rows, forms, '2026-08-20', function () { return null; })), [], 'not known which records exist: nothing is listed');
+  // A call is judged and labelled by the day it HAPPENED, not the tab it sits in.
+  const stray = [rawLeg({ id: 'S', start: '08/19/2026 14:50:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' }),
+                 rawLeg({ id: 'T', start: '08/20/2026 7:00:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' }),
+                 rawLeg({ id: 'U', start: 'unreadable', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' })];
+  const asked = [];
+  const byDay = plainCl(dash.call('clRawCallsFromGrid_', stray, forms, '2026-08-20', function (iso) { asked.push(iso); return iso === '2026-08-19' ? { inbound: false, outbound: false } : { inbound: true, outbound: true }; }));
+  assert.deepEqual(asked, ['2026-08-19', '2026-08-20', '2026-08-20'], 'a leg with no readable start falls back to the tab\'s date');
+  assert.deepEqual(byDay.map(function (c) { return [c.callDate, c.callStart]; }), [['2026-08-20', null], ['2026-08-20', '07:00:00']],
+    'the 08-19 call is already a record, so it is not read from the 08-20 tab');
+  assert.equal(dash.call('clRawDate_', '8/5/2026 7:05:09'), '2026-08-05');
+  assert.equal(dash.call('clRawDate_', ''), null);
+  // Nothing in a raw call is a number, a caller's name or a call id.
+  const json = JSON.stringify(all);
+  assert.doesNotMatch(json, /\d{7,}/, 'no phone number');
+  assert.doesNotMatch(json, /PATIENT/, 'a name beside an outside number is the caller\'s own');
+  assert.deepEqual(Object.keys(all[0]).sort(), ['answered', 'callDate', 'callStart', 'dir', 'legs', 'people', 'talkSeconds']);
+  // The two cell parsers.
+  assert.equal(dash.call('clRawStart_', '8/5/2026 7:05:09'), '07:05:09');
+  assert.equal(dash.call('clRawStart_', 'nonsense'), null);
+  assert.deepEqual([dash.call('clRawSeconds_', '1:02:03'), dash.call('clRawSeconds_', '02:03'), dash.call('clRawSeconds_', ''), dash.call('clRawSeconds_', 'x:1')], [3723, 123, 0, 0]);
+});
+
+test('CLR-2: the raw column map and time reading are the capture\'s own (cdr-import IC_COL, icParseTs_)', function () {
+  const cap = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'inboundCalls.js'] });
+  const mine = plainCl(dash.ctx.CL_RAW_COL_), theirs = plainCl(cap.ctx.IC_COL);
+  Object.keys(mine).forEach(function (k) { assert.equal(mine[k], theirs[k], k + ' sits where the capture reads it'); });
+  assert.ok(dash.ctx.CL_RAW_WIDTH_ > Math.max.apply(null, Object.keys(mine).map(function (k) { return mine[k]; })));
+  ['8/5/2026 7:05:09', '12/31/2026 23:59:59', '1/1/2026 0:00:00'].forEach(function (cell) {
+    assert.equal(dash.call('clRawStart_', cell), cap.call('icIsoTime_', cap.call('icParseTs_', cell)), cell);
+    assert.equal(dash.call('clRawDate_', cell), cap.call('icIsoDate_', cap.call('icParseTs_', cell)), cell);
+  });
+});
+
+test('CLR-2: only a date with NO per-call row is searched, and a tab that does not name the number is read three columns wide', function () {
+  const P = '+1' + NUM;
+  const tabs = {
+    '2026-08-20': [rawLeg({ id: 'X', start: '08/20/2026 7:00:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' })],
+    '2026-08-21': [rawLeg({ id: 'Y', start: '08/21/2026 7:00:00', dir: 'Incoming', caller: '+19995550000', callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' })],
+    '2026-08-22': [rawLeg({ id: 'Z', start: '08/22/2026 8:00:00', dir: 'Outgoing', caller: '202', callerName: 'Bob Agent', callee: P, answered: true, talk: '0:00:30' }),
+                   rawLeg({ id: 'Z9', start: '08/22/2026 9:00:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:02:00' })],
+    '2026-08-23': [],
+    '2026-07-01': [rawLeg({ id: 'OLD', start: '07/01/2026 7:00:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' })],
+  };
+  // Neon holds 08-20 in both tables, 08-22 inbound only, nothing for 08-21 / 08-23.
+  const conn = covConn({ inThrough: '2026-08-22', outThrough: '2026-08-20',
+    inDates: ['2026-08-20', '2026-08-22'], outDates: ['2026-08-20'] });
+  const w = clWorld({ conn: conn, dataThrough: '2026-08-23', tabs: tabs });
+  const res = lookup('2026-08-15', '2026-08-31');
+  assert.deepEqual(conn.log, ['coverage inbound_calls 2026-08-20..2026-08-23', 'coverage outbound_calls 2026-08-20..2026-08-23'],
+    'one read per table, bounded to the held dates in the range');
+  assert.deepEqual(res.meta.raw, { available: true, dates: ['2026-08-21', '2026-08-22', '2026-08-23'], unreached: [], reason: '' });
+  assert.deepEqual(res.rawCalls.map(function (c) { return [c.callDate, c.dir, c.people.join('+')]; }), [['2026-08-22', 'out', 'Bob Agent']],
+    '08-22 has inbound records, so only its OUTBOUND call is read from the tab -- the 9:00 inbound call is already a record');
+  assert.equal(w.reads.filter(function (r) { return r.indexOf('Call_Legs_2026-08-20') === 0; }).length, 0, 'a covered date is not opened');
+  assert.equal(w.reads.filter(function (r) { return r.indexOf('Call_Legs_2026-07-01') === 0; }).length, 0, 'nor one outside the range');
+  assert.deepEqual(w.reads.filter(function (r) { return r.indexOf('Call_Legs_2026-08-21') === 0; }), ['Call_Legs_2026-08-21:9+3'],
+    'a tab with no leg naming the number costs three columns, not the grid');
+  assert.deepEqual(w.reads.filter(function (r) { return r.indexOf('Call_Legs_2026-08-22') === 0; }), ['Call_Legs_2026-08-22:9+3', 'Call_Legs_2026-08-22:1+26']);
+  assert.doesNotMatch(JSON.stringify(res), new RegExp(NUM), 'the number is never in the reply');
+  assert.deepEqual(res.meta.recordsBehind, { from: '2026-08-21', to: '2026-08-23' });
+});
+
+test('CLR-2: with no Neon and no tab copy the raw tabs still answer; out of time, the days not reached are named', function () {
+  const P = '+1' + NUM;
+  const tabs = {
+    '2026-08-20': [rawLeg({ id: 'X', start: '08/20/2026 7:00:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' })],
+    '2026-08-21': [rawLeg({ id: 'Y', start: '08/21/2026 7:00:00', dir: 'Outgoing', caller: '202', callerName: 'Bob Agent', callee: P })],
+  };
+  clWorld({ noIb: true, noOb: true, dataThrough: '2026-08-21', tabs: tabs });
+  let res = lookup('2026-08-15', '2026-08-31');
+  assert.equal(res.meta.available, true, 'not "unavailable": the raw data answered');
+  assert.equal(res.meta.recordsUnavailable, true);
+  assert.deepEqual([res.meta.inboundAvailable, res.meta.outboundAvailable], [false, false]);
+  assert.deepEqual(res.rawCalls.map(function (c) { return [c.callDate, c.dir, c.answered]; }), [['2026-08-21', 'out', false], ['2026-08-20', 'in', true]], 'newest first');
+  assert.deepEqual(res.meta.recordsThrough, { inbound: null, outbound: null });
+
+  // Out of time: nothing is guessed about a day that was not read.
+  clWorld({ noIb: true, noOb: true, dataThrough: '2026-08-21', tabs: tabs });
+  const budget = dash.ctx.CL_RAW_BUDGET_MS_;
+  dash.ctx.CL_RAW_BUDGET_MS_ = -1;
+  try { res = lookup('2026-08-15', '2026-08-31'); } finally { dash.ctx.CL_RAW_BUDGET_MS_ = budget; }
+  assert.deepEqual([res.meta.raw.dates, res.meta.raw.unreached], [[], ['2026-08-20', '2026-08-21']]);
+  assert.deepEqual(res.rawCalls, []);
+
+  // A raw tab that throws does not take the lookup down with it.
+  const hash = dash.call('callerLookupHashPhone_', P, 'test-secret');
+  const ib = new Array(22).fill(''); ib[0] = '2026-08-05'; ib[1] = 'i1'; ib[3] = hash; ib[5] = 'answered';
+  clWorld({ ibRows: [ib], noOb: true, dataThrough: '2026-08-21', tabs: tabs });
+  const ss = dash.ctx.cbwOpenImport_();
+  ss.getSheetByName = function () { throw new Error('Service Spreadsheets timed out'); };
+  res = lookup('2026-08-01', '2026-08-31');
+  assert.equal(res.calls.length, 1, 'the records found are still returned');
+  assert.deepEqual([res.meta.raw.available, res.meta.raw.reason], [false, 'failed']);
+});
+
+test('CLR-1: the screen\'s coverage note -- silent only when the records are current', function () {
+  const note = clientFn('clCoverageNote_');
+  const through = { inbound: '2026-08-28', outbound: '2026-08-28' };
+  let n = note({ recordsThrough: through, recordsBehind: null, raw: { available: true, dates: [], unreached: [] } }, 0);
+  assert.deepEqual([n.warn, n.lines], [false, ['Call records on file through 2026-08-28.']]);
+
+  // The owner's case: Neon unreachable, tab copies frozen weeks back, no raw access.
+  n = note({ fallbackSource: 'sheet', fallbackThrough: '2026-08-05', recordsThrough: { inbound: '2026-08-05', outbound: '2026-08-07' },
+    recordsBehind: { from: '2026-08-06', to: '2026-08-28' }, raw: { available: false, dates: [], unreached: [], reason: 'not-configured' } }, 0);
+  assert.equal(n.warn, true);
+  assert.match(n.lines[0], /^Neon is unreachable, so this list comes from the Inbound Calls \/ Outbound Calls tab copies, which run through 2026-08-05\. The copies are made from Neon/);
+  assert.equal(n.lines[1], 'Call records on file: inbound through 2026-08-05, outbound through 2026-08-07.');
+  assert.equal(n.lines[2], '2026-08-06 to 2026-08-28 are not in the call records yet, so a call on those days is missing from them.');
+  assert.match(n.lines[3], /^The raw call data could not be searched: the dashboard has no CDR_IMPORT_SS_ID property/);
+
+  // Behind, and the raw data covered part of the gap.
+  n = note({ recordsThrough: { inbound: '2026-08-20', outbound: '2026-08-20' }, recordsBehind: { from: '2026-08-21', to: '2026-08-27' },
+    raw: { available: true, dates: ['2026-08-24', '2026-08-25', '2026-08-26'], unreached: ['2026-08-27'] } }, 2);
+  assert.equal(n.warn, true);
+  assert.ok(n.lines.indexOf('The raw call data was searched for the 3 days the records lack (2026-08-24 to 2026-08-26): 2 calls found, listed first.') !== -1);
+  assert.ok(n.lines.indexOf('1 more day was not reached in time — look up a shorter range to cover it.') !== -1);
+  assert.ok(n.lines.indexOf('3 days in that span have no raw data held and cannot be checked here.') !== -1, '08-21, -22, -23: no tab');
+
+  n = note({ recordsThrough: { inbound: '2026-08-20', outbound: '2026-08-20' }, recordsBehind: { from: '2026-08-21', to: '2026-08-21' },
+    raw: { available: true, dates: ['2026-08-21'], unreached: [] } }, 0);
+  assert.deepEqual(n.lines.slice(1), ['2026-08-21 is not in the call records yet, so a call on that day is missing from them.',
+    'The raw call data was searched for the 1 day the records lack (2026-08-21): no call to or from this number on it.']);
+
+  n = note({ recordsThrough: { inbound: '2026-08-20', outbound: '2026-08-20' }, recordsBehind: { from: '2026-08-21', to: '2026-08-22' },
+    raw: { available: true, dates: [], unreached: [] } }, 0);
+  assert.equal(n.lines[2], 'No raw call data is held for those days, so they cannot be checked here.');
+
+  n = note({ recordsUnavailable: true, inboundAvailable: false, outboundAvailable: false, recordsThrough: { inbound: null, outbound: null },
+    recordsBehind: { from: null, to: '2026-08-28' }, raw: { available: true, dates: ['2026-08-27'], unreached: [] } }, 1);
+  assert.equal(n.lines[0], 'The call records could not be read at all: Neon is unreachable and there is no tab copy.');
+  assert.match(n.lines[1], /^Days up to 2026-08-28 are not in the call records yet/);
+
+  // One table unavailable: the other's reach is still stated.
+  n = note({ outboundAvailable: false, recordsThrough: { inbound: '2026-08-28', outbound: null }, recordsBehind: null }, 0);
+  assert.deepEqual(n.lines, ['Call records on file: inbound through 2026-08-28.']);
+  assert.deepEqual(note({}, 0), { warn: false, lines: [] }, 'an older server reply breaks nothing');
+});
+
+test('CLR-1: "last contact on record" is the newest entry across the records, the raw data and the day summaries', function () {
+  const last = clientFn('clLastContact_');
+  assert.equal(last([], [], [], []), null);
+  assert.deepEqual(last([{ callDate: '2026-08-05', callStart: '07:00:00' }], [{ callDate: '2026-08-07', callStart: '09:00:00' }], [], []),
+    { date: '2026-08-07', dir: 'out' });
+  assert.deepEqual(last([{ callDate: '2026-08-07', callStart: '10:00:00' }], [{ callDate: '2026-08-07', callStart: '09:00:00' }], [], []),
+    { date: '2026-08-07', dir: 'in' }, 'same day: the later call');
+  assert.deepEqual(last([{ callDate: '2026-08-05' }], [], [{ callDate: '2026-08-26', callStart: '08:00:00', dir: 'out' }], [{ callDate: '2026-08-01' }]),
+    { date: '2026-08-26', dir: 'out' }, 'a call found only in the raw data IS the last contact');
+
+  // The renderer uses both, above the list, and an empty result says what was searched.
+  const cl = fs2.readFileSync(path2.join(DASH_DIR, 'script-10-escalations.html'), 'utf8');
+  const render = cl.slice(cl.indexOf('function clRenderResults_('), cl.indexOf('function clHistoryHtml_('));
+  assert.match(render, /const cover = clCoverageNote_\(meta, rawCalls\.length\);/);
+  assert.match(render, /<strong>Last contact on record:<\/strong>/);
+  assert.match(render, /cover\.warn \? 'ds-note is-warn' : 'is-quiet'/);
+  assert.ok(render.indexOf('if (rawCalls.length) html += clRawHtml_(rawCalls);') < render.indexOf('if (merged.length) html += clGroupByDayHtml_(merged);'),
+    'the raw-data calls are the newest days: listed first');
+  assert.match(render, /\+ \(cover\.lines\.length \? ' ' \+ cover\.lines\.join\(' '\) : ''\);/, 'the empty state carries the note too');
+  assert.match(render, /cover\.warn \? 'No calls found in what could be searched' : 'No calls found'/);
+  // The raw section never prints a field a raw call does not carry.
+  const raw = cl.slice(cl.indexOf('function clRawHtml_('), cl.indexOf('function clRenderResults_('));
+  assert.doesNotMatch(raw, /callId|caller|dialIn|journey/);
+  assert.match(raw, /not yet in the call records/);
+});
+
+test('CLR-2: a missing tab copy lists no record of that direction, so the raw tabs are searched for it on every held day', function () {
+  const P = '+1' + NUM;
+  const hash = dash.call('callerLookupHashPhone_', P, 'test-secret');
+  const ob = new Array(12).fill(''); ob[0] = '2026-08-20'; ob[1] = 'o1'; ob[2] = hash; ob[3] = 'Bob Agent'; ob[6] = 'TRUE'; ob[10] = '10:00:00';
+  const tabs = { '2026-08-20': [
+    rawLeg({ id: 'I', start: '08/20/2026 7:00:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' }),
+    rawLeg({ id: 'O', start: '08/20/2026 10:00:00', dir: 'Outgoing', caller: '202', callerName: 'Bob Agent', callee: P, answered: true, talk: '0:00:30' })] };
+  clWorld({ noIb: true, obRows: [ob], dataThrough: '2026-08-20', tabs: tabs });
+  const res = lookup('2026-08-15', '2026-08-20');
+  assert.equal(res.meta.inboundAvailable, false);
+  assert.equal(res.outboundCalls.length, 1, 'the outbound call is a record');
+  assert.deepEqual(res.rawCalls.map(function (c) { return c.dir; }), ['in'], 'only the inbound call comes from the raw tab -- the outbound one is not listed twice');
+});
+

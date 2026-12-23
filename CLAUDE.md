@@ -2013,7 +2013,7 @@ items for anything it flags or doesn't cover.)
 51. `AGENT_EMAIL_DOMAINS` (optional) -- extra domains a TYPED agent address may use for an emailed Individual Report; prefer adding the agent to Access Control
 52. Sheet coverage check -- business days with ZERO rows in a dashboard-read sheet, the interior gap every other signal misses; needs no Neon, so it works mid-outage
 53. Script Properties past the settings page's 50-row cap -- set or clear one from a TEMPORARY editor-run function; the Health inventory is the complete read view
-54. Caller Lookup's one-time Neon index (`idx_inbound_calls_caller_hash`) -- create it in the Neon console; nothing auto-creates it
+54. Caller Lookup's one-time Neon index (`idx_inbound_calls_caller_hash`), and how to read a result: how far the records reach, and the raw-tab read for days they lack (CLR-1/2)
 55. The `DO NOT EDIT!` insurance block (cols X-AG) is read by ONE fixed-column reader -- moving it means two constants, a push and a re-sync
 56. Reprocessing historical dates -- Make a date whole for a date MISSING something (G1), Manual Export per date over the bulk path, the bulk run's own Neon copy (BM-1; `BULK_HOLD_NEON`), the zero-talk scan, the duplicate-merge repair; #106 runs the chain
 57. Neon storage cap -- the `CDR_PHONES_MIRROR` write gate, the weekly `NEON_RETENTION_ENABLED` prune, `NEON_STORAGE_CAP_MB`, and the one-time reclaim runbook
@@ -2063,9 +2063,9 @@ items for anything it flags or doesn't cover.)
 101. `probeDirectLineNumbers` (DLN-1, dashboard, read-only): why a person shows more than one direct-line number
 102. The monthly direct-line report import (DDR-1, cdr-import, CDR Tools -> Reports): one month's Direct Calls CSV -> outside calls per person into the owner's report tab
 103. `probeNeonQueryTimeout` (NTQ-1, dashboard, read-only): the largest `setQueryTimeout` the platform accepts, and which configured timeouts are over it
-104. A caller's own number stored as the dial-in (DID-5), on a call an employee placed and handed to a colleague: run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push -- reports hide such rows meanwhile, Health `dialin-party` counts them (CNH-1/2); the placer keeps the outbound call, the inbound record is marked internal (CNH-3/7)
+104. A caller's own number stored as the dial-in (DID-5), on a call an employee placed and handed to a colleague: run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push -- reports hide such rows meanwhile (CNH-1/2); the placer keeps the outbound call (CNH-3/7)
 105. The `History Status` tab (HST-1, cdr-import) + the Health `history-owed` row: per date what history holds, what it is owed and the next action; refreshed nightly by the prune (#43) or CDR Tools → Refresh History Status
-106. CDR Tools → Finish what is owed… (FWO-1, cdr-import): finishes an open bulk run, its archive, the Neon copy, the mirror queue and mirror gaps, then makes fixable dates whole -- unattended, one email; it stops on three failing dates in a row and never releases `BULK_HOLD_NEON`
+106. CDR Tools → Finish what is owed… (FWO-1, cdr-import): finishes an open bulk run, its archive, the Neon copy, the mirror queue and gaps, then makes fixable dates whole -- unattended, one email; stops on three failing dates in a row; never releases `BULK_HOLD_NEON`
 107. The `Run Ledger` tab (RLG-1): cdr-import and cdr-report record each one-time repair's APPLY run (#104, #72, #73, #90, the sheet repairs, every #106 session); Health `run-ledger` / `finish-owed` read it; + two read-only Diagnostics tools (HPR-1/2)
 
 ## Cycle Workflow Config
@@ -2270,6 +2270,7 @@ S75 | Outbound / direct reporting paused for managers: "under construction" in p
 S76 | History Status: one tab says what each date holds and is owed, and the Health row reads it (HST-1) | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
 S77 | Finish what is owed: one action takes a bulk correction to the end with nobody answering prompts (FWO-1) | Subsystem: CDR Import + Department Dashboard
 S78 | Run Ledger: a one-time repair's run is on record and the Health page reads it; the Neon copy warns on a damaged rebuild (RLG-1, NCK-1) | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
+S79 | Caller Lookup says how far its records reach, and reads the raw call data for the days they lack (CLR-1, CLR-2) | Subsystem: Department Dashboard
 
 ### Frozen Subsystems
 - DQE Report Legacy — manager-facing reports in `apps-script/dqe-report/`. Frozen because migration to Department Dashboard is complete: Individual Report, Performance Report, Compare Ranges, Missed Calls Report, and Low Answer Rate Alerts all live in the dashboard. Replacement: Department Dashboard. Awaiting decommission of the legacy spreadsheet. Unfreeze only if a bug is found in legacy that affects production decisions before the spreadsheet is retired.
