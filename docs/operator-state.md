@@ -5286,6 +5286,9 @@ When something looks wrong, before assuming a code bug, check:
     fails is noted (`BULK_FAILED_DATES`, shown as `bulk-failed`) and skipped.
     **Three failing dates in a row stop it with the queue open**: a cause
     that fails every date would otherwise delete each date's rows in turn.
+    The same rule stops a bulk run you click through by hand (FWO-6): the
+    alert names the last failed date and how many are left, and Resume Bulk
+    Processing goes on from there with the count starting again.
     (2) **Once, the dates a bulk run closed as failed**, while their
     `Call_Legs` tabs are still held -- the same force rebuild they were queued
     for. A date that fails again stays listed for you.

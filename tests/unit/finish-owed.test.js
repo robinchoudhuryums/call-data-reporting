@@ -143,13 +143,13 @@ test('FWO-1: the bulk run finishes with no UI at all -- a failing date is noted 
   assert.equal(h.state.lockHeld, false, 'lock released');
 });
 
-test('FWO-1: three failing dates in a row stop a headless run with the queue OPEN; the UI run keeps its old behaviour', function () {
+test('FWO-1 / FWO-6: three failing dates in a row stop the bulk run with the queue OPEN -- headless and by hand alike', function () {
   const bad = new Error('roster unreadable');
   const dates = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'];
   const results = { '2026-12-02': bad, '2026-12-03': 'PARTIAL | DQE rebuild failed', '2026-12-04': bad };
   let w = world({ tabs: dates, results: results });
   queue(dates);
-  const res = plain(h.call('bulkQueueRun_', { maxFailStreak: 3 }));
+  const res = plain(h.call('bulkQueueRun_', {}));
   assert.deepEqual([res.state, res.why, res.date, res.failStreak, res.remaining], ['stopped', 'streak', '2026-12-04', 3, 1]);
   assert.equal(w.imports.length, 4, 'the date after the third failure was NOT touched');
   assert.equal(h.state.props.bulkIndex, '4', 'the failed dates are behind the index: they are noted, not re-run');
@@ -159,36 +159,65 @@ test('FWO-1: three failing dates in a row stop a headless run with the queue OPE
   assert.equal(row.status, 'failure');
   assert.match(row.notes, /stopped after 3 failing dates in a row \(last: 2026-12-04\)/);
 
-  // The UI run: a person answers each throw, and no streak ever stops it.
+  // FWO-6: the UI run stops too. A person still answers each THROWN date, but a
+  // "not fully rebuilt" date asks nothing -- so before this the run went on
+  // through every date left, each with its rows deleted first.
   w = world({ tabs: dates, results: results, ui: function (title, msg, set) { return set === 'YES_NO' ? 'yes' : 'ok'; } });
   queue(dates);
-  h.call('processBulkQueue');
-  assert.equal(w.imports.length, 5, 'every date ran');
-  assert.equal(w.alerts.filter(function (a) { return a.set === 'YES_NO'; }).length, 2, 'one Continue? per thrown date');
+  let out = plain(h.call('processBulkQueue'));
+  assert.deepEqual([out.state, out.why], ['stopped', 'streak']);
+  assert.equal(w.imports.length, 4, 'the fifth date was not touched');
+  assert.equal(w.alerts.filter(function (a) { return a.set === 'YES_NO'; }).length, 2, 'one Continue? per thrown date, as before');
+  const stop = w.alerts[w.alerts.length - 1];
+  assert.equal(stop.title, '⛔ Stopped');
+  assert.match(stop.msg, /3 dates in a row failed \(last: 2026-12-04\), and 1 date\(s\) are left in the queue/);
+  assert.match(stop.msg, /click 'Resume Bulk Processing' to go on with the 1 date\(s\) left/);
+  assert.equal(h.state.props.bulkFailStreak, '0', 'going on is the person\'s decision: the count starts again');
+  // Resume: the last date runs and the run closes, reporting all three failures.
+  out = plain(h.call('processBulkQueue'));
+  assert.equal(out.state, 'complete');
+  assert.equal(w.imports.length, 5);
   assert.match(w.alerts[w.alerts.length - 1].title, /Bulk finished — 3 date\(s\) FAILED/);
+  assert.equal(h.state.props.bulkFailStreak, undefined, 'the count leaves with the queue');
+
+  // A caller can still switch the rule off (0 = never).
+  w = world({ tabs: dates, results: results });
+  queue(dates);
+  assert.equal(plain(h.call('bulkQueueRun_', { maxFailStreak: 0 })).state, 'complete');
+  assert.equal(w.imports.length, 5);
 });
 
-test('FWO-1: the streak counts in a row -- a rebuilt date resets it, a missing tab does not, and it carries across pauses', function () {
+test('FWO-1: the streak counts in a row -- a rebuilt date resets it, a missing tab does not, and it is queue state across pauses', function () {
   const bad = new Error('x');
   const dates = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'];
   let w = world({ tabs: dates, results: { '2026-12-01': bad, '2026-12-02': bad, '2026-12-04': bad, '2026-12-05': bad } });
   queue(dates);
-  assert.equal(plain(h.call('bulkQueueRun_', { maxFailStreak: 3 })).state, 'complete', 'two, a success, two: never three in a row');
+  assert.equal(plain(h.call('bulkQueueRun_', {})).state, 'complete', 'two, a success, two: never three in a row');
 
   w = world({ tabs: dates, results: { '2026-12-01': bad, '2026-12-02': 'MISSING', '2026-12-03': bad, '2026-12-04': bad } });
   queue(dates);
-  let res = plain(h.call('bulkQueueRun_', { maxFailStreak: 3 }));
+  let res = plain(h.call('bulkQueueRun_', {}));
   assert.deepEqual([res.state, res.date], ['stopped', '2026-12-04'], 'a date with no tab is neither a failure nor a recovery');
 
+  // Across a pause: two failures, a pause, one more -- whichever run (UI or headless) takes each part.
+  w = world({ tabs: dates, results: { '2026-12-01': bad, '2026-12-02': bad, '2026-12-03': bad } });
+  queue(dates);
+  let n = 0;
+  res = plain(h.call('bulkQueueRun_', { shouldPause: function () { return ++n > 2; } }));
+  assert.deepEqual([res.state, res.index, res.failStreak, h.state.props.bulkFailStreak], ['paused', 2, 2, '2']);
+  res = plain(h.call('bulkQueueRun_', {}));
+  assert.deepEqual([res.state, res.date, res.failStreak], ['stopped', '2026-12-03', 3], 'two before the pause + one after');
+
+  // A NEW queue starts from zero, whatever an earlier queue left behind.
   w = world({ tabs: dates, results: { '2026-12-01': bad } });
   queue(dates);
-  res = plain(h.call('bulkQueueRun_', { maxFailStreak: 3, failStreak: 2 }));
-  assert.deepEqual([res.state, res.date], ['stopped', '2026-12-01'], 'two before the pause + one after');
+  h.state.props.bulkFailStreak = '2';
+  assert.equal(plain(h.call('bulkQueueRun_', {})).state, 'complete');
 
   // The LAST date failing leaves nothing to protect: the run closes and reports it.
   w = world({ tabs: dates, results: { '2026-12-04': bad, '2026-12-05': bad, '2026-12-06': bad } });
   queue(dates);
-  assert.equal(plain(h.call('bulkQueueRun_', { maxFailStreak: 3 })).state, 'complete');
+  assert.equal(plain(h.call('bulkQueueRun_', {})).state, 'complete');
 });
 
 test('FWO-1: a headless run pauses when asked, saving its place; a caller that holds the lock is not locked out', function () {
@@ -453,14 +482,13 @@ test('FWO-1: a paused bulk run reschedules itself; the failing streak ends the s
   h.ctx.bulkQueueRun_ = function (io) {
     calls++;
     assert.equal(io.callerHoldsLock, true);
-    assert.equal(io.maxFailStreak, 3);
+    assert.equal(io.maxFailStreak, undefined, 'the default rule: the same three-in-a-row as the UI run (FWO-6)');
     assert.equal(typeof io.alert, 'undefined', 'headless: nothing to answer');
     if (calls === 1) return { state: 'paused', remaining: 1, index: 1, failStreak: 2 };
-    assert.equal(io.failStreak, 2, 'the streak is carried across the pause');
     return { state: 'stopped', why: 'streak', date: '2026-12-02', failStreak: 3, remaining: 4 };
   };
   h.call(HANDLER);
-  assert.deepEqual([state().stage, state().failStreak, state().inRun, state().bulkLeft], [0, 2, '', 1]);
+  assert.deepEqual([state().stage, state().inRun, state().bulkLeft], [0, '', 1]);
   assert.equal(triggers().length, 1);
   assert.equal(triggers()[0]._spec.after, 60000, 'continues in a minute');
   assert.equal(finishMails().length, 0, 'no email per pause');

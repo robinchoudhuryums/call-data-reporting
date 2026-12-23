@@ -17,7 +17,7 @@
  *   bulk     an open bulk queue, through the bulk run's headless core
  *            (bulkQueueRun_): no Resume clicks, no Continue prompts. A failing
  *            date is noted (BULK_FAILED_DATES) and skipped; after
- *            BULK_HEADLESS_MAX_FAIL_STREAK_ failing dates in a row the run
+ *            BULK_MAX_FAIL_STREAK_ failing dates in a row the run
  *            stops with the queue open, because a cause that fails every date
  *            would otherwise delete each date's rows in turn.
  *   retry    ONCE: the dates a bulk run closed as failed, while their
@@ -432,7 +432,7 @@ function finishWhatIsOwed() {
   }
   foStateClear_();
   var st = { startedAt: new Date().toISOString(), by: ui ? 'menu' : 'editor', stage: 0, runs: 0, kills: 0, busy: 0, inRun: '',
-             failStreak: 0, archiveTries: 0, retried: false, neonRetried: false, neonWaits: 0, copyWaits: 0,
+             archiveTries: 0, retried: false, neonRetried: false, neonWaits: 0, copyWaits: 0,
              mirrorRuns: 0, healed: 0, wholeDone: false, neonDown: false, log: [], logCut: 0 };
   try { foStateWrite_(st); }
   catch (e2) {
@@ -587,14 +587,11 @@ function foStageBulk_(st) {
   if (!foBulkPosition_().total) return {};
   var res = bulkQueueRun_({
     callerHoldsLock: true,
-    maxFailStreak: BULK_HEADLESS_MAX_FAIL_STREAK_,
-    failStreak: st.failStreak,
     shouldPause: function () { return foStopAsked_() || foImportWaiting_(); },
   });
   if (res.state === 'none') return {};
   if (res.state === 'no-target') return { end: 'the CDR Report workbook could not be opened (' + (res.error || '') + ')' };
   if (res.state === 'paused') {
-    st.failStreak = res.failStreak || 0;
     st.bulkLeft = res.remaining;
     return { again: 1, worked: true };
   }
@@ -613,7 +610,6 @@ function foStageBulk_(st) {
       + 'stay in Pending Archive; fix the cause, then run "Finish what is owed…" again' };
   }
   // complete
-  st.failStreak = 0;
   st.bulkLeft = 0;
   var t = res.tally || { ok: 0, failed: 0, missing: 0 };
   foNote_(st, 'Bulk run finished: ' + t.ok + ' date(s) rebuilt'
@@ -639,7 +635,6 @@ function foStageRetry_(st) {
   p.setProperty('bulkQueue', JSON.stringify(held));
   p.setProperty('bulkIndex', '0');
   p.setProperty('bulkReport', JSON.stringify([]));
-  st.failStreak = 0;
   foNote_(st, 'Retrying ' + held.length + ' date(s) a bulk run failed on: ' + foList_(held));
   foStateWrite_(st);
   return foStageBulk_(st);

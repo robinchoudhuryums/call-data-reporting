@@ -400,10 +400,15 @@ function processBulkQueue() {
   });
 }
 
-// FWO-1: how many dates in a row may fail before a run with nobody watching
-// stops. A date that fails alone is a bad tab; three in a row is a cause that
-// will fail every date left -- and each one has its DQE rows deleted first.
-var BULK_HEADLESS_MAX_FAIL_STREAK_ = 3;
+// FWO-1 / FWO-6: how many dates in a row may fail before the bulk run stops,
+// with the queue open. A date that fails alone is a bad tab; three in a row is
+// a cause that will fail every date left -- and each one has its DQE rows
+// deleted first. FWO-6 (owner 2026-12-23, FO-262-24): the UI run stops too --
+// it used to continue through every "not fully rebuilt" date without a word
+// until the closing alert. Resume Bulk Processing is the person's decision to
+// go on, and the count starts again from there.
+var BULK_MAX_FAIL_STREAK_ = 3;
+var BULK_FAIL_STREAK_PROP_ = 'bulkFailStreak';   // queue state, beside bulkIndex: the count survives a pause
 
 /**
  * FWO-1: the bulk run, with every question it asks a person passed in as `io`
@@ -411,16 +416,18 @@ var BULK_HEADLESS_MAX_FAIL_STREAK_ = 3;
  *   alert(title, msg)             a pause / stop / close message;
  *   continueAfterError(date, e)   a date THREW: true = note it and go on. With
  *                                 no function the date is noted and skipped;
- *   maxFailStreak, failStreak     stop after this many failing dates IN A ROW
- *                                 (a throw or a "not fully rebuilt"), counted
- *                                 across pauses from `failStreak`. 0 = never,
- *                                 the UI run's behaviour;
+ *   maxFailStreak                 stop after this many failing dates IN A ROW
+ *                                 (a throw or a "not fully rebuilt"). Default
+ *                                 BULK_MAX_FAIL_STREAK_, for the UI run too
+ *                                 (FWO-6); 0 = never. The count is queue state
+ *                                 (bulkFailStreak), so it carries across pauses
+ *                                 and across the UI and headless runs;
  *   shouldPause()                 true = pause before the next date, as the
  *                                 time limit does;
  *   callerHoldsLock               the caller already holds the script lock.
  * Returns { state, ... }: 'none' (no queue) | 'busy' | 'no-target' | 'paused'
  * | 'stopped' (why: 'declined' | 'streak') | 'archive-failed' | 'complete'.
- * Queue state lives in bulkQueue / bulkIndex / bulkReport, exactly as before,
+ * Queue state lives in bulkQueue / bulkIndex / bulkReport (+ bulkFailStreak),
  * so the UI run and the headless run can take turns on one queue.
  */
 function bulkQueueRun_(io) {
@@ -430,12 +437,18 @@ function bulkQueueRun_(io) {
   const toast = function (msg, title) {
     try { SpreadsheetApp.getActiveSpreadsheet().toast(msg, title, -1); } catch (toastErr) { /* no UI */ }
   };
-  const maxFailStreak = Math.max(0, Number(io.maxFailStreak) || 0);
-  let failStreak = Math.max(0, Number(io.failStreak) || 0);
+  const maxFailStreak = (io.maxFailStreak === undefined || io.maxFailStreak === null)
+    ? BULK_MAX_FAIL_STREAK_ : Math.max(0, Number(io.maxFailStreak) || 0);
   const props = PropertiesService.getScriptProperties();
   const queue  = JSON.parse(props.getProperty("bulkQueue")  || "[]");
   let   index  = parseInt(props.getProperty("bulkIndex")    || "0");
   const report = JSON.parse(props.getProperty("bulkReport") || "[]");
+  // The failing streak so far. A queue at its first date starts from zero,
+  // whatever an earlier queue left behind.
+  let failStreak = index > 0 ? Math.max(0, parseInt(props.getProperty(BULK_FAIL_STREAK_PROP_) || "0", 10) || 0) : 0;
+  const saveStreak = function (n) {
+    try { props.setProperty(BULK_FAIL_STREAK_PROP_, String(n)); } catch (streakErr) { /* the count is a guard, not data */ }
+  };
 
   if (queue.length === 0) {
     say("No Queue", "No active queue found.");
@@ -567,12 +580,20 @@ function bulkQueueRun_(io) {
     // further date would have its rows deleted and not rebuilt, so the run
     // stops here with the queue open; the failed dates are already noted.
     if (dateFailed) failStreak++;
+    saveStreak(failStreak);
     if (dateFailed && maxFailStreak && failStreak >= maxFailStreak && index < queue.length) {
+      const left = queue.length - index;
+      saveStreak(0);   // going on from here is a person's decision; the count starts again
       const gap = bulkLogGap_(targetSS, queue, index, 'stopped after ' + failStreak + ' failing dates in a row (last: ' + dateStr + ')');
-      say("⛔ Stopped", `Bulk processing stopped: ${failStreak} dates in a row failed (last: ${dateStr}).`
-        + (gap ? `\n\n⚠️ ${gap}.` : ''));
+      say("⛔ Stopped", `Bulk processing stopped: ${failStreak} dates in a row failed (last: ${dateStr}), `
+        + `and ${left} date(s) are left in the queue.\n\n`
+        + `Each failed date had its rows deleted before its rebuild failed, so the cause is worth finding before `
+        + `the rest run: the Pipeline Health sheet names it, and the failed dates are marked ❌ on the History `
+        + `Status tab.`
+        + (gap ? `\n\n⚠️ ${gap}.` : '')
+        + `\n\nWhen it is fixed, click 'Resume Bulk Processing' to go on with the ${left} date(s) left.`);
       return { state: 'stopped', why: 'streak', date: dateStr, index: index, failStreak: failStreak,
-               remaining: queue.length - index };
+               remaining: left };
     }
   }
 
@@ -654,6 +675,7 @@ function bulkQueueRun_(io) {
   props.deleteProperty("bulkQueue");
   props.deleteProperty("bulkIndex");
   props.deleteProperty("bulkReport");
+  props.deleteProperty(BULK_FAIL_STREAK_PROP_);
   const sortNote = sortHistoryAfterArchive_(targetSS, batchStartTime + TIME_LIMIT);
   if (sortNote) report.push("ℹ️ " + sortNote);
   // HST-1: the run is closed -- say on the History Status tab what it left owed
@@ -2054,6 +2076,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
           bprops.deleteProperty("bulkQueue");
           bprops.deleteProperty("bulkIndex");
           bprops.deleteProperty("bulkReport");
+          bprops.deleteProperty(BULK_FAIL_STREAK_PROP_);
           // BM-1: this archive closed a bulk run, so its dates go to the Neon
           // end-pass here (processBulkQueue's close never ran for it).
           if (typeof bulkNeonQueueDates_ === 'function') {
