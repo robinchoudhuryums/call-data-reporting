@@ -473,7 +473,15 @@ function computeInsights_(dept, from, to, selectedAgents, roster,
   // surface SHOWS, not the whole fetch -- the fetch reaches back to the
   // 12-month trend start, whose old queue names otherwise "matched" and
   // narrowed a renamed queue's current window to zero (NUM-4's rule).
-  const qsInfo = applyQueueSplitToRows_(srcRows, dept, { assessAgents: roster.names, verdictFromIso: from });
+  // QSV-2 (cycle 262, scan F8): each window this report shows takes its OWN
+  // verdict -- current, prior, and (rows in neither) each trend month -- so a
+  // raw queue name that changed inside the span no longer narrows every
+  // earlier period to zero. The fetch holds every roster row of
+  // fetchFrom..fetchTo (evidenceSpan, QSV-1).
+  const qsInfo = applyQueueSplitToRows_(srcRows, dept, {
+    assessAgents: roster.names,
+    verdictWindows: [{ from: from, to: to }, { from: priorFrom, to: priorTo }],
+    evidenceSpan: { from: fetchFrom, to: fetchTo } });
   if (typeof logDqeReadTiming_ === 'function') {
     logDqeReadTiming_('computeInsights_:' + dept, effectiveSource, _tRead, srcRows.length);
   }

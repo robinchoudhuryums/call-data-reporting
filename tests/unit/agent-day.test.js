@@ -573,6 +573,52 @@ test('F29: the strip and the day view narrow to the row\'s dept when the viewer 
   assert.deepEqual(narrowed, []);
 });
 
+// QSV-4 (cycle 262, scan F50): the narrowing honoured the requested department
+// in a local variable; the exception-day mark, the "their own queue" cue, the
+// usage row and meta.department kept the agent's FIRST roster home. A crossover
+// agent opened from their second department got that department's figures
+// under the other one's labels.
+test('QSV-4: a crossover agent opened from their second department is that department throughout', function () {
+  const f = freshAgentDay_();
+  const seen = { narrow: [], mark: [], usage: [], queues: [] };
+  f.ctx.agentDayFetchDalRows_ = function () { return [dq('2026-09-01', 'Cross Over', 4, 3, 1)]; };
+  f.ctx.applyQueueSplitToRows_ = function (rows, dept) { seen.narrow.push(dept); return {}; };
+  f.ctx.exceptionDayMark_ = function (date, dept) { seen.mark.push(dept); return dept === 'Sales' ? { reason: 'Sales line down' } : null; };
+  f.ctx.logReportUsage_ = function (name, dept) { seen.usage.push(name + ':' + dept); };
+  f.ctx.inboundQueuesForDept_ = function (dept) { seen.queues.push(dept); return []; };
+  f.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR', 'Sales'] };
+
+  const day = plain(f.call('getAgentDay', { agentName: 'Cross Over', date: '2026-09-01', department: 'Sales' }));
+  assert.deepEqual(seen.narrow, ['Sales']);
+  assert.deepEqual(seen.mark, ['Sales'], 'the exception-day mark is asked for the department on screen (was CSR)');
+  assert.deepEqual(day.meta.exceptionDay, { reason: 'Sales line down' });
+  assert.deepEqual(seen.usage, ['agentDay:Sales'], 'and the usage row names it');
+  assert.deepEqual(seen.queues, ['Sales'], 'and "their own queue" means that department\'s queues');
+  assert.equal(day.meta.department, 'Sales');
+  assert.deepEqual(day.meta.rosterHomes.slice().sort(), ['CSR', 'Sales'], 'both homes are still listed');
+
+  seen.narrow.length = 0; seen.mark.length = 0;
+  const strip = plain(f.call('getAgentDayStrip', { agentName: 'Cross Over', from: '2026-08-01', to: '2026-09-01', department: 'Sales' }));
+  assert.deepEqual(seen.narrow, ['Sales']);
+  assert.deepEqual(seen.mark, ['Sales']);
+  assert.equal(strip.days[0].exceptionDay, 'Sales line down');
+  assert.equal(strip.meta.department, 'Sales');
+
+  // Nothing asked for, a department that is not a home, or one the viewer does
+  // not own: the entitled home, as before -- the request never widens access.
+  const view = function (user, dept) {
+    const scope = f.call('agentDayAuthorize_', 'Cross Over');
+    return f.call('agentDayViewDept_', scope, dept);
+  };
+  assert.equal(view(null, undefined), 'CSR');
+  assert.equal(view(null, 'Power'), 'CSR');
+  f.state.testUser = { email: 'c@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
+  assert.equal(view(null, 'Sales'), 'CSR', 'a CSR-only manager cannot be moved to Sales by the request');
+  f.state.testUser = { email: 's@x.com', role: 'manager', department: 'Sales', departments: ['Sales'] };
+  assert.equal(view(null, 'CSR'), 'Sales');
+  assert.equal(f.call('agentDayViewDept_', { unrostered: true, dept: null, homes: [] }, 'Sales'), null, 'an unrostered agent has no department');
+});
+
 // RC-7 (owner ruling 2026-11-25, scan F15): insurer labels for manager-role and
 // up, matching the Missed section; agentDayAuthorize_ has refused every other role.
 test('RC-7: insurer labels reach managers on the day view -- the gate is manager-or-admin, not admin-only', function () {

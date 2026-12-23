@@ -353,6 +353,7 @@ const EXCEPTION_DAYS_FN_ALLOWED = {
   'AgentHome.gs::ahFetchDalRows_': 'fetch helper -- getAgentHome / getAgentHistory apply the step on what it returns',
   'Alerts.gs::alertRowsForRange_': 'fetch helper -- the alert runners skip an exception day per department (exceptionDayFor_)',
   'CompanyOverview.gs::probeOverviewChartDates': 'editor-run probe: shows what the data holds',
+  'Data.gs::qsMappingLive_': 'QSV-1: reads queue NAMES only, to tell a quiet window from a mapping fault -- a name on an outage day is still a name; no figure comes from it',
   'Diagnostics.gs::probeBriefThresholds': 'editor-run probe: shows what the data holds',
   'DqeSilenceWatch.gs::dqeSilenceReadDay_': 'a watchdog sees what happened',
   'NeonRead.gs::sheetFetchDqeRowsUncached_': 'the DAL primitive itself -- every caller applies the step',

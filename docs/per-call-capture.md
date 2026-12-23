@@ -1253,7 +1253,15 @@ header lying, and it makes the figures the SAME ones My Department shows --
 including under `QUEUE_SPLIT_SCOPE=dept`, since F29 narrows the DAL rows to the
 row's dept the way `computeSummary_` does (the client sends the row's
 `data-dept`; the server honours it only for one of the agent's roster homes the
-viewer owns). F33: the DQE read asks for that one agent (and the strip skips
+viewer owns). QSV-1 closes the one case where they differed: the header is a
+ONE-day read, and a day on which the department's own queue was silent used
+to fall open to the agent's all-queue figures there while the longer My
+Department window narrowed it to zero (the quiet-window rule lives in
+`applyQueueSplitToRows_`). QSV-4: that same department -- `agentDayViewDept_`,
+decided once -- is also the one the exception-day mark, the "their own queue"
+cue, the usage row and `meta.department` use; before, those kept the agent's
+first roster home, so a crossover agent opened from their second department
+was narrowed to one and labelled as the other. F33: the DQE read asks for that one agent (and the strip skips
 missed detail), except while narrowing is on, which needs the roster's rows.
 `agentDayReconcile_` states the gap rather than reconciling it away, and never
 claims `exact` on a degraded day even when the numbers coincide.

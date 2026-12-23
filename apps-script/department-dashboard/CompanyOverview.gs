@@ -804,7 +804,9 @@ function ovAccumulateDeptStats_(dqeRows, allDepts, deptsForAgent, trendStartIso,
       if (!od || od.indexOf(d) === -1) continue;
       deptRows.push(r);
     }
-    deptRows = queueSplitNarrowedCopy_(deptRows, d).rows;
+    // QSV-1: these ARE every roster row from trendStartIso on, so a quiet
+    // 30 days is judged from them and never read again.
+    deptRows = queueSplitNarrowedCopy_(deptRows, d, { evidenceSpan: { from: trendStartIso, to: '9999-12-31' } }).rows;
     const stats = deptStats[d];
     deptRows.forEach(function (row) {
       const dateIso = row.dateIso;
@@ -903,7 +905,8 @@ function ovAccumulatePeriods_(dqeRows, allDepts, deptsForAgent, w, latestDate) {
     // from trendStartIso only, so this wider pass takes its fail-open verdict
     // from the same span. Assessed over the whole year, one tile could show a
     // day narrowed here and un-narrowed there (a queue renamed mid-year).
-    pRows = queueSplitNarrowedCopy_(pRows, d, { verdictFromIso: trendStartIso }).rows;
+    pRows = queueSplitNarrowedCopy_(pRows, d, { verdictFromIso: trendStartIso,
+      evidenceSpan: { from: readFromIso, to: '9999-12-31' } }).rows;   // QSV-1: every roster row of the read
     const pa = deptPeriodAcc[d];
     const cd = deptChartDaily[d];
     for (let ri = 0; ri < pRows.length; ri++) {
@@ -1689,7 +1692,8 @@ function getOverviewChartTrend(req) {
       if (!owners || owners.indexOf(d) === -1) continue;
       deptRows.push(r);
     }
-    deptRows = queueSplitNarrowedCopy_(deptRows, d, { verdictFromIso: tileVerdictFromIso }).rows;
+    deptRows = queueSplitNarrowedCopy_(deptRows, d, { verdictFromIso: tileVerdictFromIso,
+      evidenceSpan: { from: ytdStartIso, to: '9999-12-31' } }).rows;   // QSV-1: every roster row of the read
     const cd = deptDaily[d];
     deptRows.forEach(function (r) {
       const iso = r.dateIso;

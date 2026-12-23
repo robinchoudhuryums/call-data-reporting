@@ -84,6 +84,7 @@ const SPECS = [
   ['escSchema',         'Escalations.gs',         /'escSchema:v(\d+):'/],   // AC-5 (broad-scan 2026-10-01)
   ['excDays',           'Util.gs',                /'excDays:v(\d+)'/],   // #81 exception-day list
   ['partialDays',       'Util.gs',                /'partialDays:v(\d+)'/],   // P7 (#94) partial-day list
+  ['qsLive',            'Data.gs',                /'qsLive:v(\d+):'/],        // QSV-1: is a dept's queue mapping live (the quiet-window lookback)
 ];
 
 // Build the canonical map from code at load time so every test sees it.
@@ -219,6 +220,7 @@ const ANCHOR_SPECS = {
   agentHome:           'tag',
   agentHist:           'exception: embeds the latest DQE date directly in the key',
   neonAgentExts:       'tag',
+  qsLive:              'tag',
   outboundReport:      'tag',
   deptOutbound:        'tag',
   outboundDirect:      'tag',
@@ -279,6 +281,7 @@ const QUEUE_SPECS = {
   latestDate:       'none: the latest DQE date, 5-min tier',
   latestDates:      'none: a latest-date lookup on the 5-min tier -- it IS a freshness anchor, not a payload',
   deptExts:         'none: the derived DQE queue-ext set (Data.gs only shares the file with the QCD snapshot)',
+  qsLive:           'none: QSV-1 -- one flag from DQE queue-split NAMES (is the dept\'s mapping live); no queue report data',
   inbound:          'none: inbound_calls only -- the QCD read in InboundReport.gs is the editor-run, uncached parity tool',
   inboundHeatmap:   'none: inbound_calls only (see inbound)',
 };

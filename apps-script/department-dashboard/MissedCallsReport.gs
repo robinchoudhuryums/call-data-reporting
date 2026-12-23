@@ -548,7 +548,8 @@ function computeMissedCallsReport_(dept, from, to, scope) {
     dalRows = sheetFetchDqeRows_(from, to, { includeMissedDetail: true });
   }
   excInfo = applyExceptionDays_(dalRows, dept, { assessAgents: roster.names });   // #81
-  qsInfo = applyQueueSplitToRows_(dalRows, dept, { narrowSlots: true, assessAgents: roster.names });
+  qsInfo = applyQueueSplitToRows_(dalRows, dept, { narrowSlots: true, assessAgents: roster.names,
+    evidenceSpan: { from: from, to: to } });   // QSV-1: every roster row of the window
   {
     const grids = missedGridsFromDal_(dalRows);
     values = grids.values;

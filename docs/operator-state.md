@@ -1548,6 +1548,30 @@ When something looks wrong, before assuming a code bug, check:
     those calls are narrowed out of that dept and land nowhere. From the
     dashboard the two look identical: a number went down.
 
+    **A quiet window is not a mapping fault (QSV-1, 2026-12-24).** When none
+    of a department's roster rows in a window carry one of its queues, the
+    narrowing used to be dropped for that window ("mapping mismatch") and the
+    department shown its agents' ALL-QUEUE figures. For a small sub-queue that
+    is simply a day its own queue was silent, and a one-day view -- My
+    Department's default, the daily alert and digest, the agent-day header --
+    hit it often. The window now keeps its zeros when two things hold: every
+    queue name seen on those rows is mapped to SOME department, and the
+    department's mapping matched a roster row in the last four weeks. **So an
+    unmapped queue name now costs more than its own volume:** while one
+    appears on a department's rows, that department's quiet days still fall
+    back to all-queue figures. Keep the Health page's `queue-unmapped` row
+    clear (this audit names the queue and the row to edit). `meta.queueSplitQuiet`
+    on the My Department payload marks a window kept at zero this way;
+    `meta.queueSplitFellOpen` still marks one shown as all-queue.
+
+    **A renamed queue (QSV-2).** Each window a report shows -- the selected
+    one, the prior one, each trend month -- is judged on its own. If a raw
+    queue name changes (a phone-system cutover) and only the NEW name is
+    listed, earlier periods show all-queue figures rather than zero, and My
+    Department's payload carries `meta.queueSplitPriorFellOpen`. The right fix
+    is still to keep the OLD name in "Inbound queue aliases" beside the new
+    one: then both periods narrow and the comparison is like for like.
+
     **Run `auditQueueSplitAttribution()`** (dashboard project, editor,
     admin-gated, read-only; optional `QUEUE_SPLIT_AUDIT_DATE` = YYYY-MM-DD,
     default = the latest date in DQE Historical Data). It prints every queue in

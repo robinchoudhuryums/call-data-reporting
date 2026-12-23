@@ -715,7 +715,7 @@ test('L3: CompanyOverview routes all three accumulation passes through queueSpli
   assert.ok(calls >= 3,
     'main per-dept pass + periods/chart pass (L3) + YTD endpoint must all narrow; found ' + calls);
   // NUM-4: the periods pass names the tile's 30-day span for its fail-open verdict.
-  assert.match(src, /pRows = queueSplitNarrowedCopy_\(pRows, d, \{ verdictFromIso: trendStartIso \}\)\.rows/,
+  assert.match(src, /pRows = queueSplitNarrowedCopy_\(pRows, d, \{ verdictFromIso: trendStartIso,\s*evidenceSpan: \{ from: readFromIso, to: '9999-12-31' \} \}\)\.rows/,
     'the periods/90-day-chart pass narrows per dept');
 });
 
@@ -790,3 +790,275 @@ test('AC-3: the combined ans/day counts a crossover agent\'s day once across the
   Object.defineProperty(f.totals, '_activeDaysByAgent', { value: undefined });
   assert.equal(hData.call('combineSummaries_', e, [e, f]).totals.ansPerDayAgentDays, 2, 'no map, no correction');
 });
+
+// ── QSV-1 / QSV-2 (cycle 262, scan F2 / F8) ─────────────────────────────────
+// QSV-1: a window whose roster rows matched none of the dept's queues used to
+// be rolled back as a mapping fault, always. A QUIET window looks the same --
+// and a one-day view of a small sub-queue is quiet often -- so the department
+// was shown its agents' ALL-QUEUE figures (the scan's repro: Tuesday alone
+// 55 rung, Monday-Tuesday 4). It is now rolled back only when it cannot be
+// shown quiet: every observed name claimed by some department AND the mapping
+// matched within the last four weeks.
+// QSV-2: one verdict per window the caller shows, not the current window's
+// for the whole fetch.
+const QSV_QUEUES = { CSR: ['A_Q_CSR'], Spanish: ['A_Q_Spanish'] };
+const csrOnly = function (r) { return JSON.stringify({ A_Q_CSR: { u: r, r: r, m: 0, a: r, t: 60 * r, n: r, mt: '' } }); };
+const spanishOnly = function (r) { return JSON.stringify({ A_Q_Spanish: { u: r, r: r, m: 0, a: r, t: 60 * r, n: r, mt: '' } }); };
+
+// `lookback` = the rows a DAL read of the lookback span returns (or a function).
+function qsvWorld(opts) {
+  opts = opts || {};
+  withQueues(opts.queues || QSV_QUEUES);
+  hData.state.cache.clear();
+  hData.ctx.DEPT_CONFIG_READ_FAILED_ = !!opts.configReadFailed;   // an earlier test's failed read must not leak in
+  const reads = [];
+  hData.ctx.getAllDepartments_ = opts.noDeptList ? undefined : function () { return Object.keys(opts.queues || QSV_QUEUES); };
+  hData.ctx.getDqeReadSource_ = function () { return opts.source || 'sheet'; };
+  hData.ctx.reportFreshnessTag_ = function () { return 'tag'; };
+  hData.ctx.sheetFetchDqeRows_ = function (from, to) {
+    reads.push('sheet ' + from + '..' + to);
+    const lb = opts.lookback;
+    if (lb === 'throw') throw new Error('Service Spreadsheets timed out');
+    return (typeof lb === 'function' ? lb(from, to) : (lb || [])).map(function (r) { return Object.assign({}, r); });
+  };
+  hData.ctx.neonFetchDqeRows_ = function (from, to, o) {
+    reads.push('neon ' + from + '..' + to + ' agents=' + ((o && o.agents) || []).join('+'));
+    return opts.neon === undefined ? [] : opts.neon.map(function (r) { return Object.assign({}, r); });
+  };
+  hData.ctx.neonDqeRowsUsable_ = function (rows) { return !!(rows && rows.length); };
+  return reads;
+}
+function qsvClean() {
+  ['getAllDepartments_', 'getDqeReadSource_', 'reportFreshnessTag_', 'sheetFetchDqeRows_', 'neonFetchDqeRows_',
+   'neonDqeRowsUsable_'].forEach(function (k) { delete hData.ctx[k]; });
+}
+const ROSTER = { assessAgents: ['Anna', 'Bea'] };
+
+test('QSV-1: a quiet day keeps its narrowing -- the same day reads the same alone and inside a longer window', function () {
+  const monday = srcRow({ date: '2026-07-20', agent: 'Anna', r: 59, u: 59, a: 59, split: JSON.stringify({
+    A_Q_CSR: { u: 55, r: 55, m: 0, a: 55, t: 3300, n: 55, mt: '' }, A_Q_Spanish: { u: 4, r: 4, m: 1, a: 3, t: 180, n: 3, mt: '' } }) });
+  const tuesday = function () { return srcRow({ date: '2026-07-21', agent: 'Anna', r: 55, u: 55, a: 55, t: 3300, att: 60, split: csrOnly(55) }); };
+  // Inside a two-day window Tuesday is narrowed to zero: Monday proves the mapping.
+  qsvWorld();
+  const both = [Object.assign({}, monday), tuesday()];
+  hData.call('applyQueueSplitToRows_', both, 'Spanish', ROSTER);
+  assert.deepEqual(both.map(function (r) { return r.totalRung; }), [4, 0]);
+
+  // Alone, Tuesday used to read 55 (rolled back as a "mapping fault").
+  const reads = qsvWorld({ lookback: [monday] });
+  const alone = [tuesday()];
+  const info = hData.call('applyQueueSplitToRows_', alone, 'Spanish', ROSTER);
+  assert.equal(alone[0].totalRung, 0, 'the same day, the same figure');
+  assert.equal(alone[0].queueScoped, true);
+  assert.equal(info.fellOpenUnmatched, false);
+  assert.equal(info.quiet, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(info.verdicts)), [{ key: 'all', from: '2026-07-21', to: '2026-07-21', state: 'quiet', rows: 1 }]);
+  assert.equal(info.applied, 1);
+  assert.deepEqual(reads, ['sheet 2026-06-24..2026-07-21'], 'one read of the four weeks ending on the window\'s last day');
+  assert.equal(hData.ctx.QS_VERDICT_LOOKBACK_DAYS_, 28);
+
+  // The answer is cached: the next request for that dept and day reads nothing.
+  reads.length = 0;
+  const again = [tuesday()];
+  hData.call('applyQueueSplitToRows_', again, 'Spanish', ROSTER);
+  assert.equal(again[0].totalRung, 0);
+  assert.deepEqual(reads, []);
+  qsvClean();
+});
+
+test('QSV-1: a name NO department claims is still a mapping fault -- a renamed queue is not mistaken for a quiet day', function () {
+  // Spanish's raw queue was renamed today; the alias list still has the old
+  // name, which matched all last week. Zero would be the wrong answer.
+  const lastWeek = srcRow({ date: '2026-07-17', agent: 'Anna', r: 4, split: spanishOnly(4) });
+  const reads = qsvWorld({ lookback: [lastWeek] });
+  const rows = [srcRow({ date: '2026-07-21', agent: 'Anna', r: 9, u: 9, a: 9, split: JSON.stringify({
+    A_Q_CSR: { u: 5, r: 5, a: 5 }, A_Q_SpanishLine: { u: 4, r: 4, a: 4 } }) })];
+  const info = hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER);
+  assert.equal(rows[0].totalRung, 9, 'rolled back to the all-queue figure, as B-1 always did');
+  assert.equal(info.fellOpenUnmatched, true);
+  assert.equal(info.quiet, false);
+  assert.deepEqual(reads, [], 'decided from the config alone: nothing is read');
+  qsvClean();
+});
+
+test('QSV-1: a mapping that never matched in four weeks is a fault, even when another department claims every name seen', function () {
+  // CSR lists A_Q_Spanish as its own; Spanish's own list is wrong. Every name
+  // on Spanish's rows is "claimed", so only the lookback can tell.
+  const queues = { CSR: ['A_Q_CSR', 'A_Q_Spanish'], Spanish: ['A_Q_SpanishDesk'] };
+  const reads = qsvWorld({ queues: queues, lookback: [srcRow({ date: '2026-07-17', agent: 'Anna', r: 4, split: spanishOnly(4) })] });
+  const mk = function () { return [srcRow({ date: '2026-07-21', agent: 'Anna', r: 7, split: spanishOnly(7) })]; };
+  let rows = mk();
+  let info = hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER);
+  assert.equal(rows[0].totalRung, 7);
+  assert.equal(info.fellOpenUnmatched, true);
+  assert.equal(reads.length, 1);
+  rows = mk();
+  hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER);
+  assert.equal(reads.length, 1, '"never matched" is cached too: one read a day, not one a request');
+  assert.equal(rows[0].totalRung, 7);
+  qsvClean();
+});
+
+test('QSV-1: only the dept\'s ROSTER rows prove the mapping live (DATA-1), and anything unknown stays a fall-open', function () {
+  const tuesday = function () { return [srcRow({ date: '2026-07-21', agent: 'Anna', r: 55, split: csrOnly(55) })]; };
+  // Another department's agent took a Spanish call last week: not evidence.
+  qsvWorld({ lookback: [srcRow({ date: '2026-07-17', agent: 'Zed', r: 4, split: spanishOnly(4) })] });
+  let rows = tuesday();
+  assert.equal(hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER).fellOpenUnmatched, true);
+  assert.equal(rows[0].totalRung, 55);
+  // The lookback read returned nothing / threw: unknown, rolled back, and NOT cached.
+  ['throw', []].forEach(function (lb) {
+    const reads = qsvWorld({ lookback: lb });
+    rows = tuesday();
+    assert.equal(hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER).fellOpenUnmatched, true, String(lb));
+    rows = tuesday();
+    hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER);
+    assert.equal(reads.length, 2, 'an unknown answer is asked again');
+  });
+  // The department list cannot be read, or the Dept Config read failed (the
+  // queue lists are then the seed constants only): nothing can be called "claimed".
+  [{ noDeptList: true }, { configReadFailed: true }].forEach(function (o) {
+    const reads = qsvWorld(Object.assign({ lookback: [srcRow({ date: '2026-07-17', agent: 'Anna', r: 4, split: spanishOnly(4) })] }, o));
+    rows = tuesday();
+    assert.equal(hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER).fellOpenUnmatched, true, JSON.stringify(o));
+    assert.deepEqual(reads, []);
+  });
+  hData.ctx.DEPT_CONFIG_READ_FAILED_ = false;
+  qsvClean();
+});
+
+test('QSV-1: a match in hand proves the mapping live; with none, evidenceSpan makes the answer final', function () {
+  const win = [{ from: '2026-07-21', to: '2026-07-21' }];
+  const quietDay = function () { return srcRow({ date: '2026-07-21', agent: 'Anna', r: 55, split: csrOnly(55) }); };
+  // A match in hand -- on any date, here six weeks back: quiet, with no read.
+  // (Matching is today's config against stored names, so one match shows the
+  // config works for this roster; a department that began mid-year must not
+  // have its empty early months filled with its agents' other-queue calls.)
+  let reads = qsvWorld({ lookback: 'throw' });
+  let rows = [srcRow({ date: '2026-06-09', agent: 'Bea', r: 4, split: spanishOnly(4) }), quietDay()];
+  let info = hData.call('applyQueueSplitToRows_', rows, 'Spanish', Object.assign({ verdictWindows: win }, ROSTER));
+  assert.equal(info.quiet, true);
+  assert.deepEqual(rows.map(function (r) { return r.totalRung; }), [4, 0]);
+  assert.deepEqual(reads, []);
+  // No match in hand, and the rows are declared complete for the whole
+  // lookback: "not live" is final and nothing is read...
+  reads = qsvWorld({ lookback: [srcRow({ date: '2026-07-17', agent: 'Anna', r: 4, split: spanishOnly(4) })] });
+  rows = [srcRow({ date: '2026-06-11', agent: 'Bea', r: 9, split: csrOnly(9) }), quietDay()];
+  info = hData.call('applyQueueSplitToRows_', rows, 'Spanish',
+    Object.assign({ verdictWindows: win, evidenceSpan: { from: '2026-06-01', to: '2026-07-21' } }, ROSTER));
+  assert.equal(info.fellOpenUnmatched, true);
+  assert.deepEqual(rows.map(function (r) { return r.totalRung; }), [9, 55]);
+  assert.deepEqual(reads, []);
+  // ...but a span that does not reach back four weeks is not the whole story.
+  rows = [quietDay()];
+  info = hData.call('applyQueueSplitToRows_', rows, 'Spanish',
+    Object.assign({ verdictWindows: win, evidenceSpan: { from: '2026-07-20', to: '2026-07-21' } }, ROSTER));
+  assert.equal(info.quiet, true);
+  assert.deepEqual(reads, ['sheet 2026-06-24..2026-07-21']);
+  qsvClean();
+});
+
+test('QSV-1: under DQE_READ_SOURCE=neon the lookback asks Neon for the roster only, and falls back to the sheet', function () {
+  const live = [srcRow({ date: '2026-07-17', agent: 'Anna', r: 4, split: spanishOnly(4) })];
+  let reads = qsvWorld({ source: 'neon', neon: live, lookback: 'throw' });
+  let rows = [srcRow({ date: '2026-07-21', agent: 'Anna', r: 55, split: csrOnly(55) })];
+  assert.equal(hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER).quiet, true);
+  assert.deepEqual(reads, ['neon 2026-06-24..2026-07-21 agents=Anna+Bea']);
+  reads = qsvWorld({ source: 'neon', neon: [], lookback: live });
+  rows = [srcRow({ date: '2026-07-21', agent: 'Anna', r: 55, split: csrOnly(55) })];
+  assert.equal(hData.call('applyQueueSplitToRows_', rows, 'Spanish', ROSTER).quiet, true);
+  assert.deepEqual(reads, ['neon 2026-06-24..2026-07-21 agents=Anna+Bea', 'sheet 2026-06-24..2026-07-21']);
+  qsvClean();
+});
+
+test('QSV-2: each window the caller shows takes its own verdict -- a renamed queue no longer zeroes the prior window', function () {
+  // The alias list holds the NEW raw name only. Before, the current window's
+  // "matched" verdict narrowed the prior window (old name) to zero.
+  const queues = { CSR: ['A_Q_CSR'], Spanish: ['A_Q_SpanishNew'] };
+  qsvWorld({ queues: queues, lookback: [] });
+  const oldName = function (date, r) { return srcRow({ date: date, agent: 'Anna', r: r, u: r, a: r, t: 60 * r, att: 60, split: spanishOnly(r) }); };
+  const newName = function (date, r) { return srcRow({ date: date, agent: 'Anna', r: r, u: r, a: r, split: JSON.stringify({ A_Q_SpanishNew: { u: r, r: r, a: r, t: 60 * r, n: r } }) }); };
+  const rows = [oldName('2026-07-13', 6), oldName('2026-07-14', 7), newName('2026-07-20', 8), newName('2026-07-21', 9)];
+  const windows = [{ from: '2026-07-20', to: '2026-07-21' }, { from: '2026-07-13', to: '2026-07-14' }];
+  const info = hData.call('applyQueueSplitToRows_', rows, 'Spanish', Object.assign({ verdictWindows: windows }, ROSTER));
+  assert.deepEqual(rows.map(function (r) { return r.totalRung; }), [6, 7, 8, 9], 'prior: all-queue (was 0, 0); current: narrowed');
+  assert.deepEqual(rows.map(function (r) { return !!r.queueScoped; }), [false, false, true, true]);
+  assert.equal(rows[0].attSec, 60, 'restored exactly');
+  assert.equal(info.fellOpenUnmatched, false, 'the published verdict is the SHOWN window\'s');
+  assert.deepEqual(JSON.parse(JSON.stringify(info.verdicts)).map(function (v) { return [v.key, v.state, v.rows]; }),
+    [['w0', 'narrowed', 2], ['w1', 'fellOpen', 2]]);
+  assert.equal(info.applied, 2);
+  assert.deepEqual(Object.keys(info.dates).sort(), ['2026-07-20', '2026-07-21'], 'split coverage names only what stayed narrowed');
+  assert.deepEqual(JSON.parse(JSON.stringify(info.unmatchedQueues)), ['A_Q_Spanish']);
+
+  // The other way round: the SHOWN window fell open. Everything on screen then
+  // shares its all-queue basis (as before QSV-2), so the figure is never
+  // compared with a prior on a different one.
+  const mixed = function (date, r) { return srcRow({ date: date, agent: 'Anna', r: r + 10, u: r + 10, a: r + 10, split: JSON.stringify({ A_Q_SpanishNew: { u: r, r: r, a: r }, A_Q_CSR: { u: 10, r: 10, a: 10 } }) }); };
+  const rows2 = [mixed('2026-07-13', 6), oldName('2026-07-21', 9), mixed('2026-05-05', 2)];
+  const info2 = hData.call('applyQueueSplitToRows_', rows2, 'Spanish', Object.assign({ verdictWindows: windows }, ROSTER));
+  assert.equal(info2.fellOpenUnmatched, true);
+  assert.deepEqual(rows2.map(function (r) { return r.totalRung; }), [16, 9, 12], 'prior and trend rolled back with it (alone they would read 6 and 2)');
+  assert.equal(info2.applied, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(info2.verdicts)).map(function (v) { return [v.key, v.state, !!v.byShown]; }),
+    [['w0', 'fellOpen', false], ['w1', 'fellOpen', true], ['m2026-05', 'fellOpen', true]]);
+  // A shown window with no row at all is still reported, first.
+  const info3 = hData.call('applyQueueSplitToRows_', [oldName('2026-07-13', 6)], 'Spanish', Object.assign({ verdictWindows: windows }, ROSTER));
+  assert.deepEqual(JSON.parse(JSON.stringify(info3.verdicts)).map(function (v) { return [v.key, v.state]; }), [['w0', 'none'], ['w1', 'fellOpen']]);
+  assert.equal(info3.fellOpenUnmatched, false);
+  qsvClean();
+});
+
+test('QSV-2: rows outside every shown window are judged per calendar month (the monthly trend)', function () {
+  const queues = { CSR: ['A_Q_CSR'], Spanish: ['A_Q_SpanishNew'] };
+  const reads = qsvWorld({ queues: queues, lookback: 'throw' });
+  const row = function (date, name, r) { return srcRow({ date: date, agent: 'Anna', r: r, u: r, a: r, split: JSON.stringify({ [name]: { u: r, r: r, a: r, t: r, n: r } }) }); };
+  const rows = [row('2026-04-10', 'A_Q_Spanish', 3), row('2026-04-28', 'A_Q_Spanish', 4),     // old name: fault
+                row('2026-05-05', 'A_Q_Spanish', 5), row('2026-05-20', 'A_Q_SpanishNew', 6),  // the month of the rename: matched
+                row('2026-06-10', 'A_Q_CSR', 7),                                               // quiet June, May proves it live
+                row('2026-07-21', 'A_Q_SpanishNew', 8)];                                       // the shown window
+  const info = hData.call('applyQueueSplitToRows_', rows, 'Spanish', Object.assign({
+    verdictWindows: [{ from: '2026-07-21', to: '2026-07-21' }], evidenceSpan: { from: '2026-04-01', to: '2026-07-21' } }, ROSTER));
+  assert.deepEqual(rows.map(function (r) { return r.totalRung; }), [3, 4, 0, 6, 0, 8]);
+  assert.deepEqual(JSON.parse(JSON.stringify(info.verdicts)).map(function (v) { return [v.key, v.state]; }),
+    [['w0', 'narrowed'], ['m2026-04', 'fellOpen'], ['m2026-05', 'narrowed'], ['m2026-06', 'quiet']]);
+  assert.deepEqual(reads, [], 'a calendar month holds its own four-week lookback: nothing is read');
+  // verdictFromIso (NUM-4: one span decides for the whole set) is unchanged when no window is named.
+  const legacy = [row('2026-04-10', 'A_Q_Spanish', 3), row('2026-07-21', 'A_Q_SpanishNew', 8)];
+  const li = hData.call('applyQueueSplitToRows_', legacy, 'Spanish', Object.assign({ verdictFromIso: '2026-07-01' }, ROSTER));
+  assert.deepEqual(legacy.map(function (r) { return r.totalRung; }), [0, 8]);
+  assert.deepEqual(JSON.parse(JSON.stringify(li.verdicts)).map(function (v) { return [v.key, v.state]; }), [['all', 'narrowed']]);
+  // Malformed windows are ignored, not half-applied.
+  assert.equal(hData.call('qsVerdictWindows_', { verdictWindows: [{ from: '', to: '2026-07-21' }, { from: '2026-07-22', to: '2026-07-21' }] }), null);
+  assert.equal(hData.call('qsIsoShift_', '2026-03-01', -27), '2026-02-02');
+  qsvClean();
+});
+
+test('QSV-1: the one-day readers that pass no window (the daily alert, the digest, the agent-day header) get the same rule', function () {
+  const live = [srcRow({ date: '2026-07-17', agent: 'Anna', r: 4, split: spanishOnly(4) })];
+  // queueSplitNarrowedCopy_ (the alert engine's and the digest's entry): the
+  // rows ARE the roster rows, so the lookback reads the roster itself.
+  let reads = qsvWorld({ source: 'neon', neon: live });
+  hData.ctx.getRosterForDepartment_ = function () { return { names: ['Anna', 'Bea'] }; };
+  const shared = [srcRow({ date: '2026-07-21', agent: 'Anna', r: 55, split: csrOnly(55) })];
+  const copy = hData.call('queueSplitNarrowedCopy_', shared, 'Spanish');
+  assert.equal(copy.rows[0].totalRung, 0, 'the alert threshold is judged on the figure the dashboard shows');
+  assert.equal(shared[0].totalRung, 55, 'the shared array is untouched');
+  assert.equal(copy.info.quiet, true);
+  assert.deepEqual(reads, ['neon 2026-06-24..2026-07-21 agents=Anna+Bea']);
+  // applyQueueSplitToRows_ with no evidence option (the agent-day header).
+  reads = qsvWorld({ lookback: live });
+  const one = [srcRow({ date: '2026-07-21', agent: 'Anna', r: 55, split: csrOnly(55) })];
+  assert.equal(hData.call('applyQueueSplitToRows_', one, 'Spanish', { narrowSlots: true }).quiet, true);
+  assert.equal(one[0].totalRung, 0);
+  delete hData.ctx.getRosterForDepartment_;
+  qsvClean();
+  // Every reader that names windows or a span does so with the rows it really holds.
+  const fs = require('fs'), path = require('path');
+  const D = path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
+  const src = function (f) { return fs.readFileSync(path.join(D, f), 'utf8'); };
+  assert.match(src('MissedCallsReport.gs'), /narrowSlots: true, assessAgents: roster\.names,\s*evidenceSpan: \{ from: from, to: to \} \}\)/);
+  assert.match(src('CompanyOverview.gs'), /queueSplitNarrowedCopy_\(deptRows, d, \{ evidenceSpan: \{ from: trendStartIso, to: '9999-12-31' \} \}\)/);
+  assert.match(src('Util.gs'), /applyQueueSplitToRows_\(rows, dept, \{ assessAgents: roster\.names, evidenceSpan: \{ from: from, to: to \} \}\)/);
+});
+

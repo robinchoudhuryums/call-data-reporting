@@ -864,13 +864,27 @@ function agentDayFetchCapture_(agentName, dateIso, opts) {
 function agentDayNarrow_(rows, scope, reqDept, narrowSlots) {
   if (!rows || !rows.length || !scope || scope.unrostered || !scope.dept) return rows;
   if (typeof applyQueueSplitToRows_ !== 'function') return rows;
-  var dept = scope.dept;
-  var want = String(reqDept || '').trim();
-  if (want && want !== dept && (scope.homes || []).indexOf(want) !== -1) {
-    try { assertDeptAccess_(scope.user, want); dept = want; } catch (e) { /* keep the entitled home */ }
-  }
-  applyQueueSplitToRows_(rows, dept, { narrowSlots: !!narrowSlots });
+  applyQueueSplitToRows_(rows, agentDayViewDept_(scope, reqDept), { narrowSlots: !!narrowSlots });
   return rows;
+}
+
+/**
+ * QSV-4 (cycle 262, scan F50): the ONE department a request is viewed as --
+ * `reqDept` when it is one of the agent's roster homes AND passes the
+ * viewer's own dept gate, otherwise the entitled home agentDayAuthorize_
+ * chose (null for an unrostered agent). The narrowing used this rule in a
+ * local variable while the exception-day mark, the "their own queue" cue and
+ * the usage row kept reading the FIRST home, so a crossover agent opened from
+ * their second department was narrowed to it and labelled as the other.
+ * getAgentDay / getAgentDayStrip now set scope.dept from this once.
+ */
+function agentDayViewDept_(scope, reqDept) {
+  if (!scope || scope.unrostered || !scope.dept) return scope ? (scope.dept || null) : null;
+  var want = String(reqDept || '').trim();
+  if (want && want !== scope.dept && (scope.homes || []).indexOf(want) !== -1) {
+    try { assertDeptAccess_(scope.user, want); return want; } catch (e) { /* keep the entitled home */ }
+  }
+  return scope.dept;
 }
 
 /**
@@ -882,6 +896,7 @@ function agentDayNarrow_(rows, scope, reqDept, narrowSlots) {
 function getAgentDay(req) {
   var t0 = new Date().getTime();
   var scope = agentDayResolve_(req);
+  scope.dept = agentDayViewDept_(scope, req && req.department);   // QSV-4: one department for the whole reply
   // Horizons come from the retention engine's own settings, so a tuned
   // NEON_RETENTION_* property moves the DISCLOSURE with the prune instead of
   // leaving the page explaining a boundary that no longer exists.
@@ -1227,6 +1242,7 @@ function getAgentDayStrip(req) {
   if (from > to) throw new Error('from must be on or before to.');
   assertReportRangeCap_(from, to);   // SEC-1
   var scope = agentDayAuthorize_(agentName);
+  scope.dept = agentDayViewDept_(scope, req && req.department);   // QSV-4: one department for the whole reply
 
   var dqe = agentDayFetchDalRows_(from, to, { agentName: scope.agentName, missedDetail: false });   // F33
   agentDayNarrow_(dqe, scope, req && req.department, false);   // F29

@@ -1449,8 +1449,21 @@ function computeActiveAgentsInRange_(dept, from, to, roster) {
   const cache = CacheService.getScriptCache();
   // D-7 (broad-scan 2026-09-17): the roster joins the key (R45's rule) -- an
   // Orphan-Fix "add to roster" was invisible to the pickers for up to 6 h.
+  // QSV-3 (cycle 262, scan F38): the queue-split scope joins the key (the
+  // CORE-3 suffix pattern) -- under `dept` the Active test below reads the
+  // NARROWED figures, so the two modes list different people.
+  const qsScope = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
   const cacheKey = 'individual_active:v3:' + dept + ':' + from + ':' + to + ':' + dqeSource + ':' + reportFreshnessTag_()
-                 + ':' + hashAgents_((roster && roster.names) || []);
+                 + ':' + hashAgents_((roster && roster.names) || []) + (qsScope === 'dept' ? ':qs-dept' : '');
+  // QSV-3: "Active" must mean what the report body shows. Every body narrows
+  // its rows to the dept's own queues under QUEUE_SPLIT_SCOPE=dept, so an
+  // agent whose whole window was on ANOTHER dept's queues was listed Active
+  // here and then rendered a card of zeros. Same helper, same verdict rules
+  // (B-1 / QSV-1), same roster evidence; off = rows untouched.
+  const narrowForPicker = function (rows) {
+    if (qsScope !== 'dept' || typeof applyQueueSplitToRows_ !== 'function') return;
+    applyQueueSplitToRows_(rows, dept, { assessAgents: roster.names, evidenceSpan: { from: from, to: to } });
+  };
   const cached = cache.get(cacheKey);
   if (cached) {
     try { return JSON.parse(cached); } catch (e) { /* recompute */ }
@@ -1511,6 +1524,7 @@ function computeActiveAgentsInRange_(dept, from, to, roster) {
         // for the picker -- every report body leaves that day out, so listing
         // them rendered a zero card. The DAL hands back its own array (R40).
         applyExceptionDays_(dalRows, dept);
+        narrowForPicker(dalRows);   // QSV-3 (the DAL hands back its own array, R40)
         const neonExts = deptQueueExtsForNeonReader_(dept, rosterSet, sheet, lastRow).exts;
         for (let i = 0; i < dalRows.length; i++) {
           const row = dalRows[i];
@@ -1534,7 +1548,12 @@ function computeActiveAgentsInRange_(dept, from, to, roster) {
     if (!sheet || lastRow < 2) return { agents: [], floaters: [] };
     // Pull col D too -- needed for queue-extension matching against
     // the dept's queue ext set (mirrors Data.gs::computeSummary_).
-    const numCols = Math.max(HISTORICAL_COLS.TOTAL_ANSWERED, HISTORICAL_COLS.QUEUE_EXT);
+    // QSV-3: under `dept` the read reaches col AI (the per-queue split), REP-10
+    // clamped; off keeps the narrow 8-column read byte for byte.
+    const baseCols = Math.max(HISTORICAL_COLS.TOTAL_ANSWERED, HISTORICAL_COLS.QUEUE_EXT);
+    const numCols = (qsScope === 'dept')
+      ? Math.max(baseCols, Math.min(HISTORICAL_COLS.QUEUE_SPLIT, sheet.getMaxColumns())) : baseCols;
+    const hasSplitCol = numCols >= HISTORICAL_COLS.QUEUE_SPLIT;
 
     // Dept's queue extension set -- the same getDeptQueueExts_ derivation
     // Data.gs uses, so the floater list here exactly matches what My
@@ -1561,9 +1580,14 @@ function computeActiveAgentsInRange_(dept, from, to, roster) {
         totalMissed:   Number(r[HISTORICAL_COLS.TOTAL_MISSED - 1])   || 0,
         totalAnswered: Number(r[HISTORICAL_COLS.TOTAL_ANSWERED - 1]) || 0,
         queueExt:      r[HISTORICAL_COLS.QUEUE_EXT - 1],
+        // QSV-3: the fields the narrowing rewrites (zeros are fine -- the
+        // classifier reads rung / missed / answered only).
+        totalUnique: 0, tttSec: 0, attSec: 0,
+        queueSplit:    hasSplitCol ? r[HISTORICAL_COLS.QUEUE_SPLIT - 1] : '',
       });
     }
     applyExceptionDays_(windowRows, dept);   // F9 (#81): the same step as the Neon path
+    narrowForPicker(windowRows);             // QSV-3
     for (let i = 0; i < windowRows.length; i++) {
       const w = windowRows[i];
       classify(w.agent, w.totalRung, w.totalMissed, w.totalAnswered, w.queueExt, deptQueueExts);

@@ -384,7 +384,16 @@ function computeIndividualReport_(dept, from, to, selectedAgents, roster,
   // surface SHOWS, not the whole fetch -- the fetch reaches back to the
   // 12-month trend start, whose old queue names otherwise "matched" and
   // narrowed a renamed queue's current window to zero (NUM-4's rule).
-  const qsInfo = applyQueueSplitToRows_(srcRows, dept, { assessAgents: roster.names, verdictFromIso: from });
+  // QSV-2 (cycle 262, scan F8): each window this report shows takes its OWN
+  // verdict -- the selected window, the prior window, and (rows in neither)
+  // each trend month -- so a raw queue name that changed inside the 12 months
+  // no longer narrows every earlier month to zero. The fetch holds every
+  // roster row of fetchFrom..fetchTo (evidenceSpan, QSV-1).
+  const qsWindows = [{ from: from, to: to }];
+  if (hasPrior) qsWindows.push({ from: priorFrom, to: priorTo });
+  const qsInfo = applyQueueSplitToRows_(srcRows, dept, {
+    assessAgents: roster.names, verdictWindows: qsWindows,
+    evidenceSpan: { from: fetchFrom, to: fetchTo } });
 
   // Aggregators.
   // aggregatedStats[agent][monthKey] = { rung, missed, answered, ttt, attTotal }

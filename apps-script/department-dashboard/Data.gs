@@ -469,6 +469,45 @@ function getQueueSplitScope_() {
  *      observed queue" indicates the mapping itself is wrong. An `{}` split
  *      contributes no observed queue names, so a genuinely-idle window still
  *      narrows to zero as it should.
+ *
+ *      QSV-1 (cycle 262, scan F2): A QUIET WINDOW IS NOT A MAPPING FAULT. The
+ *      rule above cannot tell "the mapping is wrong" from "nobody rang this
+ *      dept's queues in this window" -- both are roster rows carrying only
+ *      OTHER queue names -- and the shorter the window the likelier the
+ *      second: a one-day view (My Department's default, the daily alert and
+ *      digest, the day quick view, the agent-day header) showed a sub-queue
+ *      department its agents' ALL-QUEUE figures on any day its own queue was
+ *      silent. So a window with names observed and none matched is rolled
+ *      back only if it cannot be shown QUIET (qsQuietWindow_), which needs
+ *      BOTH: (a) every observed name is claimed by SOME department -- a name
+ *      nobody claims may be this dept's own queue under a new raw name, the
+ *      fault B-1 exists for; and (b) the mapping is demonstrably LIVE: a
+ *      roster row matched one of the dept's queues -- on ANY date among the
+ *      rows in hand (matching is today's config against stored names, so one
+ *      match proves the config works for this roster), or, with none in
+ *      hand, inside the QS_VERDICT_LOOKBACK_DAYS_ ending at the window's last
+ *      day (one cached roster read, qsMappingLive_). Anything unknown -- no
+ *      config, no read -- is "not quiet", i.e. the pre-QSV-1 fall-open.
+ *
+ *      QSV-2 (scan F8): ONE VERDICT PER WINDOW. A caller whose fetch spans
+ *      several windows it SHOWS (current, prior, the monthly trend) names
+ *      them in `opts.verdictWindows` ([{from, to}], the shown window first);
+ *      each is judged on its own evidence, and rows in none of them are
+ *      judged per calendar month. Before, the current window's verdict was
+ *      applied to the whole fetch, so a raw queue name that changed inside
+ *      the span narrowed every earlier period to zero. `out.fellOpenUnmatched`
+ *      is the FIRST window's verdict; `out.verdicts` lists every group.
+ *      ONE BASIS WHEN THE SHOWN WINDOW FALLS OPEN: every other group is then
+ *      rolled back with it (`byShown`), exactly as before QSV-2 -- a figure on
+ *      screen is never compared with a prior on a different basis because of
+ *      a fault in the window being shown. The reverse (shown narrowed, an
+ *      older window all-queue) is the F8 case and IS mixed; the caller
+ *      publishes it.
+ *      `opts.verdictFromIso` (NUM-4: one span decides for the whole set) is
+ *      still honoured when no windows are named.
+ *      `opts.evidenceSpan` ({from, to}) declares that the rows hold EVERY
+ *      roster row dated in that span, so a lookback inside it is answered
+ *      from the rows in hand and never read again.
 
  *      DATA-1 (broad-scan 2026-09-23, Batch 11): the evidence is gathered from
  *      the dept's OWN ROSTER rows only. Callers hand this function different
@@ -504,7 +543,13 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
                 // window's splits that this dept claims none of (bounded);
                 // `fellOpenUnmatched` is true when NOTHING matched and the whole
                 // window was rolled back.
-                unmatchedQueues: [], fellOpenUnmatched: false, scope: 'off' };
+                unmatchedQueues: [], fellOpenUnmatched: false, scope: 'off',
+                // QSV-1 / QSV-2: one entry per verdict group, the SHOWN window
+                // first -- { key, from, to, state, rows }, state one of 'none'
+                // (nothing observed), 'narrowed', 'quiet' (nothing matched, and
+                // shown to be a quiet window) or 'fellOpen' (rolled back).
+                // `quiet` is the shown window's.
+                verdicts: [], quiet: false };
   if (!srcRows || !srcRows.length) return out;
   // S2-0: off unless explicitly enabled. Returning the empty shape (applied 0,
   // no dates) means meta.queueSplitFrom stays null and the client renders no
@@ -540,18 +585,48 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
   const assessSet = qsAssessAgentSet_(dept, opts);
 
   // B-1: window-level evidence that the dept's queue mapping is USABLE.
-  // `observedQueues` counts distinct queue names seen in any split this window;
-  // `matchedQueues` counts how many of those the dept claims. Rollback state is
-  // captured per row so a full rollback is exact rather than recomputed.
+  // `observedQueues` counts distinct queue names seen in any split across the
+  // whole row set; `matchedQueues` counts how many of those the dept claims
+  // (both feed the `unmatchedQueues` report). The VERDICT is per group -- one
+  // group per window the caller shows (QSV-2), or one for the whole set --
+  // and rollback state is captured per row so a rollback is exact.
   const observedQueues = {};
   const matchedQueues  = {};
-  const rollback = [];
   // NUM-4: a caller that builds ONE surface from two windows (the Overview
   // tile: a 30-day pass and a year-to-date pass) names the window the verdict
   // belongs to. Evidence dated on or after `opts.verdictFromIso` decides for
   // the whole row set; with none in that span, every row decides, as before.
-  const verdictFrom = (opts && opts.verdictFromIso) ? String(opts.verdictFromIso) : '';
-  const vObserved = {}, vMatched = {};
+  const windows = qsVerdictWindows_(opts);
+  const verdictFrom = (!windows && opts && opts.verdictFromIso) ? String(opts.verdictFromIso) : '';
+  const groups = {}, groupOrder = [];
+  const groupFor = function (dateIso) {
+    const d = String(dateIso || '');
+    let key = 'all', win = null;
+    if (windows) {
+      key = '';
+      for (let w = 0; w < windows.length && !key; w++) {
+        if (d >= windows[w].from && d <= windows[w].to) { key = 'w' + w; win = windows[w]; }
+      }
+      if (!key) key = 'm' + d.slice(0, 7);          // outside every shown window: per month
+    }
+    let g = groups[key];
+    if (!g) {
+      g = groups[key] = { key: key, win: win, observed: {}, matched: {}, vObserved: {}, vMatched: {},
+                          rollback: [], maxDate: '', minDate: '' };
+      groupOrder.push(key);
+    }
+    if (d && (!g.maxDate || d > g.maxDate)) g.maxDate = d;
+    if (d && (!g.minDate || d < g.minDate)) g.minDate = d;
+    return g;
+  };
+  if (windows) windows.forEach(function (w, i) {      // a shown window is reported even when it holds no row
+    groups['w' + i] = { key: 'w' + i, win: w, observed: {}, matched: {}, vObserved: {}, vMatched: {},
+                        rollback: [], maxDate: '', minDate: '' };
+    groupOrder.push('w' + i);
+  });
+  // QSV-1: the dates on which a roster row matched one of the dept's queues --
+  // the in-hand evidence that the mapping is live.
+  const matchDates = {};
 
   for (let i = 0; i < srcRows.length; i++) {
     const row = srcRows[i];
@@ -560,18 +635,18 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
     let split;
     try { split = JSON.parse(raw); } catch (e) { out.unsplitRows++; continue; }   // #3
     if (!split || typeof split !== 'object') { out.unsplitRows++; continue; }
-    out.dates[row.dateIso] = true;
 
+    const g = groupFor(row.dateIso);
     let u = 0, r = 0, m = 0, a = 0, t = 0, n = 0;
     const isEvidence = !assessSet || assessSet[row.agent] === true;
     const inVerdict = isEvidence && !!verdictFrom && String(row.dateIso || '') >= verdictFrom;
     Object.keys(split).forEach(function (qName) {
       const key = String(qName).trim().toLowerCase();
-      if (key && isEvidence) observedQueues[key] = qName;   // keep the RAW spelling for the report
-      if (key && inVerdict) vObserved[key] = true;
+      if (key && isEvidence) { observedQueues[key] = qName; g.observed[key] = qName; }   // keep the RAW spelling for the report
+      if (key && inVerdict) g.vObserved[key] = qName;
       if (!want[key]) return;
-      if (isEvidence) matchedQueues[key] = true;
-      if (inVerdict) vMatched[key] = true;
+      if (isEvidence) { matchedQueues[key] = true; g.matched[key] = true; if (row.dateIso) matchDates[row.dateIso] = true; }
+      if (inVerdict) g.vMatched[key] = true;
       const e = split[qName] || {};
       u += Number(e.u) || 0;
       r += Number(e.r) || 0;
@@ -583,7 +658,7 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
 
     // Snapshot the pre-narrowing figures so fail-open #4 can restore them
     // EXACTLY rather than re-deriving them from the (now overwritten) row.
-    rollback.push({
+    g.rollback.push({
       row: row,
       totalUnique: row.totalUnique, totalRung: row.totalRung,
       totalMissed: row.totalMissed, totalAnswered: row.totalAnswered,
@@ -606,7 +681,6 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
     // them once per DAY and stamps the same value on every agent row, so they
     // were never per-agent -- and there is nothing per-queue to slice.
     row.queueScoped   = true;
-    out.applied++;
 
     // Adoption round (Phase 3 / agent app): narrow the missed-TIMELINE too.
     // The slot cells (K..AC) are ALL-QUEUE times, but each split entry carries
@@ -632,17 +706,14 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
     }
   }
 
-  // Fail-open #4 (B-1). Queue names WERE observed this window and the dept
-  // claims none of them -> the mapping is wrong, not the day. Roll the whole
-  // window back to its all-queue figures and report the fault; narrowing on it
-  // would render a department as zero (or, when only some of its queues are
-  // mapped, quietly short) with nothing on screen saying so.
+  // Fail-open #4 (B-1), per group. Queue names WERE observed and the dept
+  // claims none of them. Unless the window can be shown QUIET (QSV-1), the
+  // mapping is taken to be wrong: the group is rolled back to its all-queue
+  // figures and the fault reported; narrowing on it would render a department
+  // as zero with nothing on screen saying so.
   const observedKeys = Object.keys(observedQueues);
-  const fellOpen = Object.keys(vObserved).length
-    ? !Object.keys(vMatched).length                                  // NUM-4: the named window decides
-    : (observedKeys.length > 0 && !Object.keys(matchedQueues).length);
-  if (fellOpen) {
-    rollback.forEach(function (snap) {
+  const rollBackGroup = function (g) {
+    g.rollback.forEach(function (snap) {
       const r = snap.row;
       r.totalUnique   = snap.totalUnique;
       r.totalRung     = snap.totalRung;
@@ -653,17 +724,52 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
       if (snap.slots !== undefined) r.slots = snap.slots;
       delete r.queueScoped;
     });
-    out.applied = 0;
-    out.dates = {};
-    out.fellOpenUnmatched = true;
-    Logger.log('applyQueueSplitToRows_: ' + dept + ' claims [' + queues.join(', ')
-      + '] but this window\'s splits only carry [' + observedKeys.map(function (k) {
-        return observedQueues[k];
-      }).join(', ') + '] -- NO overlap, so the dept would have reported zero. '
-      + 'Kept the all-queue rollup. Fix the Dept Config "Inbound queue aliases" '
-      + 'for this dept (Operator State #14), then re-check with '
-      + 'auditQueueSplitAttribution() (Operator State #41).');
-  }
+    g.rolledBack = true;
+  };
+  const quietCtx = { dept: dept, queues: queues, want: want, assessSet: assessSet, opts: opts, matchDates: matchDates };
+  let logged = 0;
+  groupOrder.forEach(function (key) {
+    const g = groups[key];
+    const useV = Object.keys(g.vObserved).length > 0;            // NUM-4: the named span decides
+    const decObserved = useV ? g.vObserved : g.observed;
+    const decMatched  = useV ? g.vMatched  : g.matched;
+    const verdict = { key: key, from: g.win ? g.win.from : g.minDate, to: g.win ? g.win.to : g.maxDate,
+                      state: 'none', rows: g.rollback.length };
+    out.verdicts.push(verdict);
+    // QSV-2: the shown window (judged first) fell open -> one basis for
+    // everything on screen; the rest is rolled back with it, unjudged.
+    if (windows && out.verdicts[0] !== verdict && out.verdicts[0].state === 'fellOpen') {
+      rollBackGroup(g);
+      if (g.rollback.length) { verdict.state = 'fellOpen'; verdict.byShown = true; }
+      return;
+    }
+    if (!Object.keys(decObserved).length) return;                // nothing observed: nothing to decide
+    if (Object.keys(decMatched).length) { verdict.state = 'narrowed'; return; }
+    if (qsQuietWindow_(quietCtx, decObserved, g.win ? g.win.to : g.maxDate)) { verdict.state = 'quiet'; return; }
+    verdict.state = 'fellOpen';
+    rollBackGroup(g);
+    if (logged++ < 3) {
+      Logger.log('applyQueueSplitToRows_: ' + dept + ' claims [' + queues.join(', ')
+        + '] but the splits of ' + verdict.from + '..' + verdict.to + ' only carry ['
+        + Object.keys(decObserved).map(function (k) { return decObserved[k]; }).join(', ')
+        + '] -- NO overlap, so the dept would have reported zero. '
+        + 'Kept the all-queue rollup. Fix the Dept Config "Inbound queue aliases" '
+        + 'for this dept (Operator State #14), then re-check with '
+        + 'auditQueueSplitAttribution() (Operator State #41).');
+    }
+  });
+  // What stands after the verdicts: the rows and dates still narrowed.
+  groupOrder.forEach(function (key) {
+    const g = groups[key];
+    if (g.rolledBack) return;
+    out.applied += g.rollback.length;
+    g.rollback.forEach(function (snap) { out.dates[snap.row.dateIso] = true; });
+  });
+  // The verdict a caller publishes is the SHOWN window's: the first named
+  // window, or the whole set.
+  const shown = out.verdicts.length ? out.verdicts[0] : null;
+  out.fellOpenUnmatched = !!(shown && shown.state === 'fellOpen');
+  out.quiet = !!(shown && shown.state === 'quiet');
   // Partial mismatch is NOT rolled back (the matched queues are real and the
   // narrowing is correct for them), but it is still reported -- a dept matching
   // 2 of its 3 raw queue names under-reports silently otherwise.
@@ -675,16 +781,145 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
   return out;
 }
 
+// QSV-1: how far back a quiet window looks for proof that the dept's queue
+// mapping is live. Four weeks, so a calendar month always holds its own
+// lookback (the monthly trend groups never need a second read).
+var QS_VERDICT_LOOKBACK_DAYS_ = 28;
+
+/** PURE. 'YYYY-MM-DD' shifted by whole days (UTC arithmetic, DST-proof). */
+function qsIsoShift_(iso, days) {
+  const d = new Date(String(iso) + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** PURE. opts.verdictWindows -> [{from, to}] (valid ISO pairs only), or null. */
+function qsVerdictWindows_(opts) {
+  const list = opts && opts.verdictWindows;
+  if (!list || !list.length) return null;
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  const out = [];
+  list.forEach(function (w) {
+    const f = String((w && w.from) || ''), t = String((w && w.to) || '');
+    if (iso.test(f) && iso.test(t) && f <= t) out.push({ from: f, to: t });
+  });
+  return out.length ? out : null;
+}
+
 /**
- * Adoption round: the NON-MUTATING per-dept variant for readers whose row
- * array is SHARED across departments (the Company Overview's one-fetch loop,
- * the alert engine's per-date memo). applyQueueSplitToRows_ rewrites rows in
- * place -- correct for the per-dept readers that own their fetch, corrupting
- * for a shared array, where narrowing for dept A must not leak into dept B's
- * pass. Off is ZERO-COST (the original array is returned untouched); on
- * shallow-clones first. Slot narrowing ASSIGNS a fresh array (never mutates),
- * so shallow clones are sufficient.
+ * QSV-1: every queue name SOME department claims ({ lowercased: true }), or
+ * null when that cannot be established (helpers absent, a read failed, no
+ * department maps anything). Each dept's OWN queues (includeChildren:false),
+ * the same set the narrowing uses. Per execution.
  */
+var QS_CLAIMED_QUEUES_MEMO_ = null;
+function qsClaimedQueues_() {
+  if (QS_CLAIMED_QUEUES_MEMO_) return QS_CLAIMED_QUEUES_MEMO_.set;
+  let set = null;
+  try {
+    if (typeof inboundQueuesForDept_ === 'function' && typeof getAllDepartments_ === 'function') {
+      const acc = {};
+      let any = false;
+      (getAllDepartments_() || []).forEach(function (d) {
+        (inboundQueuesForDept_(d, { includeChildren: false }) || []).forEach(function (q) {
+          const v = String(q == null ? '' : q).trim().toLowerCase();
+          if (v) { acc[v] = true; any = true; }
+        });
+      });
+      if (any && !(typeof deptConfigReadFailed_ === 'function' && deptConfigReadFailed_())) set = acc;
+    }
+  } catch (e) {
+    Logger.log('qsClaimedQueues_: could not list every department\'s queues -- a quiet window stays a fall-open: ' + e);
+    set = null;
+  }
+  QS_CLAIMED_QUEUES_MEMO_ = { set: set };
+  return set;
+}
+
+/**
+ * QSV-1: is a window whose roster rows matched NONE of the dept's queues a
+ * QUIET window (keep the narrowing: the dept really took nothing) rather than
+ * a mapping fault (roll back)? Both conditions in the docblock above must
+ * hold; anything that cannot be established answers false, which is the
+ * pre-QSV-1 behaviour. `observed` = the window's deciding { key: rawName }.
+ */
+function qsQuietWindow_(ctx, observed, anchorIso) {
+  if (!anchorIso) return false;
+  // (a) a name NOBODY claims may be this dept's own queue under a new name.
+  const claimed = qsClaimedQueues_();
+  if (!claimed) return false;
+  const keys = Object.keys(observed);
+  for (let i = 0; i < keys.length; i++) if (!claimed[keys[i]]) return false;
+  // (b) the mapping is live: a roster row in hand matched (on any date --
+  // today's config against stored names), else the lookback says so.
+  if (Object.keys(ctx.matchDates).length) return true;
+  const lbFrom = qsIsoShift_(anchorIso, -(QS_VERDICT_LOOKBACK_DAYS_ - 1));
+  const span = ctx.opts && ctx.opts.evidenceSpan;
+  if (span && String(span.from || '') && String(span.from) <= lbFrom && String(span.to || '') >= anchorIso) {
+    return false;       // the rows in hand ARE the whole lookback, and none matched
+  }
+  return qsMappingLive_(ctx.dept, ctx.queues, ctx.want, ctx.assessSet, lbFrom, anchorIso) === true;
+}
+
+/**
+ * QSV-1: did any of the dept's ROSTER rows dated lbFrom..anchorIso carry one
+ * of its queues? true / false, or null when it could not be read (never
+ * cached). One DAL read -- the active source, the sheet behind it -- cached
+ * for the report tier under `qsLive:v1`, keyed on the dept, the anchor, the
+ * queue list, the roster, the source and the freshness tag, so a dept that
+ * genuinely never matches costs one read per day, not one per request.
+ */
+function qsMappingLive_(dept, queues, want, assessSet, lbFrom, anchorIso) {
+  let names = assessSet ? Object.keys(assessSet) : null;
+  if (!names) {
+    try { names = (typeof getRosterForDepartment_ === 'function') ? ((getRosterForDepartment_(dept) || {}).names || null) : null; }
+    catch (e) { names = null; }
+  }
+  const nameSet = {};
+  (names || []).forEach(function (n) { if (n) nameSet[n] = true; });
+  const haveNames = !!(names && names.length);
+  const source = (typeof getDqeReadSource_ === 'function') ? getDqeReadSource_() : 'sheet';
+  let cache = null, key = '';
+  try {
+    cache = CacheService.getScriptCache();
+    key = 'qsLive:v1:' + dept + ':' + anchorIso + ':'
+      + hashAgents_((queues || []).map(function (q) { return String(q).trim().toLowerCase(); })) + ':'
+      + hashAgents_(names || []) + ':' + source + ':' + reportFreshnessTag_();
+    const hit = cache.get(key);
+    if (hit === '1') return true;
+    if (hit === '0') return false;
+  } catch (e) { cache = null; }
+
+  let rows = null;
+  if (source === 'neon' && typeof neonFetchDqeRows_ === 'function') {
+    try {
+      const nr = neonFetchDqeRows_(lbFrom, anchorIso, haveNames ? { agents: names, withQueueSplit: true } : { withQueueSplit: true });
+      if (neonDqeRowsUsable_(nr)) rows = nr;
+    } catch (e) { rows = null; }
+  }
+  if (rows === null && typeof sheetFetchDqeRows_ === 'function') {
+    try { rows = sheetFetchDqeRows_(lbFrom, anchorIso); } catch (e) { rows = null; }
+  }
+  if (!rows || !rows.length) return null;      // nothing read: unknown, never cached
+
+  let live = false;
+  for (let i = 0; i < rows.length && !live; i++) {
+    const r = rows[i];
+    if (haveNames && !nameSet[r.agent]) continue;
+    const raw = String(r.queueSplit == null ? '' : r.queueSplit).trim();
+    if (!raw) continue;
+    let split;
+    try { split = JSON.parse(raw); } catch (e) { continue; }
+    if (!split || typeof split !== 'object') continue;
+    const ks = Object.keys(split);
+    for (let k = 0; k < ks.length; k++) {
+      if (want[String(ks[k]).trim().toLowerCase()]) { live = true; break; }
+    }
+  }
+  if (cache) { try { cache.put(key, live ? '1' : '0', REPORT_CACHE_TTL_SECONDS); } catch (e) { /* harmless */ } }
+  return live;
+}
+
 /**
  * DATA-1: the agent-name set whose rows are B-1 evidence for `dept`, or null
  * to assess every row. Explicit names win; `rowsAreRoster` means the caller's
@@ -1494,7 +1729,15 @@ function computeSummary_(dept, from, to, scope, opts) {
   // surface SHOWS, not the whole fetch -- the fetch reaches back to the
   // prior comparison window, whose old queue names otherwise "matched" and
   // narrowed a renamed queue's current window to zero (NUM-4's rule).
-  const splitInfo = applyQueueSplitToRows_(srcRows, dept, { assessAgents: roster.names, verdictFromIso: from });
+  // QSV-2 (cycle 262, scan F8): and the PRIOR window takes its own verdict --
+  // under the current window's, a raw queue name that changed between the two
+  // narrowed every prior figure (the E5 chips, the prior day bars) to zero.
+  // The fetch holds every row of priorFrom..to, so a quiet-window lookback
+  // inside it is answered from these rows (evidenceSpan, QSV-1).
+  const splitInfo = applyQueueSplitToRows_(srcRows, dept, {
+    assessAgents: roster.names,
+    verdictWindows: [{ from: from, to: to }, { from: priorFrom, to: priorTo }],
+    evidenceSpan: { from: priorFrom, to: to } });
 
   const acc = {};
 
@@ -1914,6 +2157,12 @@ function computeSummary_(dept, from, to, scope, opts) {
       // True when NOTHING matched and the whole window was rolled back to
       // all-queue figures rather than reported as zero.
       queueSplitFellOpen:   splitInfo.fellOpenUnmatched,
+      // QSV-1: nothing in this window matched the dept's queues, and it was
+      // shown to be a QUIET window (the mapping matched within the last four
+      // weeks; every name seen belongs to another department) -- so the zeros
+      // are real. Absent otherwise. QSV-2: the prior window's own verdict.
+      queueSplitQuiet:      splitInfo.quiet ? true : undefined,
+      queueSplitPriorFellOpen: (splitInfo.verdicts[1] && splitInfo.verdicts[1].state === 'fellOpen') ? true : undefined,
       // A dept with no mapped queues is deliberately left un-narrowed rather
       // than shown zeros; the client explains that differently from "your
       // history predates the split". NULL when the narrowing is switched off

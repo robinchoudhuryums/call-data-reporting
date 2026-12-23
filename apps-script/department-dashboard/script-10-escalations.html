@@ -3243,7 +3243,8 @@
     if (!days.length) {
       return '<div class="ds-note">No days with activity for this agent in ' + span + '.</div>';
     }
-    // The agent's roster home the server resolved (its entitlement), so the
+    // The department the server viewed the agent as (the row's department when
+    // the viewer owns it, else their entitled roster home -- QSV-4), so the
     // tint is that dept's standard -- the same one the Answer % column uses.
     const dept = meta.department || (typeof getRequestedDept === 'function' ? getRequestedDept() : '');
     const stripObPaused = !!meta.outboundPaused || reportPaused_('outbound');

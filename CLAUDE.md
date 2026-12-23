@@ -1777,26 +1777,26 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `off`, the code default; production runs `dept`, #42). Every DQE reader narrows through this ONE helper --
   Missed (counts + the K..AC timeline via per-queue `mt`), IR, Insights,
   Overview (tiles/trends; the company HERO stays all-queue on purpose),
-  Alerts, digests, the agent app -- so the flip is one property per
-  Operator State #42's checklist (audit first); the gate lives INSIDE the
-  function so adopters inherit it, and the scope joins every narrowed
-  surface's cache key as a suffix (the CORE-3 pattern) so a flip can't
-  serve the other mode's payload for the TTL. It **FAILS OPEN four ways**
+  Alerts, digests, the agent app, the agent picker (QSV-3) -- so the flip is
+  one property (#42's checklist, audit first); the gate lives INSIDE the
+  function, and the scope joins every narrowed surface's cache key as a
+  suffix (CORE-3). It **FAILS OPEN four ways**
   (showing a dept ZERO calls is worse than too many): no mapped queues, a
   row with no split, unparseable JSON -- and (B-1, assessed per WINDOW,
-  never per row, over the dept's ROSTER rows only so every caller reaches
-  the same verdict -- DATA-1, `queue-split.test.js`) a whole window whose
-  mapped queues match NONE of the splits' RAW queue names, which is a CONFIGURATION fault (the
-  canonical-vs-raw name bridge is the admin-populated "Inbound queue
-  aliases" column, and nothing verifies it is complete -- fix-history B-1
-  has the mechanism; a reader whose fetch spans more than it shows names
-  the verdict's span, `verdictFromIso` -- the Overview tile (NUM-4), My
-  Department, IR, Insights, the agent app (VS-1), `manager-numbers.test.js`). A PARTIAL mismatch keeps its narrowing and reports
+  never per row, over the dept's ROSTER rows only -- DATA-1) a window whose
+  mapped queues match NONE of the splits' RAW queue names AND that cannot be
+  shown QUIET (QSV-1: every name seen is claimed by some dept, and a roster
+  row matched in hand or within 28 days -- `qsQuietWindow_`); that is a
+  CONFIGURATION fault (the canonical-vs-raw bridge is the admin-populated
+  "Inbound queue aliases" column; fix-history B-1). A reader showing several
+  windows names them (`verdictWindows`, shown one first -- My Department, IR,
+  Insights, QSV-2; each judged alone, all rolled back if the shown one is) or
+  one deciding span (`verdictFromIso` -- Overview NUM-4, the agent app);
+  `queue-split.test.js`, `manager-numbers.test.js`. A PARTIAL mismatch keeps its narrowing and reports
   the dropped queue (`meta.queueSplitUnmatched`); each row carries
-  `queueScoped`. `avgAbdWait`/`csrAvgAbdWait` are NOT narrowed (the
-  pipeline stamps one per-DAY value on every row), nor are the AD-derived
-  abandoned-call counts (ids carry no queue identity; L6 drops only the
-  ambiguous AF↔AD pairings so a narrowed ring never drills a wrong call). **Phase 2 INVERTS the
+  `queueScoped`. `avgAbdWait`/`csrAvgAbdWait` are NOT narrowed (one per-DAY
+  value on every row), nor are the AD-derived abandoned-call counts (ids
+  carry no queue identity; L6 drops only the ambiguous AF↔AD pairings). **Phase 2 INVERTS the
   Phase 0 rule:** a `queueScoped` row is never de-duplicated -- two
   narrowed rows PARTITION the agent's day, so summing is correct and
   subtracting would under-count -- EXCEPT against a dept whose whole window
@@ -2271,6 +2271,7 @@ S76 | History Status: one tab says what each date holds and is owed, and the Hea
 S77 | Finish what is owed: one action takes a bulk correction to the end with nobody answering prompts (FWO-1) | Subsystem: CDR Import + Department Dashboard
 S78 | Run Ledger: a one-time repair's run is on record and the Health page reads it; the Neon copy warns on a damaged rebuild (RLG-1, NCK-1) | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
 S79 | Caller Lookup says how far its records reach, and reads the raw call data for the days they lack (CLR-1, CLR-2) | Subsystem: Department Dashboard
+S80 | A sub-queue's quiet day reads zero in a one-day view, and a renamed queue keeps its comparison (QSV-1, QSV-2) | Subsystem: Department Dashboard
 
 ### Frozen Subsystems
 - DQE Report Legacy — manager-facing reports in `apps-script/dqe-report/`. Frozen because migration to Department Dashboard is complete: Individual Report, Performance Report, Compare Ranges, Missed Calls Report, and Low Answer Rate Alerts all live in the dashboard. Replacement: Department Dashboard. Awaiting decommission of the legacy spreadsheet. Unfreeze only if a bug is found in legacy that affects production decisions before the spreadsheet is retired.
