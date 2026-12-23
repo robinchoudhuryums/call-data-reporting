@@ -606,6 +606,15 @@ test('PNA-4: cases and redirects on an exception day are marked and counted; wit
   assert.deepEqual(built.cases.map(function (c) { return [c.callId, c.exceptionDay ? c.exceptionDay.reason : null]; }).sort(),
     [['A1', null], ['A2', '8x8 outage'], ['A3', '8x8 outage']]);
   assert.deepEqual(built.summary.exceptionDays, [{ date: '2026-10-29', reason: '8x8 outage', cases: 2, redirects: 0 }]);
+  // The "answered, then redirected" list is marked and counted the same way.
+  const redirect = { kind: 'inbound', date: '2026-10-29', callId: 'R1', start: '13:00:00', agent: null, journey: [
+    { t: '13:00:00', name: 'A_Q_CSR', kind: 'queue' }, { t: '13:00:10', name: 'Cara', kind: 'answer', talk: 600 },
+    { t: '13:02:00', name: 'Pat', kind: 'answer', talk: 95, transfer: true, consult: true },
+    { t: '13:05:00', name: 'Pia', kind: 'answer', talk: 30, transfer: true, consult: true }] };
+  const withRed = plain(dash.call('trBuildFromRows_', rows.concat([redirect]), fn, '', { markDay: markDay }));
+  assert.equal(withRed.redirects.length, 1);
+  assert.deepEqual(withRed.redirects[0].exceptionDay, { date: '2026-10-29', reason: '8x8 outage' });
+  assert.deepEqual(withRed.summary.exceptionDays, [{ date: '2026-10-29', reason: '8x8 outage', cases: 2, redirects: 1 }]);
   // No day rule (the cdr-import parity mirror, the availability probe): the shape is untouched.
   const bare = plain(dash.call('trBuildFromRows_', rows, fn, ''));
   assert.equal(bare.summary.exceptionDays, undefined);
