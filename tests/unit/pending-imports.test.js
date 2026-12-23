@@ -222,7 +222,7 @@ test('PIPE-2: a bulk pause/stop names the processed dates absent until the archi
 
   // Wiring: both pause paths and the final archive use it; completion clears it.
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'autoImport.js'), 'utf8');
-  const fnStart = src.indexOf('function processBulkQueue()');
+  const fnStart = src.indexOf('function bulkQueueRun_(io)');   // FWO-1: the run's body
   const body = src.slice(fnStart, src.indexOf('\nfunction getDateRange(', fnStart));
   assert.match(body, /bulkLogGap_\(targetSS, queue, index, 'paused \(time limit\)'\)/);
   assert.match(body, /bulkLogGap_\(targetSS, queue, index, 'stopped after an error on ' \+ dateStr\)/);

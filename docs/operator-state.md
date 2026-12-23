@@ -5263,8 +5263,8 @@ When something looks wrong, before assuming a code bug, check:
     demand from **CDR Import → CDR Tools → Refresh History Status**. A publish
     never fails the path it rides on; the Health row warns when the tab is
     more than 3 days old.
-    **Limits.** It is a VIEW: it repairs nothing, and nothing reads it back to
-    decide a write. With Neon unreachable at publish time the seven Neon
+    **Limits.** It is a VIEW: it repairs nothing (#106 does, from a fresh
+    read of its own), and nothing reads the tab back to decide a write. With Neon unreachable at publish time the seven Neon
     columns read `?` and no Neon gap is judged until the next publish (the row
     says so). A Neon zero older than 365 days is not judged (the retention
     prune, #57, may have removed it). Per-date build outcomes come from the
@@ -5273,3 +5273,77 @@ When something looks wrong, before assuming a code bug, check:
     Health row (#96) stays the authority on dates built under older rules.
     The tab is rewritten whole on each publish and kept trimmed to its own
     size (#62), so do not keep notes in it.
+106. **"Finish what is owed" -- one action that works through History Status
+    (FWO-1..5, cycle 262 Expansion H2 / G6; cdr-import `finishOwed.js`).**
+    **CDR Import → CDR Tools → Finish what is owed…** reads what every date
+    is owed (the #105 judgement, rebuilt on the spot), shows what it is about
+    to do, and on OK runs in the background from its own one-shot trigger,
+    rescheduling itself until nothing it may do is left. One email when it
+    ends; the `History Status` tab is republished then.
+    **What it does, in order.**
+    (1) **An open bulk queue**, to its end and through its archive -- no
+    "Resume Bulk Processing" clicks and no "Continue?" prompts. A date that
+    fails is noted (`BULK_FAILED_DATES`, shown as `bulk-failed`) and skipped.
+    **Three failing dates in a row stop it with the queue open**: a cause
+    that fails every date would otherwise delete each date's rows in turn.
+    (2) **Once, the dates a bulk run closed as failed**, while their
+    `Call_Legs` tabs are still held -- the same force rebuild they were queued
+    for. A date that fails again stays listed for you.
+    (3) **Pending Archive** rows no open bulk run owns.
+    (4) **The bulk run's Neon copy** (#56), retrying once the dates it had set
+    aside as failed. **`BULK_HOLD_NEON` is respected**: a held copy is named
+    in the email and left for you -- an unattended run never releases it.
+    (5) **The deferred Neon mirror queue** (#22).
+    (6) **Archive mirror gaps**: a `processBatchArchive:CDR:neon` / `:QCD:neon`
+    failure row newer than that step's last success and no older than 45
+    days -- every date in its span that the sheet holds is re-mirrored from
+    the sheet, and a `success` row under the same step closes the gap.
+    Nothing did this before; the dates used to wait for someone to run #35.
+    (7) **Make a date whole** (#56) for each date History Status says can be
+    fixed that way -- the tab is held, or only sheet-sourced Neon tables are
+    missing. This is what heals a daily Direct write that missed Neon while
+    its tab exists. With the tab gone, the Direct COUNTS go to Neon from the
+    sheet through the bulk run's Neon copy (the per-call list cannot be
+    rebuilt without the tab).
+    Then the Neon copy and the mirror queue once more, for what (7) queued.
+    **What it will not do.** It never deletes or force-rebuilds a date nobody
+    queued: make-whole only fills what is missing, and the one force rebuild
+    is step (2). It does not touch a date still in the failed-import ledger
+    (the daily catch-up retries it; a parked one needs its tab fixed), nor
+    make a `bulk-failed` date "whole" -- that would bless old rows the rebuild
+    never replaced. It makes at most 30 dates whole per run, and tries a date
+    **at most twice for the same owed codes** (`FINISH_OWED_TRIED`); after
+    that the date is listed in the email as "tried here" and left to you.
+    **Read that list the first few times.** The rule that decides what a date
+    is owed has not met every real shape of data yet (FO-262-8). A date that
+    stays listed after two tries is either a real gap whose source is gone or
+    a date the rule misjudges -- if it is in fact complete, report it so the
+    rule can be corrected. The cost of a misjudged date is two bounded,
+    non-destructive attempts, never a loop.
+    **When it stops by itself** (email subject "STOPPED -- needs you", and a
+    `finishOwed` failure row on Pipeline Health, so the Health page's
+    pipeline-failures row and the failure watchdog #32 both carry it): the
+    failing streak in (1); a final archive that failed twice; three runs in a
+    row that did not reach their end (the execution ceiling, #70 -- lower
+    `BULK_TIME_LIMIT_MS`); 60 runs or 24 hours; the script lock never free
+    for two hours. The queue and every list are left as they were, and
+    running "Finish what is owed…" again continues. Neon unreachable is not a
+    stop: after one 20-minute wait the Neon steps are skipped and said so.
+    **Stopping it yourself:** CDR Tools → Bulk Export → **Stop finishing what
+    is owed**. A run in flight stops before its next date and emails what it
+    did; between runs it closes at once. Nothing already done is undone, and
+    an open bulk queue stays open for Resume or for the next "Finish…".
+    **It yields to the daily import.** Each run holds the script lock for
+    minutes at a time; a daily import that finds it held schedules its
+    one-shot catch-up (ING-4), and while that catch-up is waiting the run
+    pauses before its next date and waits 8 minutes (up to six times in a
+    row) so the import goes first. The email says how often it waited.
+    **Safety net:** every run first schedules a fallback trigger 45 minutes
+    out, so a run the platform kills is continued rather than lost. Its state
+    is engine state (`FINISH_OWED_STATE`, `FINISH_OWED_STOP`,
+    `FINISH_OWED_TRIED`); do not set these by hand -- deleting
+    `FINISH_OWED_TRIED` lets tried-out dates be tried again.
+    **It replaces no tool.** Resume Bulk Processing, Process Batch Archive,
+    Finish Neon copy, the mirror's Run now and Make a date whole all work as
+    before and can take turns with it on the same queue. Walk Regression
+    Scenario S77 after the push. Pinned by `tests/unit/finish-owed.test.js`.

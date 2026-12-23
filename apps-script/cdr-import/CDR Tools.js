@@ -46,6 +46,7 @@ function onOpen() {
   const bulkSubMenu = ui.createMenu('📦 Bulk Export')
     .addItem('Bulk Export',                     'bulkHistoricalUpdate')
     .addItem('Resume Bulk Processing',          'processBulkQueue')
+    .addItem('Stop finishing what is owed',     'stopFinishOwed')   // FWO-1: ends a "Finish what is owed…" run
     .addItem('Finish Neon copy for the last bulk run', 'finishBulkNeonMirror')   // BM-1
     .addItem('Drop failed Neon-copy dates', 'dropFailedBulkNeonDates')   // FO-261-21
     .addItem('Clear an empty date from Neon…', 'clearEmptyDqeDateFromNeon')   // NC-1
@@ -99,6 +100,7 @@ function onOpen() {
     .addItem("Manual Export", "runManualExport")
     .addItem("Make a date whole…", "makeDateWhole")   // G1: only what the date is missing, never deletes
     .addItem("Refresh History Status", "refreshHistoryStatus")   // HST-1: what each date holds and is owed
+    .addItem("Finish what is owed…", "finishWhatIsOwed")         // FWO-1: works through that list by itself (#106)
     .addSubMenu(bulkSubMenu)
     .addSubMenu(filterSubMenu)
     .addSeparator()

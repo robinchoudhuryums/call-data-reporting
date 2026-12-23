@@ -267,7 +267,7 @@ test('HST-1: the failed-dates list keeps the newest dates under its cap', functi
 
 test('HST-1: the bulk run notes a failed date, clears a rebuilt one, and publishes when it closes', function () {
   const src = SRC('cdr-import/autoImport.js');
-  const run = src.slice(src.indexOf('function processBulkQueue()'), src.indexOf('function getDateRange('));
+  const run = src.slice(src.indexOf('function bulkQueueRun_(io)'), src.indexOf('function getDateRange('));   // FWO-1: the run's body
   assert.match(run, /startsWith\("PARTIAL"\)[\s\S]{0,700}hsBulkFailedNote_\(dateStr/, 'a PARTIAL date is kept');
   assert.match(run, /Failed \(\$\{e\.message\}\)`\);\s*\n\s*if \(typeof hsBulkFailedNote_ === 'function'\) hsBulkFailedNote_\(dateStr/,
     'a thrown date is kept');
@@ -406,6 +406,15 @@ test('HST-1: the tab holds a row per date with what it has, what it is owed and 
   assert.deepEqual(Array.from(t.grid[1]), Array.from(h.ctx.HISTORY_STATUS_HEADERS_));
   assert.equal(t.grid.length, 2 + 30, 'yesterday back 30 days; today is not a row');
   assert.equal(t.grid[2][0], '2026-12-17', 'newest first');
+  // FWO-3: the same judgement as DATA, for "Finish what is owed" -- only dates
+  // owed something, each with what the run may do for it.
+  const gapDate = built.dates.filter(function (d) { return d.iso === '2026-12-15'; })[0];
+  assert.deepEqual(gapDate.owed, ['neon:dqe_history']);
+  assert.equal(gapDate.route, 'whole', 'a Neon table the sheet can refill');
+  assert.equal(gapDate.needs, 'you');
+  assert.equal(built.dates.filter(function (d) { return d.iso === '2026-12-17'; }).length, 0, 'a whole date is not in the list');
+  assert.equal(built.dates.length, t.grid.slice(2).filter(function (r) { return r[t.grid[1].indexOf('Owed')] !== ''; }).length,
+    'one entry per row that owes something');
 
   const whole = t.byIso['2026-12-17'];
   assert.equal(whole['Call_Legs tab'], 'held');

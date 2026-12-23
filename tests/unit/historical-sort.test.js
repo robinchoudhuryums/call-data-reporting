@@ -436,7 +436,8 @@ test('CR-5: cdr-import sets the marker once the workbook is open and clears it i
   const key = /var BULK_IN_PROGRESS_KEY_ = '([^']+)';/.exec(imp);
   const key2 = /var HISTORICAL_SORT_BULK_KEY_ = '([^']+)';/.exec(rep);
   assert.ok(key && key2 && key[1] === key2[1], 'writer and reader agree on the metadata key');
-  const fn = imp.slice(imp.indexOf('function processBulkQueue('), imp.indexOf('\nfunction ', imp.indexOf('function processBulkQueue(') + 1));
+  // FWO-1: the run's body is bulkQueueRun_; processBulkQueue is its UI wrapper.
+  const fn = imp.slice(imp.indexOf('function bulkQueueRun_('), imp.indexOf('\nfunction ', imp.indexOf('function bulkQueueRun_(') + 1));
   assert.ok(fn.indexOf('bulkMarkerSet_(targetSS);') > fn.indexOf('targetSS = SpreadsheetApp.openById('), 'set after the open');
   assert.match(fn, /\} finally \{\s*\n\s*bulkMarkerClear_\(bulkMarkerSS\);/, 'cleared on every exit');
   // Behavioural: the writer adds a DOCUMENT-visible marker and removes it again.

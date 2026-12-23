@@ -1873,7 +1873,8 @@ function healthHistoryOwedVerdict_(grid, todayIso) {
       value: you.length + ' date(s) need action — ' + shown.map(function (y) { return y.iso + ' (' + y.owed + ')'; }).join(', ')
         + (you.length > shown.length ? ' …' : '') + (auto ? ' · ' + auto + ' more clearing on their own' : ''),
       hint: shown.map(function (y) { return y.iso + ': ' + y.next; }).join(' ')
-        + ' Every date and its next action is in ' + where + '.' + tail
+        + ' Every date and its next action is in ' + where + '. CDR Import → CDR Tools → "Finish what is owed…" '
+        + 'does by itself what it can of these and emails the rest (Operator State #106).' + tail
         + (notRead ? ' NOT READ at that publish: ' + notRead + '.' : '') };
   }
   if (notRead) {

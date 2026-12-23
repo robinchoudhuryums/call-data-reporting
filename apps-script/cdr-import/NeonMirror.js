@@ -156,9 +156,24 @@ function runNeonMirror_() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) { Logger.log('runNeonMirror_: lock busy, skipping this run.'); return; }
   try {
+    return nmDrainQueue_();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * FWO-2 (cycle 262, Expansion H2): the drain itself, for a caller that ALREADY
+ * holds the script lock -- runNeonMirror_ above, and "Finish what is owed"
+ * (finishOwed.js), which drains the queue as one of its steps. Returns
+ * { empty } or { done, left, gaveUp, unbudgeted } (counts of DATES, except
+ * `left`, the queue ROWS kept).
+ */
+function nmDrainQueue_() {
+  {
     var ss = SpreadsheetApp.openById(getTargetSsId_());
     var sh = ss.getSheetByName(NEON_MIRROR_QUEUE_SHEET);
-    if (!sh || sh.getLastRow() < 2) { Logger.log('runNeonMirror_: queue empty.'); return; }
+    if (!sh || sh.getLastRow() < 2) { Logger.log('runNeonMirror_: queue empty.'); return { empty: true }; }
 
     var tz   = Session.getScriptTimeZone();
     var rows = sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues();
@@ -282,8 +297,8 @@ function runNeonMirror_() {
     if (remaining.length) sh.getRange(2, 1, remaining.length, 4).setValues(remaining);
     Logger.log('runNeonMirror_: processed %s date(s); %s row(s) left queued; %s date(s) gave up.',
       Object.keys(done).length, remaining.length, gaveUp.length);
-  } finally {
-    lock.releaseLock();
+    return { done: Object.keys(done).length, left: remaining.length, gaveUp: gaveUp.length,
+             unbudgeted: unbudgeted.length, failed: Object.keys(hardFailed).length };
   }
 }
 

@@ -383,16 +383,63 @@ function bulkCompleteNote_(queueLength, tally) {
     + '; the queued rows are archived to the historical sheets.';
 }
 
+/**
+ * CDR Tools -> Bulk Export -> "Resume Bulk Processing" (and the tail of Bulk
+ * Export). The spreadsheet-UI run: every pause, every failing date and the
+ * close is an alert a person answers. FWO-1 (cycle 262, Expansion H2): the
+ * work itself is bulkQueueRun_, which "Finish what is owed" (finishOwed.js)
+ * drives from a trigger with no UI at all.
+ */
 function processBulkQueue() {
-  const ui    = SpreadsheetApp.getUi();
+  const ui = SpreadsheetApp.getUi();
+  return bulkQueueRun_({
+    alert: function (title, msg) { ui.alert(title, msg, ui.ButtonSet.OK); },
+    continueAfterError: function (dateStr, e) {
+      return ui.alert("❌ Error on " + dateStr, `${e.message}\n\nContinue?`, ui.ButtonSet.YES_NO) == ui.Button.YES;
+    },
+  });
+}
+
+// FWO-1: how many dates in a row may fail before a run with nobody watching
+// stops. A date that fails alone is a bad tab; three in a row is a cause that
+// will fail every date left -- and each one has its DQE rows deleted first.
+var BULK_HEADLESS_MAX_FAIL_STREAK_ = 3;
+
+/**
+ * FWO-1: the bulk run, with every question it asks a person passed in as `io`
+ * (all optional -- with none it runs headless):
+ *   alert(title, msg)             a pause / stop / close message;
+ *   continueAfterError(date, e)   a date THREW: true = note it and go on. With
+ *                                 no function the date is noted and skipped;
+ *   maxFailStreak, failStreak     stop after this many failing dates IN A ROW
+ *                                 (a throw or a "not fully rebuilt"), counted
+ *                                 across pauses from `failStreak`. 0 = never,
+ *                                 the UI run's behaviour;
+ *   shouldPause()                 true = pause before the next date, as the
+ *                                 time limit does;
+ *   callerHoldsLock               the caller already holds the script lock.
+ * Returns { state, ... }: 'none' (no queue) | 'busy' | 'no-target' | 'paused'
+ * | 'stopped' (why: 'declined' | 'streak') | 'archive-failed' | 'complete'.
+ * Queue state lives in bulkQueue / bulkIndex / bulkReport, exactly as before,
+ * so the UI run and the headless run can take turns on one queue.
+ */
+function bulkQueueRun_(io) {
+  io = io || {};
+  const say = function (title, msg) { if (typeof io.alert === 'function') io.alert(title, msg); };
+  // A toast needs the spreadsheet UI; a trigger run has none.
+  const toast = function (msg, title) {
+    try { SpreadsheetApp.getActiveSpreadsheet().toast(msg, title, -1); } catch (toastErr) { /* no UI */ }
+  };
+  const maxFailStreak = Math.max(0, Number(io.maxFailStreak) || 0);
+  let failStreak = Math.max(0, Number(io.failStreak) || 0);
   const props = PropertiesService.getScriptProperties();
   const queue  = JSON.parse(props.getProperty("bulkQueue")  || "[]");
   let   index  = parseInt(props.getProperty("bulkIndex")    || "0");
   const report = JSON.parse(props.getProperty("bulkReport") || "[]");
 
   if (queue.length === 0) {
-    ui.alert("No Queue", "No active queue found.", ui.ButtonSet.OK);
-    return;
+    say("No Queue", "No active queue found.");
+    return { state: 'none' };
   }
 
   // F-17: the bulk loop rewrites the shared Raw Data sheet and appends to
@@ -403,11 +450,11 @@ function processBulkQueue() {
   // per INVOCATION: it releases at every pause ("Resume Bulk Processing"),
   // so a concurrent daily import slots in cleanly BETWEEN chunks; during a
   // chunk it skips with a console log (recover via Manual Processing).
-  const bulkLock = LockService.getScriptLock();
-  if (!bulkLock.tryLock(15000)) {
-    ui.alert("⚠️ Busy", "Another import is running (daily trigger or manual export). "
-      + "Wait for it to finish, then click 'Resume Bulk Processing'.", ui.ButtonSet.OK);
-    return;
+  const bulkLock = io.callerHoldsLock ? null : LockService.getScriptLock();
+  if (bulkLock && !bulkLock.tryLock(15000)) {
+    say("⚠️ Busy", "Another import is running (daily trigger or manual export). "
+      + "Wait for it to finish, then click 'Resume Bulk Processing'.");
+    return { state: 'busy' };
   }
   let bulkMarkerSS = null;   // CR-5: cleared in the finally below
   try {
@@ -435,8 +482,8 @@ function processBulkQueue() {
   try {
     targetSS = SpreadsheetApp.openById(getTargetSsId_());
   } catch (e) {
-    ui.alert("Critical Error", "Could not open Target Spreadsheet. Aborting.", ui.ButtonSet.OK);
-    return;
+    say("Critical Error", "Could not open Target Spreadsheet. Aborting.");
+    return { state: 'no-target', error: (e && e.message) ? e.message : String(e) };
   }
   bulkMarkerSS = targetSS;
   bulkMarkerSet_(targetSS);   // CR-5
@@ -452,21 +499,24 @@ function processBulkQueue() {
   };
 
   while (index < queue.length) {
-    if (Date.now() - batchStartTime > TIME_LIMIT) {
+    const asked = typeof io.shouldPause === 'function' && !!io.shouldPause();
+    if (asked || Date.now() - batchStartTime > TIME_LIMIT) {
       const remaining = queue.length - index;
       props.setProperty("bulkIndex",  String(index));
       saveBulkReport_(props, report);   // R8-B3: capped + non-fatal
       const gap = bulkLogGap_(targetSS, queue, index, 'paused (time limit)');   // PIPE-2
-      ui.alert("⏳ Time Limit", `Paused to avoid timeout.\n${remaining} dates remaining.\n\n`
+      say("⏳ Time Limit", `Paused to avoid timeout.\n${remaining} dates remaining.\n\n`
         + (gap ? `⚠️ Until then, ${gap}.\n\n` : '')
-        + `Click 'Resume Bulk Processing' to continue.`, ui.ButtonSet.OK);
-      return;
+        + `Click 'Resume Bulk Processing' to continue -- or CDR Tools → "Finish what is owed…" `
+        + `to let the rest run by itself.`);
+      return { state: 'paused', asked: asked, remaining: remaining, index: index, failStreak: failStreak };
     }
 
     const dateStr = queue[index];
+    let dateFailed = false;   // FWO-1: a throw or a "not fully rebuilt" -- the streak's unit
 
     try {
-      SpreadsheetApp.getActiveSpreadsheet().toast(`Processing ${dateStr} (${index + 1}/${queue.length})...`, "Bulk Progress", -1);
+      toast(`Processing ${dateStr} (${index + 1}/${queue.length})...`, "Bulk Progress");
 
       const result = processNewImport(true, dateStr, true, targetSS, histDateCache);
 
@@ -481,36 +531,52 @@ function processBulkQueue() {
           + `Re-run this date before trusting it.`);
         // HST-1: kept after the closing alert, so History Status can still name it.
         if (typeof hsBulkFailedNote_ === 'function') hsBulkFailedNote_(dateStr, 'not fully rebuilt: ' + result.split(" | ").slice(1).join("; "));
+        dateFailed = true;
         } else if (result.startsWith("DONE")) {
         const time = result.split(" | ")[0].split(": ")[1];
         const counts = result.includes(" | ") ? ` — ${result.split(" | ").slice(1).join(" | ")}` : "";
         report.push(`✅ ${dateStr}: Success (${time}${counts})`);
         if (typeof hsBulkFailedClear_ === 'function') hsBulkFailedClear_(dateStr);   // HST-1
+        failStreak = 0;
         } else {
         report.push(`⚠️ ${dateStr}: ${result}`);
       }
 
     } catch (e) {
-      const userChoice = ui.alert("❌ Error on " + dateStr, `${e.message}\n\nContinue?`, ui.ButtonSet.YES_NO);
-      if (userChoice == ui.Button.YES) {
+      // FWO-1: with nobody to ask, a failing date is noted and skipped.
+      const goOn = typeof io.continueAfterError === 'function' ? !!io.continueAfterError(dateStr, e) : true;
+      if (goOn) {
         report.push(`❌ ${dateStr}: Failed (${e.message})`);
         if (typeof hsBulkFailedNote_ === 'function') hsBulkFailedNote_(dateStr, 'failed: ' + e.message);   // HST-1
+        dateFailed = true;
       } else {
         props.setProperty("bulkIndex",  String(index));
         saveBulkReport_(props, report);   // R8-B3: capped + non-fatal
         const gap = bulkLogGap_(targetSS, queue, index, 'stopped after an error on ' + dateStr);   // PIPE-2
-        ui.alert("⛔ Stopped", "Bulk processing stopped."
-          + (gap ? `\n\n⚠️ ${gap}. Click 'Resume Bulk Processing' to finish the run.` : ''), ui.ButtonSet.OK);
-        return;
+        say("⛔ Stopped", "Bulk processing stopped."
+          + (gap ? `\n\n⚠️ ${gap}. Click 'Resume Bulk Processing' to finish the run.` : ''));
+        return { state: 'stopped', why: 'declined', date: dateStr, index: index, failStreak: failStreak };
       }
     }
 
     index++;
     props.setProperty("bulkIndex",  String(index));
     saveBulkReport_(props, report);   // R8-B3: capped + non-fatal
+
+    // FWO-1: several failing dates in a row is a cause, not a bad tab. Every
+    // further date would have its rows deleted and not rebuilt, so the run
+    // stops here with the queue open; the failed dates are already noted.
+    if (dateFailed) failStreak++;
+    if (dateFailed && maxFailStreak && failStreak >= maxFailStreak && index < queue.length) {
+      const gap = bulkLogGap_(targetSS, queue, index, 'stopped after ' + failStreak + ' failing dates in a row (last: ' + dateStr + ')');
+      say("⛔ Stopped", `Bulk processing stopped: ${failStreak} dates in a row failed (last: ${dateStr}).`
+        + (gap ? `\n\n⚠️ ${gap}.` : ''));
+      return { state: 'stopped', why: 'streak', date: dateStr, index: index, failStreak: failStreak,
+               remaining: queue.length - index };
+    }
   }
 
-  SpreadsheetApp.getActiveSpreadsheet().toast("Archiving all dates...", "Final Step", -1);
+  toast("Archiving all dates...", "Final Step");
   const tally = bulkReportTally_(report);   // RB-7: before the archive lines join the report
   try {
     // BA-2: the sort runs after the run is closed (below), not inside the archive.
@@ -539,11 +605,11 @@ function processBulkQueue() {
     // Resume (index is past the last date) goes straight back to the archive.
     props.setProperty("bulkIndex", String(queue.length));
     saveBulkReport_(props, report);
-    ui.alert("⚠️ Archive failed", `Every date was processed, but the final archive failed:\n${e.message}\n\n`
+    say("⚠️ Archive failed", `Every date was processed, but the final archive failed:\n${e.message}\n\n`
       + (gap ? `⚠️ ${gap}.\n\n` : '')
       + `The bulk run stays open so its queued rows cannot be cleared by hand. Click 'Resume Bulk `
-      + `Processing' to retry the archive (or run 'Process Batch Archive').`, ui.ButtonSet.OK);
-    return;
+      + `Processing' to retry the archive (or run 'Process Batch Archive').`);
+    return { state: 'archive-failed', error: (e && e.message) ? e.message : String(e), tally: tally };
   }
 
   // BM-1: the bulk path rebuilds DQE and Direct with the per-date Neon mirror
@@ -595,14 +661,15 @@ function processBulkQueue() {
   if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk run closed', targetSS);
 
   // RB-1 / RB-7: a run with failed dates must not close under a plain "Complete".
-  ui.alert(tally.failed
+  say(tally.failed
       ? `⚠️ Bulk finished — ${tally.failed} date(s) FAILED or were not fully rebuilt (marked ❌)`
       : "Bulk Complete",
-    report.join("\n"), ui.ButtonSet.OK);
+    report.join("\n"));
+  return { state: 'complete', dates: queue.length, tally: tally, report: report, sortNote: sortNote || '' };
 
   } finally {
     bulkMarkerClear_(bulkMarkerSS);   // CR-5 -- a pause ends the marker too
-    bulkLock.releaseLock();   // F-17 -- also runs on the pause/stop returns
+    if (bulkLock) bulkLock.releaseLock();   // F-17 -- also runs on the pause/stop returns
   }
 }
 
@@ -1672,7 +1739,10 @@ function bulkArchiveMirrorResumed_(targetSS, type, batch, kept) {
 }
 
 function processBatchArchive(silent = false, callerHoldsLock = false, opts = null) {
-  const ui = SpreadsheetApp.getUi();
+  // FWO-1: "Finish what is owed" runs this from a trigger, where getUi()
+  // throws -- resolve it best-effort (the ING-4 rule in processNewImport).
+  let ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (uiErr) { ui = null; }
   const archiveT0 = Date.now();
   // F-17: the standalone menu path ("Process Batch Archive") writes the four
   // history sheets, so it must hold the same script lock as the import
@@ -1682,7 +1752,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   if (!callerHoldsLock) {
     archiveLock = LockService.getScriptLock();
     if (!archiveLock.tryLock(15000)) {
-      if (!silent) ui.alert("⚠️ Busy", "Another import is running. Try again in a moment.", ui.ButtonSet.OK);
+      if (!silent && ui) ui.alert("⚠️ Busy", "Another import is running. Try again in a moment.", ui.ButtonSet.OK);
       return { cdrCount: 0, qpathCount: 0, qcdCount: 0, csrCount: 0, skippedBusy: true };
     }
   }
@@ -1691,7 +1761,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   const pendingSheet = targetSS.getSheetByName("Pending Archive");
 
   if (!pendingSheet || pendingSheet.getLastRow() <= 1) {
-    if (!silent) ui.alert("No Pending Data", "Pending Archive sheet is empty.", ui.ButtonSet.OK);
+    if (!silent && ui) ui.alert("No Pending Data", "Pending Archive sheet is empty.", ui.ButtonSet.OK);
     return { cdrCount: 0, qpathCount: 0, qcdCount: 0, csrCount: 0 };
   }
 
@@ -1966,7 +2036,9 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   // the clearing `bulkBackfill:paused` success -- so the Health row stayed red
   // until some later bulk run completed. Log it here too, and close a bulk
   // run that had nothing left but this archive (every date processed).
-  if (!callerHoldsLock) {
+  // FWO-1: opts.standalone -- "Finish what is owed" holds the lock itself but
+  // runs this as the standalone archive, so the same closing applies.
+  if (!callerHoldsLock || (opts && opts.standalone)) {
     try {
       logPipelineHealthWithFallback_(targetSS, {
         step: 'bulkBackfill:paused', status: 'success', rows: totalPendingRows,
@@ -1999,7 +2071,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   const sortNote = (opts && opts.skipSort) ? ''
     : sortHistoryAfterArchive_(targetSS, archiveT0 + bulkTimeLimitMs_());
 
-  if (!silent) {
+  if (!silent && ui) {
     ui.alert(
       "✅ Archive Complete",
       `CDR History: +${cdrRows.length}\n` +
@@ -4521,7 +4593,14 @@ function runPendingImportCatchUp_() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) { schedulePendingImportCatchUp_(5); return; }
   try {
+    const t0 = Date.now();
     processPendingImports_();
+    // FO-262-10 (FWO-5): this path finishes dates the daily trigger left, so
+    // what History Status says they are owed changes here too -- republish,
+    // unless the catch-up already used the run's time budget. Never throws.
+    if (typeof historyStatusPublishSafe_ === 'function' && Date.now() - t0 < bulkTimeLimitMs_()) {
+      historyStatusPublishSafe_('catch-up import');
+    }
   } finally {
     lock.releaseLock();
   }

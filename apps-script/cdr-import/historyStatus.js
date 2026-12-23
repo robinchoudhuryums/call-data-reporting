@@ -19,9 +19,10 @@
  * read by the dashboard's `history-owed` Health row and by H2's "finish what
  * is owed"), who has to act (`you` / `auto`) and the next action in words.
  *
- * It is a VIEW, not a third ledger: nothing reads it back to decide a write,
- * and every figure in it is re-read from its own source on each publish. It
- * repairs nothing (H2 does). Published by the nightly retention prune, the
+ * It is a VIEW, not a third ledger: nothing reads the TAB back to decide a
+ * write, and every figure in it is re-read from its own source on each
+ * publish. It repairs nothing: "Finish what is owed" (finishOwed.js, H2) does,
+ * from a fresh historyStatusBuild_ of its own, never from the tab. Published by the nightly retention prune, the
  * daily import, the bulk run's close, the bulk Neon copy and CDR Tools ->
  * "Refresh History Status". Operator State #105.
  *
@@ -220,8 +221,52 @@ function hsOwed_(d) {
           if (o === 'failure' || (o === '' && d.phCovers && workday)) owed.push('neon:' + x[0]);
         });
     }
+  } else if (!d.neon && d.neonInRetention !== false && !L.mirrorQueue) {
+    // FO-262-7 (FWO-5): Neon was not read (unreachable / not checked), so no
+    // count can say a table lacks the date -- but a mirror FAILURE on record
+    // that is at least as new as the output's own latest build still does.
+    // (The daily writer logs the sheet row first, then the mirror's failure;
+    // a later re-import logs a newer sheet row and supersedes it. DQE's mirror
+    // row, `buildDQE:neon`, carries no date tag and is not read here.)
+    var lost = function (k) {
+      var f = ph[k + ':neon'], b = ph[k];
+      return !!(f && f.status === 'failure' && (!b || f.at >= b.at));
+    };
+    if (has.CDR && lost('CDR')) owed.push('neon:call_history_dept');
+    if (has.QCD && lost('QCD')) owed.push('neon:qcd_history');
+    if (!L.bulkNeon && has.Direct && lost('Direct')) owed.push('neon:direct_call_history');
   }
   return owed;
+}
+
+/**
+ * PURE. FWO-3: what "Finish what is owed" (finishOwed.js) may do for a date's
+ * OWN gaps -- '' (nothing: a person, the daily catch-up or another step of the
+ * run owns it), 'whole' (Make a date whole), 'neon-copy' (the Direct counts
+ * from the sheet, through the bulk run's Neon copy) or 'whole+neon-copy'.
+ * Deliberately narrow:
+ *   - a date on the bulk queue, in Pending Archive, in the Neon copy or the
+ *     mirror queue is being handled by that list's own step;
+ *   - a date the bulk run FAILED on is not made whole: make-whole fills what
+ *     is missing and would call a date "whole" whose old rows were never
+ *     replaced -- it needs the force rebuild it was queued for;
+ *   - a parked import needs its tab fixed; a retrying one is the catch-up's;
+ *   - without the Call_Legs tab only what the SHEETS can supply is done.
+ */
+function hsFinishRoute_(d, owed) {
+  owed = owed || [];
+  var has = function (prefix) { return owed.some(function (c) { return c.indexOf(prefix) === 0; }); };
+  if (has('list:bulk-queue') || has('list:pending-archive') || has('list:bulk-failed')
+      || has('list:import-parked') || has('list:import-retry') || has('list:bulk-neon(')
+      || has('list:mirror-queue')) return '';
+  var sheetOwed = owed.indexOf('import') !== -1 || has('sheet:');
+  var neon = owed.filter(function (c) { return c.indexOf('neon:') === 0; }).map(function (c) { return c.slice(5); });
+  if (!sheetOwed && !neon.length) return '';
+  if (d && d.tab) return 'whole';
+  if (sheetOwed) return '';   // the source is gone: a person re-imports it (#56)
+  var fromSheet = neon.filter(function (t) { return t === 'call_history_dept' || t === 'qcd_history' || t === 'dqe_history'; });
+  var direct = neon.indexOf('direct_call_history') !== -1;
+  return [fromSheet.length ? 'whole' : '', direct ? 'neon-copy' : ''].filter(String).join('+');
 }
 
 /**
@@ -616,6 +661,7 @@ function historyStatusBuild_(targetSS, opts) {
   var dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
   var rows = [];
+  var dates = [];   // FWO-3: the same judgement, as data, for "Finish what is owed"
   var owedYou = 0, owedAuto = 0;
   isos.forEach(function (iso) {
     var has = {};
@@ -653,6 +699,9 @@ function historyStatusBuild_(targetSS, opts) {
     });
     row.push(hsRulesCell_(ledger[iso], currentRules), onList.join(', '), owed.join('; '), next.needs, next.action);
     rows.push(row);
+    if (owed.length) {
+      dates.push({ iso: iso, tab: d.tab, owed: owed, needs: next.needs, action: next.action, route: hsFinishRoute_(d, owed) });
+    }
   });
 
   return {
@@ -663,7 +712,7 @@ function historyStatusBuild_(targetSS, opts) {
       from: isos.length ? isos[isos.length - 1] : '', to: isos.length ? isos[0] : '',
       notes: lists.notes,
     },
-    rows: rows, owedYou: owedYou, owedAuto: owedAuto,
+    rows: rows, dates: dates, owedYou: owedYou, owedAuto: owedAuto,
   };
 }
 
@@ -738,7 +787,7 @@ function refreshHistoryStatus() {
   finally { lock.releaseLock(); }
   var msg = built.owedYou
     ? built.owedYou + ' date(s) need you — open the "' + HISTORY_STATUS_SHEET_ + '" tab in the CDR Report workbook; '
-      + 'the Next action column says what to run.'
+      + 'the Next action column says what to run. CDR Tools → "Finish what is owed…" does what it can of them by itself.'
     : 'No date is waiting on you.';
   if (built.owedAuto) msg += '\n' + built.owedAuto + ' date(s) are clearing on their own.';
   msg += '\nNeon: ' + built.meta.neon + '.';

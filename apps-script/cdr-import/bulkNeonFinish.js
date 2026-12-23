@@ -350,6 +350,38 @@ function finishBulkNeonMirror() {
 }
 
 /**
+ * FWO-2 (cycle 262, Expansion H2): the pass for a caller that ALREADY holds
+ * the script lock -- "Finish what is owed" (finishOwed.js). Unlike the menu
+ * item it RESPECTS the hold switch (a person set it to read Neon's old
+ * figures first; an unattended run must not take that away) and it is not
+ * `manual`, so an over-budget or unreachable run schedules its own
+ * continuation as the background pass does. opts.retryFailed: put the dates
+ * set aside as FAILED back in the queue first (the menu item's retry).
+ * Returns { nothing } | { held, dates } | the pass's own result.
+ */
+function bulkNeonContinue_(opts) {
+  opts = opts || {};
+  try {
+    var st = bnStateRead_();
+    var failed = Object.keys(st.failed);
+    if (!st.dates.length && !st.results.length && !(opts.retryFailed && failed.length)) {
+      return { nothing: true, failedKept: failed.length };
+    }
+    if (bnHoldOn_()) return { held: true, dates: st.dates.length, failedKept: failed.length };
+    if (opts.retryFailed && failed.length) {
+      var seen = {};
+      st.dates.concat(failed).forEach(function (d) { seen[d] = true; });
+      st.dates = Object.keys(seen).sort();
+      st.failed = {};
+    }
+    st.unreachableRuns = 0;
+    return bnRun_(st, {});
+  } catch (e) {
+    return bnStopped_((e && e.message) ? e.message : String(e), 0, null);   // BRS-1
+  }
+}
+
+/**
  * FO-261-21 (owner 2026-12-08): menu / editor entry. Gives up on the dates the
  * end-pass set aside as FAILED -- a date that fails the same way on every
  * retry (a refused per-call compute, a write error that is not going away)

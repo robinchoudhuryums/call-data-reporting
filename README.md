@@ -746,7 +746,9 @@ the CDR Report workbook -- one row per recent date with what it holds, what it
 is still owed and what to run next -- and the dashboard's Health page reads it
 (the "History: dates owed something" row). Start there before re-importing
 anything; Operator State #105 describes every column, #56 the re-import
-itself.
+itself. **CDR Tools -> Finish what is owed…** then does what it can of that
+list by itself -- an open bulk run, its archive, the Neon copy, the mirror
+queue, the dates it can make whole -- and emails what is left for you (#106).
 
 **Extending history backwards (older pre-pipeline data).** The trend
 charts only reach as far back as `DQE Historical Data` does. To extend
