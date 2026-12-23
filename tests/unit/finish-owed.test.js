@@ -271,6 +271,7 @@ test('FWO-3: what the run may do for a date -- narrow on purpose', function () {
   // No tab: only what the sheets can supply.
   assert.equal(route(['sheet:DQE'], false), '', 'the source is gone');
   assert.equal(route(['import'], false), '');
+  assert.equal(route(['sheet:DQE', 'neon:qcd_history'], false), '', 'a missing sheet with no source is a person\'s, whatever else is owed');
   assert.equal(route(['neon:qcd_history', 'neon:dqe_history'], false), 'whole');
   assert.equal(route(['neon:direct_call_history'], false), 'neon-copy');
   assert.equal(route(['neon:call_history_dept', 'neon:direct_call_history'], false), 'whole+neon-copy');
