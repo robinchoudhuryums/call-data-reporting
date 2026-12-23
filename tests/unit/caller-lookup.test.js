@@ -551,7 +551,13 @@ test('CLR-1: a live lookup says how far the records reach -- and that they are b
   const conn = covConn({ inbound: [{ call_date: '2026-08-10', call_id: 'i1', disposition: 'answered', call_start: '07:00:00' }],
     inThrough: '2026-08-10', outThrough: '2026-08-10' });
   clWorld({ conn: conn, dataThrough: '2026-08-28' });
-  const res = lookup('2026-08-01', '2026-08-31');
+  // The newest imported day is the DQE SHEET's. Under DQE_READ_SOURCE=neon the
+  // cached getter answers with Neon's own newest date -- here as stale as the
+  // per-call tables -- and comparing Neon with itself would find nothing behind.
+  const realLatest = dash.ctx.getLatestDataDate;
+  dash.ctx.getLatestDataDate = function () { return '2026-08-10'; };
+  let res;
+  try { res = lookup('2026-08-01', '2026-08-31'); } finally { dash.ctx.getLatestDataDate = realLatest; }
   assert.equal(res.calls.length, 1);
   assert.equal(res.meta.fallbackSource, undefined, 'Neon answered: this is not the fallback');
   assert.deepEqual(res.meta.recordsThrough, { inbound: '2026-08-10', outbound: '2026-08-10' });
