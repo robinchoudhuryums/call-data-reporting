@@ -1062,3 +1062,24 @@ test('QSV-1: the one-day readers that pass no window (the daily alert, the diges
   assert.match(src('Util.gs'), /applyQueueSplitToRows_\(rows, dept, \{ assessAgents: roster\.names, evidenceSpan: \{ from: from, to: to \} \}\)/);
 });
 
+test('QSV: every cached surface that narrows keys on the rules version, so a rule change re-keys `dept` payloads only', function () {
+  enableQueueScope_();
+  assert.equal(hData.call('queueSplitCacheTag_'), 'dept-q' + hData.ctx.QUEUE_SPLIT_RULES_VERSION_);
+  assert.equal(hData.ctx.QUEUE_SPLIT_RULES_VERSION_, 2, 'QSV-1 / QSV-2 changed which windows are narrowed: bump this when that changes again');
+  hData.ctx.PropertiesService.getScriptProperties().setProperty('QUEUE_SPLIT_SCOPE', 'off');
+  assert.equal(hData.call('queueSplitCacheTag_'), 'off', 'off payloads did not change, and neither do their keys');
+  const fs = require('fs'), path = require('path');
+  const D = path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
+  // A cache key built from the bare scope would keep serving pre-change figures
+  // for the TTL. These are the files that cache a narrowed payload.
+  ['Data.gs', 'IndividualReport.gs', 'InsightsReport.gs', 'MissedCallsReport.gs', 'CompanyOverview.gs', 'AgentHome.gs', 'Util.gs']
+    .forEach(function (f) {
+      const src = fs.readFileSync(path.join(D, f), 'utf8');
+      assert.match(src, /queueSplitCacheTag_\(\)/, f + ' keys its cache on queueSplitCacheTag_()');
+      const bare = src.split('\n').filter(function (l) {
+        return /getQueueSplitScope_\(\) : 'off'/.test(l) && /(Key|tag|qs)\b.*=/.test(l) && !/qsScope = \(typeof getQueueSplitScope_/.test(l);
+      });
+      assert.deepEqual(bare, [], f + ' still builds a key from the bare scope: ' + bare.join(' | '));
+    });
+});
+

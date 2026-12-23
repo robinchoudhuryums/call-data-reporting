@@ -245,7 +245,7 @@ function getAgentHome(req) {
   // from computeSummary_ (which narrows internally) and the me blob narrows
   // below, so a QUEUE_SPLIT_SCOPE flip must not serve either mode's blob to
   // the other for the TTL (S2-0).
-  tag = tag + ':' + ((typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off');
+  tag = tag + ':' + ((typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off');
   // B5: + the latest-DQE-date tag every other 6 h report key carries. The
   // presets anchor to that date, so from/to usually move with the ingest and
   // self-bust -- but a CUSTOM window, or a re-import that rebuilds a date
@@ -560,7 +560,7 @@ function getAgentHistory(req) {
   var cache = CacheService.getScriptCache();
   // #81: + the exception-day tag ('' while there is none) -- this key embeds the
   // date instead of reportFreshnessTag_, so the tag rides here explicitly.
-  var key = 'agentHist:v1:' + who.dept + ':' + latest + ((typeof exceptionDaysTag_ === 'function') ? exceptionDaysTag_() : '') + ':' + tag + ':' + ((typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off')
+  var key = 'agentHist:v1:' + who.dept + ':' + latest + ((typeof exceptionDaysTag_ === 'function') ? exceptionDaysTag_() : '') + ':' + tag + ':' + ((typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off')
           + ':' + ((typeof rosterSetHash_ === 'function') ? rosterSetHash_([who.dept]) : 'na');   // DATA-10: the team monthly averages are the roster's
   var months = null, hit = false;
   var cached = cache.get(key);

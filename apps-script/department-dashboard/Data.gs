@@ -411,6 +411,20 @@ function getLatestDataDates() {
  * every DQE reader narrows; the cache key carries this value (see
  * getDepartmentSummary) so a flip can't serve a cross-mode payload for the TTL.
  */
+/**
+ * QSV (cycle 262): the queue-split dimension of a CACHE KEY -- 'off', or the
+ * scope plus the version of the verdict rules ('dept-q2' since QSV-1 / QSV-2).
+ * Every cached surface that narrows puts THIS in its key, not the bare scope:
+ * a change to which windows are narrowed changes the figures under `dept`
+ * only, so bumping the suffix here re-keys exactly those payloads -- all of
+ * them, in one place -- and leaves every `off` entry (whose figures did not
+ * change) valid. The INV-30 version bump, scoped to the mode it concerns.
+ */
+var QUEUE_SPLIT_RULES_VERSION_ = 2;
+function queueSplitCacheTag_() {
+  return getQueueSplitScope_() === 'dept' ? ('dept-q' + QUEUE_SPLIT_RULES_VERSION_) : 'off';
+}
+
 function getQueueSplitScope_() {
   try {
     var v = String(PropertiesService.getScriptProperties()
@@ -1465,7 +1479,7 @@ function getDepartmentSummary(req) {
   // other mode's table for up to the 6 h TTL. Deliberately a key SUFFIX
   // rather than a version bump: the version tracks aggregation-RULE changes
   // (INV-30) and both modes are the same rule under a different scope.
-  const qsScope = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  const qsScope = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   // D-7 (broad-scan 2026-09-17): the ROSTER joins the key (the R45 rule that
   // gave deptExts:v1 its hash): the freshness tag does not move when the
   // Orphan Fix modal adds an agent or `DO NOT EDIT!` is edited, so a roster

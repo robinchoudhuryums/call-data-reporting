@@ -1779,8 +1779,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   Overview (tiles/trends; the company HERO stays all-queue on purpose),
   Alerts, digests, the agent app, the agent picker (QSV-3) -- so the flip is
   one property (#42's checklist, audit first); the gate lives INSIDE the
-  function, and the scope joins every narrowed surface's cache key as a
-  suffix (CORE-3). It **FAILS OPEN four ways**
+  function, and every narrowed surface's cache key carries
+  `queueSplitCacheTag_()` (scope + rules version; bump it, not seven
+  prefixes, when the narrowing rules change). It **FAILS OPEN four ways**
   (showing a dept ZERO calls is worse than too many): no mapped queues, a
   row with no split, unparseable JSON -- and (B-1, assessed per WINDOW,
   never per row, over the dept's ROSTER rows only -- DATA-1) a window whose

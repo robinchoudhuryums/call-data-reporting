@@ -1454,7 +1454,8 @@ function computeActiveAgentsInRange_(dept, from, to, roster) {
   // NARROWED figures, so the two modes list different people.
   const qsScope = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
   const cacheKey = 'individual_active:v3:' + dept + ':' + from + ':' + to + ':' + dqeSource + ':' + reportFreshnessTag_()
-                 + ':' + hashAgents_((roster && roster.names) || []) + (qsScope === 'dept' ? ':qs-dept' : '');
+                 + ':' + hashAgents_((roster && roster.names) || [])
+                 + (qsScope === 'dept' ? ':qs-' + ((typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'dept') : '');
   // QSV-3: "Active" must mean what the report body shows. Every body narrows
   // its rows to the dept's own queues under QUEUE_SPLIT_SCOPE=dept, so an
   // agent whose whole window was on ANOTHER dept's queues was listed Active

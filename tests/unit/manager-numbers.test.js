@@ -363,6 +363,7 @@ test('VS-1: Insights, the Individual Report and the agent app pass the shown win
   [['Data.gs', /verdictWindows: \[\{ from: from, to: to \}, \{ from: priorFrom, to: priorTo \}\],\s*evidenceSpan: \{ from: priorFrom, to: to \}/],
    ['InsightsReport.gs', /verdictWindows: \[\{ from: from, to: to \}, \{ from: priorFrom, to: priorTo \}\],\s*evidenceSpan: \{ from: fetchFrom, to: fetchTo \}/],
    ['IndividualReport.gs', /const qsWindows = \[\{ from: from, to: to \}\];\s*if \(hasPrior\) qsWindows\.push\(\{ from: priorFrom, to: priorTo \}\);/],
+   ['IndividualReport.gs', /assessAgents: roster\.names, verdictWindows: qsWindows,\s*evidenceSpan: \{ from: fetchFrom, to: fetchTo \}/],
    ['AgentHome.gs', /applyQueueSplitToRows_\(dalRows, who\.dept, \{ narrowSlots: true, verdictFromIso: from \}\)/],
   ].forEach(function (pair) { assert.match(src(pair[0]), pair[1], pair[0] + ' must name the shown window (VS-1)'); });
 });

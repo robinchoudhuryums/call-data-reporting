@@ -126,7 +126,7 @@ function overviewCacheKey_() {
   // Adoption round: + the queue-split scope. Same CORE-3 reasoning as the
   // read-source tag, and in the SAME single helper so every bust site
   // (OrphanFix x2, DeptConfig) inherits the suffix with no edit of its own.
-  var qs = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  var qs = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   // R24 (6h TTL): + the latest-data date, so the morning ingest mints a new
   // key within getLatestDataDate's 5-min tier instead of waiting out the TTL.
   var fresh = (typeof reportFreshnessTag_ === 'function') ? reportFreshnessTag_() : 'na';
@@ -1627,7 +1627,7 @@ function getOverviewChartTrend(req) {
   const tag = (typeof readSourceCacheTag_ === 'function') ? readSourceCacheTag_() : 'sheet-sheet';
   // #81: + the exception-day tag ('' while there is none; this key embeds the
   // date instead of reportFreshnessTag_, so it rides here explicitly).
-  const cacheKey = OVERVIEW_CHART_TREND_CACHE_PREFIX + ':' + latestDate + ((typeof exceptionDaysTag_ === 'function') ? exceptionDaysTag_() : '') + ':' + tag + ':' + ((typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off')
+  const cacheKey = OVERVIEW_CHART_TREND_CACHE_PREFIX + ':' + latestDate + ((typeof exceptionDaysTag_ === 'function') ? exceptionDaysTag_() : '') + ':' + tag + ':' + ((typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off')
                  + ':' + ((typeof answerRateCacheTag_ === 'function') ? answerRateCacheTag_() : 'rf-rung')   // DD-2
                  // DL-5: + every dept's roster -- each dept line is its roster's
                  // agents, and a roster edit does not move latestDate.

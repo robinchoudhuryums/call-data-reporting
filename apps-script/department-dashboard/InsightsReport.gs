@@ -202,7 +202,7 @@ function getInsightsReport(req) {
   // payload for the TTL.
   const dqeReadSrc = (typeof readSourceCacheTag_ === 'function') ? readSourceCacheTag_() : 'sheet-sheet';
   // Adoption round: + the queue-split scope (S2-0 cross-mode cache rule).
-  const qsScopeKey = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  const qsScopeKey = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   const cacheKey = INSIGHTS_CACHE_KEY_PREFIX + ':' + dept + ':' + from + ':' + to
                  + ':' + agentsKey + ':' + priorKey + ':' + dqeReadSrc + ':' + qsScopeKey
                  + ':' + reportFreshnessTag_() + ':' + answerRateCacheTag_()   // DD-2

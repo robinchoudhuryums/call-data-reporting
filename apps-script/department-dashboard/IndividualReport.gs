@@ -214,7 +214,7 @@ function getIndividualReport(req) {
   // unsuffixed, an undocumented gap).
   const dqeReadSrc = (typeof getDqeReadSource_ === 'function') ? getDqeReadSource_() : 'sheet';
   // Adoption round: + the queue-split scope (S2-0 cross-mode cache rule).
-  const qsScopeKey = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  const qsScopeKey = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   const cacheKey = INDIVIDUAL_CACHE_KEY_PREFIX + ':'
                  + dept + ':' + from + ':' + to + ':' + agentsKey + ':' + priorKey
                  + ':' + dqeReadSrc + ':' + qsScopeKey + ':' + reportFreshnessTag_()

@@ -612,6 +612,10 @@ test('QSV-4: a crossover agent opened from their second department is that depar
   };
   assert.equal(view(null, undefined), 'CSR');
   assert.equal(view(null, 'Power'), 'CSR');
+  // Even a viewer who may open Power: it is not one of this agent's homes.
+  f.state.testUser = { email: 'a@x.com', role: 'admin', departments: ['CSR', 'Sales', 'Power'] };
+  assert.equal(view(null, 'Power'), 'CSR', 'the department must be a roster home of the agent');
+  assert.equal(view(null, 'Sales'), 'Sales');
   f.state.testUser = { email: 'c@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
   assert.equal(view(null, 'Sales'), 'CSR', 'a CSR-only manager cannot be moved to Sales by the request');
   f.state.testUser = { email: 's@x.com', role: 'manager', department: 'Sales', departments: ['Sales'] };

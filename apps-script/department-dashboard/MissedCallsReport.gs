@@ -94,7 +94,7 @@ function getMissedCallsReport(req) {
   const dqeReadSrc = (typeof getDqeReadSource_ === 'function') ? getDqeReadSource_() : 'sheet';
   // Adoption round: + the queue-split scope (S2-0 -- the figures MEAN something
   // different in each mode, so a flip must not serve the other mode's payload).
-  const qsScopeKey = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  const qsScopeKey = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   // DL-5: + the roster (D-7's rule) -- the per-agent cards are the roster.
   // missedReportDataCached_ below builds the SAME key; keep the two in step.
   const cacheKey = 'missed:v18:' + dept + ':' + scope + ':' + from + ':' + to + ':' + dqeReadSrc + ':' + qsScopeKey + ':' + reportFreshnessTag_()
@@ -247,7 +247,7 @@ function missedSliceFilter_(reportData, filter) {
 function missedReportDataCached_(dept, from, to) {
   const cache = CacheService.getScriptCache();
   const dqeReadSrc = (typeof getDqeReadSource_ === 'function') ? getDqeReadSource_() : 'sheet';
-  const qsScopeKey = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  const qsScopeKey = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   const cacheKey = 'missed:v18:' + dept + ':roster:' + from + ':' + to + ':' + dqeReadSrc + ':' + qsScopeKey + ':' + reportFreshnessTag_()
                  + ':' + rosterSetHash_([dept]);   // DL-5
   const cached = cache.get(cacheKey);
