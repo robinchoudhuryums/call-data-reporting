@@ -109,12 +109,12 @@ cd apps-script/dqe-report  && clasp push -f   # frozen — cleanup deploys only
 # and cdr-import/, that both copies of each pair EXIST (F-56), and
 # that the sanitizeAbandonedCellForNeon_ AND sanitizeSlotCellForNeon_
 # functions are each identical across neonbackfill.js / NeonMirror.js
-# (F-24 / F-51 -- the guard checks BOTH; earlier doc text understated
-# it as abandoned-only, R8-E6), plus simulateSplitCol2 /
+# (F-24 / F-51), plus simulateSplitCol2 /
 # parseDurationDecimal across dataFilters.js / autoImport.js (compared
 # on CODE -- one copy is nested, so indentation/blank lines are
 # normalized away), plus ST2's rawGridDay_ / rawGridDayIso_ day rule
-# across queueOverlapAudit.js / autoImport.js. Non-zero exit on drift.
+# across queueOverlapAudit.js / autoImport.js, plus PNA-1's csrNameKeyer_
+# across dataFilters.js / autoImport.js. Non-zero exit on drift.
 # Also runs automatically as a non-blocking SessionStart hook
 # (.claude/settings.json).
 bash scripts/check-duplicated-files.sh
@@ -580,15 +580,15 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   is the ~90% orphan case, and it now canonicalizes** (R8-D4).
   `canonicalizeAgentName` unions the candidates from both the
   incoming name's strip + flatten forms and rewrites ONLY on a UNIQUE
-  roster match. A no-paren roster name yields strip === flatten (one
-  key; per-key dedup stops a false >1). Ambiguous (>1 match) and unknown
-  (0 matches) names are written as-is. Soft coupling: the pipeline now
-  depends on the dashboard's roster sheet schema — see
-  `loadRosterCanonicalNames_` in the pipeline. Admin-curated
+  roster match. A no-paren roster name yields strip === flatten (one key). Ambiguous (>1 match) and unknown
+  (0 matches) names are written as-is. Soft coupling: the pipeline
+  depends on the roster sheet schema (`loadRosterCanonicalNames_`). Admin-curated
   overrides in the `Agent Alias Overrides` sheet (see INV-46) take
   precedence over both the paren-strip and the exact-roster match;
   the dashboard's Orphan Fix modal writes there. Aliases with
-  `Active=FALSE` are skipped by the pipeline.
+  `Active=FALSE` are skipped by the pipeline. The SAME rule keys CDR
+  Historical (VT-1) and CSR Transfer + the QCD CSR rows (PNA-1); none is
+  retroactive (#96).
 - **ATT semantics differ between the main dashboard and the per-agent
   reports.** Main dashboard table uses the SIMPLE MEAN of stored per-row
   ATT values (INV-05); the Individual and Insights
@@ -760,7 +760,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `check-duplicated-files.sh` -- compared on CODE, since dataFilters' copies are
   nested) AND ~50 of its per-row QCD rules, which are structurally different
   code and cannot be diffed. **A pipeline rule change is a TWO-file edit here
-  too** (it has drifted once already -- R20 in fix-history). The R20 row-40
+  too** (R20 in fix-history). Both match
+  `csr_team` on the ROSTER-canonical name through a byte-identical
+  `csrNameKeyer_` (PNA-1, guarded). The R20 row-40
   threshold is pinned by
   `cross-file-pins.test.js` ("R20 row-40"), and since Batch C the row rules
   are pinned BEHAVIORALLY by `qcd-sidebar-parity.test.js` (one shared fixture
@@ -768,11 +770,10 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   cell value) -- with two honest exclusions: cols F and G (a MAX and a MEAN,
   which no row set can equal -- so the row-36/row-40 col-G STATUS gates,
   which had drifted, are pinned by cross-file-pins instead, DD-6) and
-  window-edge shapes beyond the fixed row-35 one. Row 34 was RULED (2026-08-20) the "CSR Total Calls" SUM
-  row: the sidebar now refuses it like every total row (parity-pinned), and
-  the read-only `previewRow34Overlap` (cdr-import, editor-run) measures
-  the latent 35+37 double-count -- see docs/known-issues.md "QCDR Output
-  row 34". Still diff
+  window-edge shapes beyond the fixed row-35 one. Row 34 is the "CSR Total
+  Calls" SUM row (ruled 2026-08-20): the sidebar refuses it like every total
+  row, and `previewRow34Overlap` (cdr-import) measures the latent 35+37
+  double-count -- docs/known-issues.md "QCDR Output row 34". Still diff
   both files when you touch either; the suite tells you WHICH cell drifted.
   (`DQEdrilldown.js` is a FOURTH such mirror -- next bullet.)
 - **The DQE Drill-Down sidebar is a FOURTH hand-mirrored rule set, and it has

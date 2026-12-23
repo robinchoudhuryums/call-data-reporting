@@ -4877,6 +4877,43 @@ function previewRow34Overlap() {
   return { dates: dates.length, overlapE: totE, cOverlapMax: totC, r35E1m: tot35, r37E1m: tot37 };
 }
 
+/**
+ * PNA-1 (cycle 262, scan F49): the key a raw 8x8 name is matched to the
+ * `csr_team` / `csr_exceptions` lists under -- its ROSTER-CANONICAL form,
+ * lowercased. Both lists hold roster spellings, and 8x8 often spells a person
+ * differently (the ~90% INV-24 shape: "Roman Robin Paulose" for "Roman (Robin)
+ * Paulose"); matched raw, that agent got no row in CSR Transfer and their
+ * calls fell on the wrong side of the QCD CSR rows. The DQE build's own rule
+ * (alias overrides, exact roster name, a UNIQUE strip / flatten match --
+ * VT-1 applied it to CDR Historical). A name that is not a roster variant
+ * keeps its raw lowercased form, so nothing else moves; with the roster
+ * unreadable every name does (the pre-PNA-1 behaviour). Memoized per call.
+ * IDENTICAL in cdr-report/dataFilters.js (the Extraction Sidebar's mirror) --
+ * scripts/check-duplicated-files.sh fails on drift.
+ */
+function csrNameKeyer_(ss) {
+  var canon = null;
+  try {
+    if (ss && typeof loadRosterCanonicalNames_ === 'function' && typeof canonicalizeAgentNameWith_ === 'function') {
+      var rc = loadRosterCanonicalNames_(ss);
+      if (rc && (Object.keys(rc.canonicalSet || {}).length || Object.keys(rc.aliasMap || {}).length)) {
+        canon = function (n) { return canonicalizeAgentNameWith_(rc, n); };
+      }
+    }
+  } catch (e) { canon = null; }
+  var memo = {};
+  return function (raw) {
+    var s = String(raw == null ? '' : raw).trim();
+    if (!s) return '';
+    if (!Object.prototype.hasOwnProperty.call(memo, s)) {
+      var c = s;
+      if (canon) { try { c = canon(s) || s; } catch (e2) { c = s; } }
+      memo[s] = String(c).trim().toLowerCase();
+    }
+    return memo[s];
+  };
+}
+
 function calcQcdReport(cleanData, targetSS) {
   const rawDisplay = cleanData.slice(1);
   const testerSheet = targetSS.getSheetByName("QCDR Output");
@@ -4895,14 +4932,19 @@ function calcQcdReport(cleanData, targetSS) {
       + 'spreadsheet. Re-create it (Data -> Named ranges) over the CSR roster cells.');
   }
   const csrRange = csrTeamRange.getValues();
+  // PNA-1: the csr_team / csr_exceptions tests read the ROSTER-canonical name,
+  // on BOTH sides -- the list entry and the feed cell go through one keyer, so
+  // a list that spells someone as 8x8 does still matches. `team` and
+  // `queueName` below stay the raw lowercased cells: every queue rule reads them.
+  const csrKey = csrNameKeyer_(targetSS);
   const csrTeamSet = new Set();
-  csrRange.forEach(row => { if (row[0]) csrTeamSet.add(String(row[0]).split(",")[0].trim().toLowerCase()); });
+  csrRange.forEach(row => { if (row[0]) csrTeamSet.add(csrKey(String(row[0]).split(",")[0])); });
 
   const exceptionRange = targetSS.getRangeByName("csr_exceptions");
   const csrExceptionsSet = new Set();
   if (exceptionRange) {
     exceptionRange.getValues().forEach(row => { 
-      if (row[0]) csrExceptionsSet.add(String(row[0]).split(",")[0].trim().toLowerCase()); 
+      if (row[0]) csrExceptionsSet.add(csrKey(String(row[0]).split(",")[0]));
     });
   }
 
@@ -4960,7 +5002,7 @@ function calcQcdReport(cleanData, targetSS) {
     
     if (startDec <= time600AM || startDec === -1 || endDec === -1) return;
 
-    let isCSR = csrTeamSet.has(team);
+    let isCSR = csrTeamSet.has(csrKey(row[9]));     // PNA-1
     let isAQ = (queueName === "a_q_csr" || queueName === "a_q_intake");
     let is630to1500 = (startDec > time630AM && startDec < time300PM && endDec < time300PM);
     
@@ -5045,8 +5087,8 @@ function calcQcdReport(cleanData, targetSS) {
       }
     }
 
-    let isCsrQ = csrTeamSet.has(queueName);
-    let isExcQ = csrExceptionsSet.has(queueName);
+    let isCsrQ = csrTeamSet.has(csrKey(row[11]));           // PNA-1
+    let isExcQ = csrExceptionsSet.has(csrKey(row[11]));     // PNA-1
 
     if (isAQ && status === "3" && abandoned === "abandoned" && waitDec > time1Min) {
       if (startDec > time600AM && startDec < time300PM && endDec < time300PM) r35_C_p1++;
@@ -5302,14 +5344,18 @@ function calcCsrReport(cleanData, targetSS) {
   
   const time600AM = 6 / 24;
   const time330PM = 15.5 / 24;
+  // PNA-1: people are keyed by their ROSTER-canonical name (the csr_team list
+  // below holds roster spellings). A queue name is not a roster variant, so it
+  // keeps its raw lowercased form and still matches the N1:X1 headers.
+  const csrKey = csrNameKeyer_(targetSS);
   
   rawDisplay.forEach(row => {
     let startDec = simulateSplitCol2(row[2]); // Col C
     let stopDec  = simulateSplitCol2(row[4]); // Col E
     let talkDec  = parseDurationDecimal(row[6]);  
     
-    let callerName = String(row[9]).trim().toLowerCase(); 
-    let calleeName = String(row[11]).trim().toLowerCase(); 
+    let callerName = csrKey(row[9]);     // PNA-1
+    let calleeName = csrKey(row[11]);    // PNA-1
     
     if (startDec === -1 || stopDec === -1) return;
     
@@ -5357,7 +5403,7 @@ function calcCsrReport(cleanData, targetSS) {
   
   // FIX: Loop through the new csrNames array, not the deleted reportData
 csrNames.forEach(agentName => {
-    let lowerAgent = agentName.toLowerCase();
+    let lowerAgent = csrKey(agentName);   // PNA-1: the list entry, keyed like the feed names
     
     // NEW FIX: If the agent has no data logged in the memory bank, skip them completely!
     if (!agentMetrics[lowerAgent]) return; 

@@ -1656,6 +1656,11 @@ var IMPORT_RULE_CHANGES_ = [
     rule: 'a call an employee placed and then handed to a colleague is kept in the inbound capture but marked '
       + '(internal, naming who placed it), so it is left out of every inbound figure -- it used to count as an '
       + 'answered inbound call no customer placed (owner ruling 2026-12-22). Such calls are few' },
+  { version: 4, id: 'PNA-1', outputs: ['CSR', 'QCD'],
+    rule: 'CSR Transfer and the CSR rows of the queue report match a person to the CSR team by their roster name, '
+      + 'however 8x8 spelled it -- an agent whose feed name differs from the roster (a nickname left out or '
+      + 'un-parenthesized) used to have no CSR Transfer row, and their calls fell on the wrong side of the '
+      + 'CSR queue rows (cycle 262, scan F49). Only dates on which such an agent took calls differ' },
 ];
 var HEALTH_BUILD_LEDGER_SHEET_ = 'Build Ledger';
 var HEALTH_RULE_REGISTER_SHOW_ = 6;

@@ -357,7 +357,26 @@ function trBuildFromRows_(rows, deptsOfAgent, dept, opts) {
   var pairs = Object.keys(byPair).map(function (k) { return { pair: k, n: byPair[k] }; })
     .sort(function (x, y) { return (y.n - x.n) || (x.pair < y.pair ? -1 : 1); });
   var total = cases.length;
+  // PNA-4 (cycle 262, scan F33; FO-261-8): this page lists CALLS, so an
+  // exception day (#81) is MARKED, never left out (the EXC-2 rule Caller
+  // Lookup and the agent-day view follow) -- and counted over every case,
+  // before the list cap. Only when the caller supplies the day rule.
+  var excDays = null;
+  if (opts && typeof opts.markDay === 'function') {
+    var byDay = {};
+    var mark = function (c, field) {
+      var m = opts.markDay(c.date);
+      if (!m) return;
+      c.exceptionDay = m;
+      var e = byDay[c.date] || (byDay[c.date] = { date: c.date, reason: m.reason || '', cases: 0, redirects: 0 });
+      e[field]++;
+    };
+    cases.forEach(function (c) { mark(c, 'cases'); });
+    redirects.forEach(function (c) { mark(c, 'redirects'); });
+    excDays = Object.keys(byDay).sort().map(function (k) { return byDay[k]; });
+  }
   var summary0 = avail ? { avail: avail } : {};
+  if (excDays && excDays.length) summary0.exceptionDays = excDays;
   return {
     summary: Object.assign(summary0, { calls: calls, attempts: attempts, cases: total, byOutcome: byOutcome, skipped: skipped,
                callees: callees.slice(0, 25), pairs: pairs.slice(0, 15),
@@ -371,14 +390,31 @@ function trBuildFromRows_(rows, deptsOfAgent, dept, opts) {
 }
 
 /**
+ * PNA-2 (cycle 262, scan F55): the SQL test "this stored journey carries
+ * <flag>: true", in BOTH texts a journey is stored in. The capture writes
+ * compact JSON (`"transfer":true`); every writer that rebuilds a journey in
+ * SQL -- the agent-name rewrite (#72), the ring backfill (#49) -- stores
+ * `jsonb ... ::text`, which Postgres prints with a space after the colon
+ * (`"transfer": true`). Matching the compact text alone, every call whose
+ * journey a rewrite had touched dropped out of this page -- cases, redirects
+ * and counts -- with nothing said. A text prefilter, not the rule: the rows
+ * it admits are parsed and judged by trRetriesOfJourney_. `flag` is one of
+ * this file's own literals, never caller text.
+ */
+function trJourneyFlagSql_(flag) {
+  var f = String(flag).replace(/[^a-z]/gi, '');
+  return "(journey LIKE '%\"" + f + "\":true%' OR journey LIKE '%\"" + f + "\": true%')";
+}
+
+/**
  * The journeys that can hold a case, both captures, one statement (metered).
  * Only journeys with a person-transfer event AND a missed ring (a retry) or an
  * answered consult (P3: answered, then redirected) can carry one: a text
  * prefilter keeps the read to a few percent of calls.
  */
 function trFetchJourneyRows_(conn, from, to) {
-  var pre = " AND journey LIKE '%\"transfer\":true%'"
-    + " AND (journey LIKE '%\"missed\":true%' OR journey LIKE '%\"consult\":true%')";
+  var pre = " AND " + trJourneyFlagSql_('transfer')
+    + " AND (" + trJourneyFlagSql_('missed') + " OR " + trJourneyFlagSql_('consult') + ")";
   var sql = "SELECT COALESCE(json_agg(t), '[]')::text AS j FROM ("
     + "SELECT 'inbound' AS kind, call_date::text AS date, call_id AS \"callId\", call_start AS start, NULL::text AS agent, journey "
     + "FROM inbound_calls WHERE call_date BETWEEN ?::date AND ?::date AND COALESCE(is_internal, false) = false" + pre
@@ -496,7 +532,9 @@ function getTransferRetries(req) {
     // says which department was counted.
     var filterDept = dept ? trFoldDept_(dept, parentOf) : '';
     if (filterDept !== dept) { out.meta.deptAsked = dept; out.meta.dept = filterDept; }
-    var built = trBuildFromRows_(rows, fn, filterDept, { attach: trAvailAttacher_(conn) });   // P10
+    var built = trBuildFromRows_(rows, fn, filterDept, { attach: trAvailAttacher_(conn),      // P10
+      // PNA-4: mark (never drop) a case on an exception day -- any listed day.
+      markDay: function (iso) { return (typeof exceptionDayMark_ === 'function') ? exceptionDayMark_(iso) : null; } });
     out.summary = built.summary;
     out.cases = built.cases;
     out.meta.truncated = built.truncated;

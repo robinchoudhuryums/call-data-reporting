@@ -1109,3 +1109,44 @@ test('CNH-4: the census tab reduces its caller-ID samples the same way', () => {
       assert.ok(tab.includes('qddLogSafe_(' + f + ')'), f + ' goes through qddLogSafe_');
     });
 });
+
+// ── PNA-1 (cycle 262, scan F49): the mirror follows calcQcdReport's name rule ─
+// calcQcdReport now matches csr_team on the ROSTER-canonical name. A mirror
+// still matching the raw cell would report every variant-spelled agent as a
+// reconciliation gap -- the R49 shape again (a rule the build gained).
+test('PNA-1: the mirror reproduces calcQcdReport on a variant-spelled CSR agent', () => {
+  const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
+  const roster = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': [
+    ['Queue', 'Ext', '', '', '', 'CSR'],
+    ['A_Q_CSR', '900', '', '', '', 'Casey (Cas) Csr, 201'],
+  ] } });
+  const base = targetSS_();
+  const ss = {
+    getSheetByName: function (name) { return name === 'DO NOT EDIT!' ? roster.getSheetByName(name) : base.getSheetByName(name); },
+    getRangeByName: function (name) {
+      if (name === 'csr_team') return { getValues: function () { return [['Casey (Cas) Csr, 201'], [EXCLUDED + ', 205']]; } };
+      return base.getRangeByName(name);
+    },
+  };
+  let flip = 0;
+  const grid = [HEADER].concat(ROWS.map(function (r) {
+    const c = r.slice();
+    if (c[11] === CSR_AGENT) c[11] = (flip++ % 2) ? 'Casey Csr' : 'Casey Cas Csr';
+    if (c[9] === CSR_AGENT) c[9] = 'Casey Cas Csr';
+    return c;
+  }));
+  const real = h.fn('calcQcdReport')(grid, ss);
+  const team = new Set(['casey (cas) csr', EXCLUDED.toLowerCase()]);
+  const mine = h.fn('qddAnalyzeDay_')(grid, ctx_({ csrTeamSet: team, nameKey: h.fn('csrNameKeyer_')(ss) }));
+  [35, 36, 37].forEach((r) => {
+    assert.equal(mine.qcdD[r], Number(real.output[r - 2][1]) || 0, 'row ' + r + ' col D');
+  });
+  assert.ok(mine.qcdD[35] > 0 && mine.qcdD[36] > 0 && mine.qcdD[37] > 0, 'the variant rows are counted, in every CSR-block row');
+  // Without the keyer the mirror reads the raw cell and falls short of the real engine.
+  const stale = h.fn('qddAnalyzeDay_')(grid, ctx_({ csrTeamSet: team }));
+  assert.ok([35, 36, 37].some((r) => stale.qcdD[r] !== (Number(real.output[r - 2][1]) || 0)), 'a raw-name mirror drifts');
+  // The tool wires it from the same workbook.
+  assert.match(DIAG_SRC, /const nameKey = \(typeof csrNameKeyer_ === 'function'\) \? csrNameKeyer_\(targetSS\)/);
+  assert.match(DIAG_SRC, /csrTeamSet\.add\(nameKey\(String\(r\[0\]\)\.split\(','\)\[0\]\)\);/, 'the list entries are keyed too');
+});
+

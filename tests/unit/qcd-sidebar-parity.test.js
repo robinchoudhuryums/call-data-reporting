@@ -342,3 +342,132 @@ test('C1: the row-39 netting -- a CSR-team row moves between rows, never doubles
       'a row-39-owned row leaked into row 40\'s extraction (double count)');
   });
 });
+
+// ── PNA-1 (cycle 262, scan F49): roster-canonical names on the csr lists ────
+// 8x8 often spells a person differently from the roster ("Casey Cas Csr" or
+// "Casey Csr" for "Casey (Cas) Csr"). Both rule sets matched the RAW name to
+// csr_team, so that agent's calls fell on the wrong side of every CSR test --
+// and both were wrong the same way, so parity stayed green. Each now reads the
+// roster-canonical name through ONE keyer (csrNameKeyer_, duplicated by rule).
+const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
+const hPipeC = loadGas({ project: 'cdr-import', files: ['buildDQEHistoricalData.js', 'autoImport.js'] });
+const hSideC = loadGas({ project: 'cdr-report', files: ['buildDQEHistoricalData.js', 'dataFilters.js'] });
+const V_ROSTER = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': [
+  ['Queue', 'Ext', '', '', '', 'CSR', 'Sales'],
+  ['A_Q_CSR', '900', '', '', '', 'Casey (Cas) Csr, 201', 'Ned Other, 301'],
+  ['', '', '', '', '', 'Sam (Sammy) Twin, 202', 'Sam (Samuel) Twin, 302'],   // "Sam Twin" is AMBIGUOUS
+] } });
+const V_TEAM = [['Casey (Cas) Csr, 201'], ['A_Q_Weird, 999']];
+// The same fixture, with the CSR agent spelled the two ways 8x8 spells them.
+let vFlip = 0;
+const V_DATA = [HEADER].concat(ROWS.map(function (r) {
+  const c = r.slice();
+  if (c[9] === CSR) c[9] = (vFlip++ % 2) ? 'Casey Csr' : 'Casey Cas Csr';
+  return c;
+}));
+function vTargetSS_() {
+  const base = pipelineTargetSS_();
+  return {
+    getSheetByName: function (name) { return name === 'DO NOT EDIT!' ? V_ROSTER.getSheetByName(name) : base.getSheetByName(name); },
+    getRangeByName: function (name) { return name === 'csr_team' ? { getValues: function () { return V_TEAM; } } : null; },
+  };
+}
+const vOut = hPipeC.fn('calcQcdReport')(V_DATA, vTargetSS_());
+
+test('PNA-1: the keyer is the roster rule -- strip, flatten, exact, alias; unique matches only; everything else untouched', function () {
+  const key = hPipeC.fn('csrNameKeyer_')(V_ROSTER);
+  assert.equal(key('Casey Cas Csr'), 'casey (cas) csr', 'the nickname un-parenthesized (the ~90% shape)');
+  assert.equal(key('Casey Csr'), 'casey (cas) csr', 'the nickname left out');
+  assert.equal(key('Casey (Cas) Csr'), 'casey (cas) csr');
+  assert.equal(key('  Casey Cas Csr '), 'casey (cas) csr');
+  assert.equal(key('Sam Twin'), 'sam twin', 'two roster names share this form: no guess');
+  assert.equal(key('A_Q_CSR'), 'a_q_csr', 'a queue is not a person');
+  assert.equal(key('CASEY CSR'), 'casey csr', 'not a roster variant: its raw lowercased form, as before');
+  assert.equal(key(''), '');
+  assert.equal(key(null), '');
+  // No roster to read: every name keeps its raw lowercased form (the pre-PNA-1 match).
+  const bare = hPipeC.fn('csrNameKeyer_')({ getSheetByName: function () { return null; } });
+  assert.equal(bare('Casey Cas Csr'), 'casey cas csr');
+  assert.equal(hPipe.fn('csrNameKeyer_')(V_ROSTER)('Casey Cas Csr'), 'casey cas csr', 'nor when the build file is not loaded');
+  // The two copies are one function.
+  assert.equal(String(hSideC.fn('csrNameKeyer_')(V_ROSTER)('Casey Csr')), 'casey (cas) csr');
+});
+
+test('PNA-1: variant spellings produce the SAME QCD output as the roster spelling -- and did not before', function () {
+  assert.deepEqual(JSON.parse(JSON.stringify(vOut.output)), JSON.parse(JSON.stringify(pipeOut.output)),
+    'every cell: the day is the same day however 8x8 spelled the agent');
+  // The raw match (no roster rule in reach) puts the CSR agent's calls on the non-CSR side.
+  const rawMatch = hPipe.fn('calcQcdReport')(V_DATA, vTargetSS_());
+  assert.notDeepEqual(JSON.parse(JSON.stringify(rawMatch.output)), JSON.parse(JSON.stringify(pipeOut.output)));
+  assert.equal(Number(rawMatch.output[39 - 2][4 - 3]) || 0, 0, 'row 39 (the CSR transfer) read 0');
+  assert.equal(Number(vOut.output[39 - 2][4 - 3]), 1);
+});
+
+test('PNA-1: a csr_team list that itself spells someone as 8x8 does still matches (both sides are keyed)', function () {
+  const base = vTargetSS_();
+  const ss = { getSheetByName: base.getSheetByName,
+    getRangeByName: function (name) { return name === 'csr_team' ? { getValues: function () { return [['Casey Csr, 201'], ['A_Q_Weird, 999']]; } } : null; } };
+  const out = hPipeC.fn('calcQcdReport')(V_DATA, ss);
+  assert.deepEqual(JSON.parse(JSON.stringify(out.output)), JSON.parse(JSON.stringify(pipeOut.output)));
+});
+
+test('PNA-1: the sidebar extracts the same rows the pipeline counted, on variant spellings', function () {
+  const cell = function (row, col) {
+    const gridValue = function (r, c) {
+      if (c === 1) return LABELS[r] || '';
+      if (c >= 3 && c <= 7) return vOut.output[r - 2][c - 3];
+      return '';
+    };
+    const activeSheet = {
+      getName: function () { return 'QCDR Output'; },
+      getActiveCell: function () { return { getRow: function () { return row; }, getColumn: function () { return col; },
+        getValue: function () { return gridValue(row, col); } }; },
+      getRange: function (r, c, nr, nc) { return {
+        getValue: function () { return gridValue(r, c); },
+        getValues: function () {
+          const out = [];
+          for (let i = 0; i < (nr || 1); i++) { const line = []; for (let j = 0; j < (nc || 1); j++) line.push(gridValue(r + i, c + j)); out.push(line); }
+          return out;
+        } }; },
+    };
+    hSideC.state.spreadsheet = {
+      getActiveSheet: function () { return activeSheet; },
+      getSheetByName: function (name) {
+        if (name === 'Raw Data') return { getDataRange: function () { return { getDisplayValues: function () { return V_DATA.map(function (r) { return r.slice(); }); } }; } };
+        if (name === 'DO NOT EDIT!') return V_ROSTER.getSheetByName(name);
+        return null;
+      },
+      getRangeByName: function (name) { return name === 'csr_team' ? { getValues: function () { return V_TEAM; } } : null; },
+    };
+    return JSON.parse(hSideC.call('getExtractionDataJSON'));
+  };
+  const mismatches = [];
+  PARITY_ROWS.forEach(function (r) {
+    COUNT_COLS.forEach(function (c) {
+      const want = Number(vOut.output[r - 2][c - 3]) || 0;
+      const res = cell(r, c);
+      if (want === 0) { if (!(res.error && /value of 0/.test(res.error))) mismatches.push('(' + r + ',' + c + '): pipeline 0, sidebar ' + (res.rows ? res.rows.length : res.error)); return; }
+      const got = res.rows ? res.rows.length : ('ERROR: ' + res.error);
+      if (got !== want) mismatches.push('(' + r + ',' + c + '): pipeline ' + want + ', sidebar ' + got);
+    });
+  });
+  assert.deepEqual(mismatches, []);
+  const r39 = cell(39, 4);
+  assert.equal(r39.rows.length, 1);
+  assert.match(String(r39.rows[0][9]), /^Casey (Cas )?Csr$/, 'the row shown is the feed\'s own spelling');
+});
+
+test('PNA-1: the two keyer copies are byte-identical and the INV-16 guard compares them', function () {
+  const fs = require('fs'), path = require('path');
+  const root = path.join(__dirname, '..', '..');
+  const grab = function (f) {
+    const src = fs.readFileSync(path.join(root, f), 'utf8');
+    const start = src.indexOf('function csrNameKeyer_(');
+    assert.notEqual(start, -1, f);
+    return src.slice(start, src.indexOf('\n}\n', start) + 3);
+  };
+  assert.equal(grab('apps-script/cdr-report/dataFilters.js'), grab('apps-script/cdr-import/autoImport.js'));
+  assert.match(fs.readFileSync(path.join(root, 'scripts', 'check-duplicated-files.sh'), 'utf8'),
+    /check_fn_pair apps-script\/cdr-report\/dataFilters\.js apps-script\/cdr-import\/autoImport\.js csrNameKeyer_/);
+});
+

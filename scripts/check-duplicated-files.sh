@@ -151,9 +151,11 @@ check_fn_pair_normalized apps-script/cdr-report/dataFilters.js apps-script/cdr-i
 # repair, the two diagnostics) and cdr-report's overlap audit share it.
 check_fn_pair apps-script/cdr-report/queueOverlapAudit.js apps-script/cdr-import/autoImport.js rawGridDayIso_
 check_fn_pair apps-script/cdr-report/queueOverlapAudit.js apps-script/cdr-import/autoImport.js rawGridDay_
+# PNA-1: the roster-canonical key both QCD rule sets match csr_team under.
+check_fn_pair apps-script/cdr-report/dataFilters.js apps-script/cdr-import/autoImport.js csrNameKeyer_
 
 if [ "$status" -eq 0 ]; then
-  echo "INV-16 check: duplicated files (neonWrite.js, buildDQEHistoricalData.js), the sanitize*ForNeon_ copies, the dataFilters/autoImport time-decode copies and the rawGridDay_ day rule are in sync."
+  echo "INV-16 check: duplicated files (neonWrite.js, buildDQEHistoricalData.js), the sanitize*ForNeon_ copies, the dataFilters/autoImport time-decode + csrNameKeyer_ copies and the rawGridDay_ day rule are in sync."
 fi
 
 exit "$status"

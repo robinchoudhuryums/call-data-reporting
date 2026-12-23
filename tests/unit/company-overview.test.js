@@ -367,14 +367,16 @@ function aaQcdRow(iso, answered, avgDisplay) {
   return { v: v, d: d };
 }
 
-test('AA-1 probe: a "0" or a bare day-fraction Avg Answer date is named as broken; a good date shows its time', function () {
+test('AA-1 probe: a "0" Avg Answer date is named as broken; a day-fraction date is read (PNA-3) and a good date shows its time', function () {
   // Its own instance: install() stubs computeQcdSnapshots_, the very code under test.
   const h = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'DeptConfig.gs', 'QCDReport.gs', 'CompanyOverview.gs', 'Data.gs'] });
   h.state.userEmail = 'admin@x.com';
   h.state.props = { SPREADSHEET_ID: 'fake', ADMIN_EMAILS: 'admin@x.com' };
   h.ctx.openSpreadsheet_ = function () { return { getSpreadsheetTimeZone: function () { return 'America/Chicago'; } }; };
   // 07-20 is the shape the September rows showed in production: a bare day
-  // fraction, which the chart reads as 0.0002 s and plots as 0:00.
+  // fraction. It used to read as 0.0002 s and plot as 0:00; since PNA-3 the
+  // parser recovers it (0.000174 of a day = 15 s), so only the "0" date --
+  // which holds nothing to recover -- is still named.
   const rows = [aaQcdRow('2026-07-16', 19, '0:00:30'), aaQcdRow('2026-07-17', 19, '0'), aaQcdRow('2026-07-20', 19, '0.000174')];
   h.ctx.getAllDepartments_ = function () { return ['CSR']; };
   h.ctx.getDeptQcdQueues_ = function () { return ['A_Q_CSR']; };
@@ -393,10 +395,10 @@ test('AA-1 probe: a "0" or a bare day-fraction Avg Answer date is named as broke
   };
   try {
     const res = JSON.parse(JSON.stringify(h.call('probeOverviewAvgAnswer')));
-    assert.deepEqual(res.gaps, ['2026-07-17', '2026-07-20'], logs.join('\n'));
+    assert.deepEqual(res.gaps, ['2026-07-17'], logs.join('\n'));
     assert.ok(logs.some(function (l) { return l.indexOf('2026-07-16 | CSR 0:30') === 0; }), logs.join('\n'));
     assert.ok(logs.some(function (l) { return l.indexOf('2026-07-17  [NO AVG ANSWER] | CSR --') === 0; }), logs.join('\n'));
-    assert.ok(logs.some(function (l) { return l.indexOf('2026-07-20  [NO AVG ANSWER] | CSR 0:00') === 0; }), logs.join('\n'));
+    assert.ok(logs.some(function (l) { return l.indexOf('2026-07-20 | CSR 0:15') === 0; }), logs.join('\n'));
   } finally {
     h.ctx.Logger.log = origLog;
   }

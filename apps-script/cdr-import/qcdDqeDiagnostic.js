@@ -11,7 +11,8 @@
  *
  *   QCD rows 35/36/37 (calcQcdReport)     | DQE per-agent (buildDQEHistoricalData)
  *   --------------------------------------|---------------------------------------
- *   callee ∈ csr_team named range         | canonicalized callee, any dept roster
+ *   canonicalized callee ∈ csr_team       | canonicalized callee, any dept roster
+ *     (PNA-1: the roster rule, both sides) |
  *   NO queue gate — status/type only      | caller-ID must carry an A_Q_ or
  *                                         |   "Backup CSR" token, or CALLER
  *                                         |   must read "CallQueue (ext)"
@@ -77,6 +78,8 @@ const QDD_SIBLING_CAP_ = 8;
  *        header row, sliced to MAX_COLS — exactly what calcQcdReport is fed.
  * @param {Object} ctx
  *        - canonicalize {function(string):string}  DQE name canonicalization
+ *        - nameKey {function(*):string}     calcQcdReport's csrNameKeyer_ (PNA-1);
+ *                                          absent = the raw lowercased cell
  *        - csrTeamSet {Set<string>}        lowercased `csr_team` names
  *        - csrExceptionsSet {Set<string>}  lowercased `csr_exceptions` names
  *        - deptOfAgent {Object}            canonical name -> [dept, ...]
@@ -169,9 +172,13 @@ function qddAnalyzeDay_(grid, ctx) {
     // calcQcdReport's global guard — legs failing it reach NO row counter.
     const qcdEligible = !(startDec <= time600AM || startDec === -1 || endDec === -1);
 
-    const isCSR   = ctx.csrTeamSet.has(callerName);
-    const isCsrQ  = ctx.csrTeamSet.has(calleeLc);
-    const isExcQ  = ctx.csrExceptionsSet.has(calleeLc);
+    // PNA-1: calcQcdReport matches the csr lists on the ROSTER-canonical name
+    // (ctx.nameKey = its csrNameKeyer_); without one, the raw lowercased cell.
+    const callerKey = ctx.nameKey ? ctx.nameKey(row[9]) : callerName;
+    const calleeKey = ctx.nameKey ? ctx.nameKey(row[11]) : calleeLc;
+    const isCSR   = ctx.csrTeamSet.has(callerKey);
+    const isCsrQ  = ctx.csrTeamSet.has(calleeKey);
+    const isExcQ  = ctx.csrExceptionsSet.has(calleeKey);
 
     // Answered (col D) predicates, verbatim from calcQcdReport's r*_D_* /
     // r37_C_p3 counters. Reconciled against the real function every run.
@@ -295,7 +302,7 @@ function qddAnalyzeDay_(grid, ctx) {
         abandonedFlag: String(row[DQE_C.ABANDONED]).trim(),
         answeredFlag: String(row[DQE_C.ANSWERED]).trim()
       });
-    } else if (dqeCountsIt && ctx.csrTeamSet.has(calleeLc)) {
+    } else if (dqeCountsIt && ctx.csrTeamSet.has(calleeKey)) {
       // The mirror image: a CSR-roster agent's answered queue leg that the CSR
       // block does NOT count. This is the term that pushes the table UP.
       const q = queueName || '(unknown)';
@@ -666,15 +673,18 @@ function diagnoseQcdVsDqeForDate(iso, opts) {
   if (!csrTeamRange) {
     throw new Error('diagnoseQcdVsDqe: the "csr_team" named range is missing — the QCD side cannot be reproduced.');
   }
+  // PNA-1: list entries and feed cells go through calcQcdReport's own keyer.
+  const nameKey = (typeof csrNameKeyer_ === 'function') ? csrNameKeyer_(targetSS)
+    : function (n) { return String(n == null ? '' : n).trim().toLowerCase(); };
   const csrTeamSet = new Set();
   csrTeamRange.getValues().forEach(function (r) {
-    if (r[0]) csrTeamSet.add(String(r[0]).split(',')[0].trim().toLowerCase());
+    if (r[0]) csrTeamSet.add(nameKey(String(r[0]).split(',')[0]));
   });
   const csrExceptionsSet = new Set();
   const excRange = targetSS.getRangeByName('csr_exceptions');
   if (excRange) {
     excRange.getValues().forEach(function (r) {
-      if (r[0]) csrExceptionsSet.add(String(r[0]).split(',')[0].trim().toLowerCase());
+      if (r[0]) csrExceptionsSet.add(nameKey(String(r[0]).split(',')[0]));
     });
   }
 
@@ -686,6 +696,7 @@ function diagnoseQcdVsDqeForDate(iso, opts) {
 
   const res = qddAnalyzeDay_(grid, {
     canonicalize: canonicalize,
+    nameKey: nameKey,   // PNA-1
     csrTeamSet: csrTeamSet,
     csrExceptionsSet: csrExceptionsSet,
     deptOfAgent: roster.deptOfAgent,

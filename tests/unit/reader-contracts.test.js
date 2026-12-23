@@ -123,7 +123,7 @@ const CONTRACTS = {
   'OutboundReport.gs::getDeptOutboundSummary': { cap: 'report', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
   'CallerLookup.gs::getCallerLookup':         { cap: 'own:CALLER_LOOKUP_MAX_RANGE_DAYS', exceptions: 'marked', include: 'not read', journey: 'disclosed', cache: 'none' },
   // Admin pages over the per-call data.
-  'TransferRetries.gs::getTransferRetries':   { cap: 'report', exceptions: 'none:the admin case list neither leaves out nor marks an exception day yet (FO-261-8)', include: 'not read', journey: 'disclosed', cache: 'none' },
+  'TransferRetries.gs::getTransferRetries':   { cap: 'report', exceptions: 'marked', include: 'not read', journey: 'disclosed', cache: 'none' },
   'PartialDays.gs::getPartialDaySuggestions': { cap: 'none:a fixed look-back (PARTIAL_SUGGEST_DAYS_)', exceptions: 'applied', include: 'not read', journey: 'disclosed', cache: 'none' },
   'CallbackWorklist.gs::revealCallbackNumber': { cap: 'none:one caller', exceptions: 'none:it reveals one number on the live worklist', include: 'not read', journey: 'none', cache: 'none' },
 };

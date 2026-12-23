@@ -2496,9 +2496,11 @@ When something looks wrong, before assuming a code bug, check:
     admin, read-only; range = `OV_PROBE_FROM` / `OV_PROBE_TO`, unset = the 60
     days to yesterday). It computes the chart's Avg Answer Time per department
     per date with the chart's own code and lists any date with calls but no
-    real value -- blank, or `0:00` in every department (a bare day fraction
-    read as seconds) -- a date archived by the bulk path before AA-1
-    (2026-12-10) that still needs re-importing. The hand passes -- `backfillDQEHistoryUpsert()`
+    real value -- blank in every department -- a date archived by the bulk
+    path before AA-1 (2026-12-10) that still needs re-importing. (A cell that
+    shows a bare day fraction such as `0.000405` is READ since PNA-3,
+    2026-12-24 -- 35 seconds -- and is no longer listed; a cell that shows `0`
+    holds nothing to recover and still is.) The hand passes -- `backfillDQEHistoryUpsert()`
     (cdr-report; `DQE_UPSERT_SINCE` / `DQE_UPSERT_UNTIL`, BU-1) and
     `backfillDirectCallToNeon` (#26) -- stay for repairs and for a run that
     could not queue its dates. **Where the gains are (2026-12-02):** the per-agent numbers change
@@ -4591,6 +4593,15 @@ When something looks wrong, before assuming a code bug, check:
     cdr-import parity stands and `diagnoseTransferRetries` prints no
     availability. No property, trigger or migration. Pinned by
     `transfer-retries.test.js` and `drive-admin.js`.
+    **PNA-2 / PNA-4 (2026-12-24).** (1) The list used to miss every call whose
+    stored path had been rewritten in SQL -- which is what `rewritePerCallAgentNames`
+    (#72) and the ring backfill (#49) do: they store the path in Postgres's own
+    JSON text, spaced differently from the capture's. After a name fix, the
+    renamed agent's calls dropped out of the cases and the counts with nothing
+    said. The filter now accepts both texts; expect counts for past windows to
+    RISE if a rewrite has run inside the 90-day horizon. (2) A call on an
+    exception day (#81) stays listed -- this page lists calls -- and is marked
+    with an "Exception day" chip, with one line in the summary saying how many.
 90. **The per-call DIRECT list -- `direct_calls` and the agent panel's Direct
     tab (AC-6, cdr-import + dashboard, owner 2026-11-04).** Every call to or
     from a person's own line (the queues left out): colleagues by roster name,
@@ -4942,6 +4953,14 @@ When something looks wrong, before assuming a code bug, check:
     writers stamp the new version. Q Path is the one history sheet not
     tracked: it has no reader (INV-52).
 
+    **Rules version 4 = PNA-1 (2026-12-24), outputs CSR and QCD.** CSR Transfer
+    and the queue report's CSR rows now match a person to the `csr_team` list by
+    their ROSTER name, however 8x8 spelled it. A date built before this push
+    differs only if a CSR-team agent whose feed name is not their roster name
+    took calls that day: that agent has no CSR Transfer row for it, and their
+    calls sit on the non-CSR side of the QCD CSR rows. The `rule-register`
+    Health row names the dates still on version 3 or lower; re-import the ones
+    that matter (#56). Nothing changes for an agent 8x8 spells as the roster does.
 97. **`diagnoseQueueSplitTalk` -- would the per-queue split's talk move if it
     followed the ANSWER? (F41-0, cycle 261, owner 2026-12-02; cdr-import,
     read-only.)** CDR Tools > Diagnostics (read-only) > "Queue split: talk if

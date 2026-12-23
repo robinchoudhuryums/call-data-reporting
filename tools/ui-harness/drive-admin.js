@@ -260,6 +260,17 @@ const MODALS = [
   { name: 'Transfer Retries', btn: '#transfer-retries-btn', sel: '#transfer-retries-modal', adminMenu: true,
     probe: async function (page, record) {
       await page.waitForTimeout(600);
+      // PNA-4 (#81): a case on an exception day stays listed and is marked;
+      // the summary says how many (the fixture marks the outbound case's day).
+      const exc = await page.evaluate(() => ({
+        hint: (document.querySelector('#tr-summary .tr-exc-hint') || {}).textContent || '',
+        chips: Array.from(document.querySelectorAll('#tr-tbody .exc-mark, #tr-rtbody .exc-mark')).map((c) => {
+          const tr = c.closest('tr'); return (tr.cells[1].textContent || '').replace(/\s+/g, ' ').trim() + '|' + (c.getAttribute('title') || ''); }),
+        rows: document.querySelectorAll('#tr-tbody tr').length }));
+      record('PNA-4: a retried transfer on an exception day is still listed, marked, and counted in the summary',
+        exc.rows === 3 && exc.chips.length === 1 && /^Outbound/.test(exc.chips[0]) && /Exception day \(8x8 outage\) — left out of report figures/.test(exc.chips[0])
+          && /^1 of the calls listed here is on an exception day \([A-Z][a-z]{2} [A-Z][a-z]{2} \d+: 8x8 outage\), which the reports leave out; it is marked below\.$/.test(exc.hint.trim()),
+        JSON.stringify(exc));
       // P3 (owner 2026-11-13): the modal opens on "Answered, then redirected"
       // -- the first person tried ANSWERED and talked, then the call went to a
       // colleague of theirs. Each row says who answered the caller and when,
@@ -292,7 +303,8 @@ const MODALS = [
         summary: (document.getElementById('tr-summary') || {}).textContent || '',
         callees: Array.from(document.querySelectorAll('#tr-callees tr')).map((r) => Array.from(r.cells).map((c) => c.textContent.trim()).join(' ')),
         rows: document.querySelectorAll('#tr-tbody tr').length,
-        whens: Array.from(document.querySelectorAll('#tr-tbody tr')).map((r) => r.cells[0].textContent.replace(/\s+/g, ' ').trim().split(' ').pop()),
+        // The time is the cell's own hint span (PNA-4: an exception-day chip may follow it).
+        whens: Array.from(document.querySelectorAll('#tr-tbody tr')).map((r) => ((r.cells[0].querySelector('.al-hint') || {}).textContent || '').trim()),
         paths: document.querySelectorAll('#tr-tbody .pid-journey').length,
         outbound: document.querySelectorAll('#tr-tbody .ov-dir-pill').length,
         decline: document.querySelectorAll('#tr-tbody .tr-out--decline').length,
@@ -300,7 +312,7 @@ const MODALS = [
         depts: document.querySelectorAll('#tr-dept option').length,
       }));
       record('Transfer Retries: opens on a window and lists the three retried calls with their summary',
-        /^3 calls where a transfer was tried again in the same department\. The first attempt: 2 declined quickly, 1 rang out, 0 went to voicemail\.$/.test(st.summary.trim())
+        /^3 calls where a transfer was tried again in the same department\. The first attempt: 2 declined quickly, 1 rang out, 0 went to voicemail\. 1 of the calls listed here is on an exception day /.test(st.summary.trim())   // PNA-4: the fixture marks one day
           && st.rows === 3 && !!st.from && !!st.to, JSON.stringify(st));
       // Stored 10:02:00 and 14:01:00 Pacific read 12:02:00 and 16:01:00 Central.
       record('Transfer Retries: the first-attempt times are Central, two hours on from the stored Pacific values',

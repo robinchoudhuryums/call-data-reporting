@@ -3265,7 +3265,8 @@ function pad2_(n) { return n < 10 ? ('0' + n) : String(n); }
 
 /**
  * Display-string -> seconds. Parses the formatted text shown in a
- * duration cell, e.g. "6:04:50" or "0:23:17" or "45" (raw seconds).
+ * duration cell, e.g. "6:04:50" or "0:23:17" or "45" (raw seconds), or a
+ * day fraction below 1 ("0.000405" -> 35; PNA-3).
  * Preferred over toSeconds_ for duration cells because it bypasses
  * the spreadsheet-vs-script timezone issue described in
  * computeSummary_.
@@ -3275,7 +3276,16 @@ function parseHmsDisplay_(s) {
   const str = String(s).trim();
   if (!str) return 0;
   if (str.indexOf(':') === -1) {
-    return Number(str) || 0;
+    const n = Number(str) || 0;
+    // PNA-3 (cycle 262, scan F39; the AA-1 residual): a duration cell that
+    // lost its time format DISPLAYS its serial -- a fraction of a day
+    // ("0.000405" is 35 seconds). Read as raw seconds that was ~0, and a
+    // weighted multi-day average (QCD Avg Answer) was dragged toward zero by
+    // every such day's answered calls. No cell here holds a sub-second
+    // duration, so a value strictly between 0 and 1 is a day fraction; whole
+    // numbers stay raw seconds ("45"), as documented above.
+    if (n > 0 && n < 1) return Math.round(n * 86400);
+    return n;
   }
   const parts = str.split(':');
   const nums = [];

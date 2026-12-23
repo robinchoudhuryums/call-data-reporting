@@ -138,3 +138,30 @@ test('getDeptQueueExts_ derives from roster col D when no override exists', func
 test('F-8: the serial branch is tz-independent (spreadsheet tz cannot shift the day)', function () {
   assert.equal(h.call('rowDateIso_', 45726, 'America/Mexico_City'), '2025-03-10');
 });
+
+// PNA-3 (cycle 262, scan F39; the AA-1 residual): a duration cell that lost its
+// time format displays its serial -- a fraction of a day. Read as raw seconds it
+// was ~0, and every such day's answered calls dragged a weighted multi-day
+// average (QCD Avg Answer) toward zero.
+test('PNA-3: parseHmsDisplay_ reads a day fraction below 1 as time; whole numbers stay raw seconds', function () {
+  assert.equal(h.call('parseHmsDisplay_', '0.000405'), 35, '0.000405 of a day');
+  assert.equal(h.call('parseHmsDisplay_', '0.000174'), 15);
+  assert.equal(h.call('parseHmsDisplay_', '0.5'), 43200, 'half a day');
+  assert.equal(h.call('parseHmsDisplay_', '3.47E-4'), 30, 'however Sheets prints it');
+  assert.equal(h.call('parseHmsDisplay_', ' 0.000405 '), 35);
+  // Unchanged: whole seconds, zero, blanks, text, and every colon form.
+  assert.equal(h.call('parseHmsDisplay_', '45'), 45);
+  assert.equal(h.call('parseHmsDisplay_', '1'), 1, 'exactly 1 is one second, not one day');
+  assert.equal(h.call('parseHmsDisplay_', '90.5'), 90.5, 'above 1 the value is left as it was');
+  assert.equal(h.call('parseHmsDisplay_', '0'), 0);
+  assert.equal(h.call('parseHmsDisplay_', ''), 0);
+  assert.equal(h.call('parseHmsDisplay_', 'n/a'), 0);
+  assert.equal(h.call('parseHmsDisplay_', '-0.5'), -0.5, 'a negative is not a duration; untouched');
+  assert.equal(h.call('parseHmsDisplay_', '0:00:35'), 35);
+  // The effect that mattered: two days, equal volume, one cell unformatted.
+  const days = [['0:00:35', 100], ['0.000405', 100]];
+  let sum = 0, n = 0;
+  days.forEach(function (d) { sum += h.call('parseHmsDisplay_', d[0]) * d[1]; n += d[1]; });
+  assert.equal(Math.round(sum / n), 35, 'the weighted average is 35 s (it read 18 s: halved)');
+});
+

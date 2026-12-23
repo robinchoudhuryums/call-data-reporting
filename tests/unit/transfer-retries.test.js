@@ -175,8 +175,11 @@ test('TR-1: one metered read of both tables, journeys with a transfer AND a miss
   const out = plain(dash.call('getTransferRetries', { from: '2026-10-01', to: '2026-10-30' }));
   assert.equal(seen.length, 2, 'the journeys, then (P10) the direct-call records of the cases found');
   // P3: a missed ring (a retry) OR an answered consult (answered, then redirected).
-  assert.match(seen[0].sql, /FROM inbound_calls WHERE call_date BETWEEN \?::date AND \?::date AND COALESCE\(is_internal, false\) = false AND journey LIKE '%"transfer":true%' AND \(journey LIKE '%"missed":true%' OR journey LIKE '%"consult":true%'\) UNION ALL/);
-  assert.match(seen[0].sql, /FROM outbound_calls WHERE call_date BETWEEN \?::date AND \?::date AND journey LIKE '%"transfer":true%' AND \(journey LIKE '%"missed":true%' OR journey LIKE '%"consult":true%'\)\) t$/);
+  // PNA-2: each flag is tested in both stored texts (compact, and jsonb's own).
+  const flag = function (f) { return "(journey LIKE '%\"" + f + "\":true%' OR journey LIKE '%\"" + f + "\": true%')"; };
+  const pre = ' AND ' + flag('transfer') + ' AND (' + flag('missed') + ' OR ' + flag('consult') + ')';
+  assert.ok(seen[0].sql.indexOf('FROM inbound_calls WHERE call_date BETWEEN ?::date AND ?::date AND COALESCE(is_internal, false) = false' + pre + ' UNION ALL ') !== -1, seen[0].sql);
+  assert.ok(seen[0].sql.indexOf('FROM outbound_calls WHERE call_date BETWEEN ?::date AND ?::date' + pre + ') t') !== -1, seen[0].sql);
   assert.match(seen[0].sql, /UNION ALL SELECT 'outbound', call_date::text, call_id, call_start, agent_name, journey FROM outbound_calls/);
   assert.ok(!/caller_hash|callee_hash|dial_in/.test(seen[0].sql), 'no number or hash is selected');
   assert.deepEqual(seen[0].p, ['2026-10-01', '2026-10-30', '2026-10-01', '2026-10-30']);
@@ -534,3 +537,89 @@ test('F13: one roster, both REAL lookups -- the seed sub-queue edges and the can
   assert.equal(plain(dash.call('trRetriesOfJourney_', spanish, dfn, null)).cases.length, 0, 'Spanish is part of CSR');
   assert.equal(plain(dash.call('trRetriesOfJourney_', power, dfn, null)).cases.length, 1, 'the control journey is a case');
 });
+
+// PNA-2 (cycle 262, scan F55): the capture stores a journey as compact JSON;
+// every writer that rebuilds one in SQL (the agent-name rewrite, #72; the ring
+// backfill, #49) stores `jsonb ... ::text`, which Postgres prints with a space
+// after each colon and comma, keys re-ordered. The prefilter matched the
+// compact text only, so every call a rewrite had touched vanished from this
+// page -- cases, redirects and counts.
+test('PNA-2: the journey prefilter admits a journey in either stored text, and only one that carries the flag', function () {
+  // SQL LIKE with % only, as the prefilter uses it.
+  const like = function (text, pattern) {
+    const parts = pattern.split('%');
+    let at = 0;
+    for (let i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      const k = text.indexOf(parts[i], at);
+      if (k === -1) return false;
+      at = k + parts[i].length;
+    }
+    return true;
+  };
+  // jsonb::text as Postgres prints it: ", " and ": " separators, keys by length then name.
+  const jsonbText = function (journey) {
+    return '[' + journey.map(function (ev) {
+      const keys = Object.keys(ev).sort(function (a, b) { return (a.length - b.length) || (a < b ? -1 : 1); });
+      return '{' + keys.map(function (k) { return JSON.stringify(k) + ': ' + JSON.stringify(ev[k]); }).join(', ') + '}';
+    }).join(', ') + ']';
+  };
+  const admits = function (text) {
+    const all = function (sql) { return sql.slice(1, -1).split(' OR ').map(function (c) { return /LIKE '(.*)'$/.exec(c)[1]; }); };
+    const any = function (f) { return all(dash.call('trJourneyFlagSql_', f)).some(function (p) { return like(text, p); }); };
+    return any('transfer') && (any('missed') || any('consult'));
+  };
+  const retry = CORPUS[0][0];
+  assert.ok(retry.some(function (e) { return e.transfer; }) && retry.some(function (e) { return e.missed || e.consult; }), 'fixture: a retry journey');
+  assert.equal(admits(JSON.stringify(retry)), true, 'as the capture wrote it');
+  assert.equal(admits(jsonbText(retry)), true, 'and after the name rewrite re-serialised it (was dropped)');
+  assert.notEqual(JSON.stringify(retry), jsonbText(retry));
+  assert.match(jsonbText(retry), /"transfer": true/);
+  // A journey with no person-transfer is still left out, in both texts.
+  const plainCall = [{ t: '09:00:00', name: 'A_Q_CSR', kind: 'queue' }, { t: '09:00:10', name: 'Cara', kind: 'answer', talk: 60 }];
+  assert.equal(admits(JSON.stringify(plainCall)), false);
+  assert.equal(admits(jsonbText(plainCall)), false);
+  const falseFlag = [{ t: '09:00:00', name: 'Cara', kind: 'answer', transfer: false, missed: true }];
+  assert.equal(admits(JSON.stringify(falseFlag)), false, '"transfer":false is not a transfer');
+  // The flag is a literal of the file, never caller text.
+  assert.equal(dash.call('trJourneyFlagSql_', "x' OR 1=1 --"), "(journey LIKE '%\"xOR\":true%' OR journey LIKE '%\"xOR\": true%')");
+});
+
+// PNA-4 (cycle 262, scan F33; FO-261-8): this page lists CALLS, so an exception
+// day (#81) is marked, never left out -- and counted over every case.
+test('PNA-4: cases and redirects on an exception day are marked and counted; without the day rule nothing is added', function () {
+  const fn = dash.call('trDeptsOfAgentFn_', { Cara: ['CSR'], Pat: ['Power'], Pia: ['Power'], Sam: ['Sales'], Sue: ['Sales'] }, {});
+  const journey = function (a, b) { return [
+    { t: '09:00:00', name: 'A_Q_CSR', kind: 'queue' },
+    { t: '09:00:10', name: 'Cara', kind: 'answer', talk: 600 },
+    { t: '09:03:00', name: a, kind: 'leg', missed: true, transfer: true, secs: 4 },
+    { t: '09:03:30', name: b, kind: 'answer', talk: 60, transfer: true, consult: true },
+  ]; };
+  const rows = [
+    { kind: 'inbound', date: '2026-10-28', callId: 'A1', start: '09:00:00', agent: null, journey: journey('Pat', 'Pia') },
+    { kind: 'inbound', date: '2026-10-29', callId: 'A2', start: '09:00:00', agent: null, journey: journey('Pat', 'Pia') },
+    { kind: 'inbound', date: '2026-10-29', callId: 'A3', start: '10:00:00', agent: null, journey: journey('Sam', 'Sue') },
+  ];
+  const markDay = function (iso) { return iso === '2026-10-29' ? { date: iso, reason: '8x8 outage' } : null; };
+  const built = plain(dash.call('trBuildFromRows_', rows, fn, '', { markDay: markDay }));
+  assert.equal(built.summary.cases, 3, 'nothing is left out');
+  assert.deepEqual(built.cases.map(function (c) { return [c.callId, c.exceptionDay ? c.exceptionDay.reason : null]; }).sort(),
+    [['A1', null], ['A2', '8x8 outage'], ['A3', '8x8 outage']]);
+  assert.deepEqual(built.summary.exceptionDays, [{ date: '2026-10-29', reason: '8x8 outage', cases: 2, redirects: 0 }]);
+  // No day rule (the cdr-import parity mirror, the availability probe): the shape is untouched.
+  const bare = plain(dash.call('trBuildFromRows_', rows, fn, ''));
+  assert.equal(bare.summary.exceptionDays, undefined);
+  assert.ok(bare.cases.every(function (c) { return !('exceptionDay' in c); }));
+  // A day with no case on it adds nothing.
+  const none = plain(dash.call('trBuildFromRows_', rows, fn, '', { markDay: function () { return null; } }));
+  assert.equal(none.summary.exceptionDays, undefined);
+  // The endpoint supplies the rule (any listed day), and the page draws it.
+  const fs = require('node:fs'), path = require('node:path');
+  const DASH = path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
+  const src = fs.readFileSync(path.join(DASH, 'TransferRetries.gs'), 'utf8');
+  assert.match(src, /markDay: function \(iso\) \{ return \(typeof exceptionDayMark_ === 'function'\) \? exceptionDayMark_\(iso\) : null; \}/);
+  const client = fs.readFileSync(path.join(DASH, 'script-7-admin.html'), 'utf8');
+  assert.equal((client.match(/\(c\.exceptionDay \? ' ' \+ excMarkChipHtml_\(c\.exceptionDay\) : ''\)/g) || []).length, 2, 'both lists mark the row');
+  assert.match(client, /const trExc = sum\.exceptionDays \|\| \[\];/);
+});
+

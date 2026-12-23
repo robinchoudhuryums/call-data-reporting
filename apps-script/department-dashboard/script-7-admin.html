@@ -3973,6 +3973,16 @@
         + ', so dates before ' + escapeHtml(m.journeyHeldFrom) + ' could not be read'
         + (m.fromAsked ? ' (you asked from ' + escapeHtml(m.fromAsked) + ')' : '') + '.</span>';
     }
+    // PNA-4 (#81): cases on an exception day stay listed (this page lists calls)
+    // and are marked; say how many, and that the reports leave those days out.
+    const trExc = sum.exceptionDays || [];
+    if (trExc.length) {
+      const nExc = trExc.reduce(function (a, e) { return a + (Number(e.cases) || 0) + (Number(e.redirects) || 0); }, 0);
+      $('tr-summary').innerHTML += ' <span class="al-hint tr-exc-hint">' + escapeHtml(fmtNumber(nExc)) + ' of the calls listed here '
+        + (nExc === 1 ? 'is' : 'are') + ' on ' + (trExc.length === 1 ? 'an exception day' : 'exception days') + ' ('
+        + escapeHtml(trExc.map(function (e) { return excDateLabel_(e.date) + (e.reason ? ': ' + e.reason : ''); }).join('; '))
+        + '), which the reports leave out; ' + (nExc === 1 ? 'it is' : 'they are') + ' marked below.</span>';
+    }
     // P10: the availability columns show only when at least one attempt is known.
     const av = sum.avail || null;
     const hasAvail = !!(n && av && Number(av.known) > 0);
@@ -3995,7 +4005,8 @@
     $('tr-cases').style.display = cases.length ? '' : 'none';
     $('tr-tbody').innerHTML = cases.map(function (c) {
       return '<tr>'
-        + '<td>' + escapeHtml(c.date) + ' <span class="al-hint">' + escapeHtml(trWhen_(c.first.t || c.start)) + '</span></td>'
+        + '<td>' + escapeHtml(c.date) + ' <span class="al-hint">' + escapeHtml(trWhen_(c.first.t || c.start)) + '</span>'
+        +   (c.exceptionDay ? ' ' + excMarkChipHtml_(c.exceptionDay) : '') + '</td>'
         + '<td>' + (c.kind === 'outbound' ? '<span class="ov-dir-pill">Outbound</span> ' : '')
         +   parentIdBadge(c.callId, c.date, c.kind === 'outbound' ? 'outbound' : '', { neutral: true }) + '</td>'
         + '<td>' + trSenderHtml_(c) + '</td>'
@@ -4036,7 +4047,8 @@
             ? escapeHtml(c.takenBy) + ' <span class="al-hint">the first person, after all</span>'
             : '<span class="tr-took">' + escapeHtml(c.takenBy) + '</span>');
       return '<tr>'
-        + '<td>' + escapeHtml(c.date) + ' <span class="al-hint">' + escapeHtml(trWhen_(c.first.t || c.start)) + '</span></td>'
+        + '<td>' + escapeHtml(c.date) + ' <span class="al-hint">' + escapeHtml(trWhen_(c.first.t || c.start)) + '</span>'
+        +   (c.exceptionDay ? ' ' + excMarkChipHtml_(c.exceptionDay) : '') + '</td>'
         + '<td>' + (c.kind === 'outbound' ? '<span class="ov-dir-pill">Outbound</span> ' : '')
         +   parentIdBadge(c.callId, c.date, c.kind === 'outbound' ? 'outbound' : '', { neutral: true }) + '</td>'
         + '<td>' + trSenderHtml_(c) + '</td>'
