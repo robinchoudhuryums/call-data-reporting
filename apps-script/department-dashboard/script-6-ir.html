@@ -1269,6 +1269,7 @@
     irSyncEmailAgentItem_();   // single-agent gate for "Email to agent…"
     coverageNoteUpsert_('individual-results', 'ir', ($('ir-from') && $('ir-from').value) || null, 'dqe');   // R12-26
     excNoteUpsert_('individual-results', (data && data.meta && data.meta.exceptionDays) || null);   // #81
+    qsBasisNoteUpsert_('individual-results', qsBasisNoteText_(qsBasisInfoFromMeta_(data && data.meta)));   // QSV-5
     $('ir-results-title').textContent = data.mode === 'comparison'
       ? 'Peer Comparison Report' : 'Individual Performance Report';
     const headerDate = '(' + (data.dateLabel || '')

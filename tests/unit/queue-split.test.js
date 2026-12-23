@@ -1085,3 +1085,29 @@ test('QSV: every cached surface that narrows keys on the rules version, so a rul
     });
 });
 
+// QSV-5 (FO-262-35, owner 2026-12-24): when does a narrowed report put
+// all-queue figures beside its narrowed ones? Only in the QSV-2 case.
+test('QSV-5: a mixed basis is a narrowed shown window beside a prior window or trend month that fell open by itself', function () {
+  const mix = function (verdicts) { const r = hData.call('qsMixedBasis_', { verdicts: verdicts }); return r ? JSON.parse(JSON.stringify(r)) : null; };
+  const v = function (key, state, byShown) { return { key: key, state: state, byShown: !!byShown }; };
+  assert.equal(mix([]), null);
+  assert.equal(mix([v('w0', 'narrowed'), v('w1', 'narrowed'), v('m2026-05', 'quiet')]), null, 'nothing fell open');
+  assert.deepEqual(mix([v('w0', 'narrowed'), v('w1', 'fellOpen')]), { prior: true, months: [] });
+  assert.deepEqual(mix([v('w0', 'quiet'), v('w1', 'narrowed'), v('m2026-05', 'fellOpen'), v('m2026-04', 'fellOpen')]),
+    { prior: false, months: ['2026-04', '2026-05'] }, 'a quiet shown window is still narrowed; months come back in order');
+  assert.equal(mix([v('w0', 'fellOpen'), v('w1', 'fellOpen', true), v('m2026-05', 'fellOpen', true)]), null,
+    'the shown window fell open: everything is all-queue together, which is consistent');
+  assert.equal(mix([v('w0', 'none'), v('w1', 'fellOpen')]), null, 'nothing narrowed on screen to compare against');
+  assert.equal(mix([v('all', 'narrowed')]), null, 'a single-verdict reader has no second window');
+
+  // And from the real helper: the QSV-2 renamed-queue fixture.
+  const queues = { CSR: ['A_Q_CSR'], Spanish: ['A_Q_SpanishNew'] };
+  qsvWorld({ queues: queues, lookback: [] });
+  const row = function (date, name, r) { return srcRow({ date: date, agent: 'Anna', r: r, u: r, a: r, split: JSON.stringify({ [name]: { u: r, r: r, a: r } }) }); };
+  const info = hData.call('applyQueueSplitToRows_',
+    [row('2026-04-10', 'A_Q_Spanish', 3), row('2026-07-14', 'A_Q_Spanish', 7), row('2026-07-21', 'A_Q_SpanishNew', 9)], 'Spanish',
+    Object.assign({ verdictWindows: [{ from: '2026-07-21', to: '2026-07-21' }, { from: '2026-07-14', to: '2026-07-14' }] }, ROSTER));
+  assert.deepEqual(JSON.parse(JSON.stringify(hData.call('qsMixedBasis_', info))), { prior: true, months: ['2026-04'] });
+  qsvClean();
+});
+

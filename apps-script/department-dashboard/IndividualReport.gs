@@ -812,6 +812,9 @@ function computeIndividualReport_(dept, from, to, selectedAgents, roster,
       department: dept,
       from: from, to: to,
       exceptionDays: exceptionDaysMeta_(excInfo, from, to).length ? exceptionDaysMeta_(excInfo, from, to) : undefined,   // #81
+      // QSV-5: { prior, months } when the narrowed selected window sits beside
+      // an all-queue prior window or trend months; absent otherwise.
+      queueSplitAllQueue: qsMixedBasis_(qsInfo) || undefined,
       priorFrom: hasPrior ? priorFrom : null,
       priorTo:   hasPrior ? priorTo   : null,
       // F-32 follow-up (v11): a CUSTOM prior window can overlap the

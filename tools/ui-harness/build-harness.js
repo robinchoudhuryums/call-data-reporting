@@ -100,6 +100,20 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
   // drifts from the fixture silently). Harness-only: the real client has no
   // such global.
   window.__HARNESS_PAYLOADS__ = P;
+  // QSV-5: the fixtures never mix bases (one queue mapping, no rename), so a
+  // driver sets window.__QS_MIXED__ to have the three reports carry the
+  // server's mixed-basis signal on otherwise real payloads.
+  function qsMixed(out, kind) {
+    if (!window.__QS_MIXED__ || !out || !out.meta) return out;
+    out = JSON.parse(JSON.stringify(out));
+    if (kind === 'summary') {
+      out.meta.queueSplitPriorFellOpen = true;
+      if (window.__QS_MIXED__ === 'two') out.meta.queueSplitPriorFellOpenDepts = ['CSR', 'Spanish'];
+    } else {
+      out.meta.queueSplitAllQueue = { prior: !!(out.meta.priorFrom && out.meta.priorTo), months: ['2026-04', '2026-05', '2026-06'] };
+    }
+    return out;
+  }
   function spanDays(req) {
     if (!req || !req.from || !req.to) return 1;
     return Math.round((new Date(req.to) - new Date(req.from)) / 864e5) + 1;
@@ -903,6 +917,11 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
     // role; fire-and-forget on the client, so the ack shape is all it needs.
     recordPresence: function () { return { ok: true }; },
   };
+  // QSV-5 (see qsMixed above).
+  [['getDepartmentSummary', 'summary'], ['getInsightsReport', 'report'], ['getIndividualReport', 'report']].forEach(function (pair) {
+    var real = handlers[pair[0]];
+    handlers[pair[0]] = function () { return qsMixed(real.apply(this, arguments), pair[1]); };
+  });
   function makeRunner() {
     var ok = null, fail = null;
     var proxy;

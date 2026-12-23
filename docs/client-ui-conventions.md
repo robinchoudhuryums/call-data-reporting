@@ -3544,6 +3544,27 @@ rules: Operator State #81.
   admin who has switched it on learns the callbacks still leave the day out.
   The heatmap, its cell drill and the insurer daily drill DO follow it (their
   calls go through `excReq_`) and sit under their report's own note.
+- **A second page note: a comparison on mixed bases (QSV-5, owner
+  2026-12-24).** Under `QUEUE_SPLIT_SCOPE=dept` a report counts a
+  department's OWN queues, but an earlier period can still be counted over
+  ALL queues when its raw queue names are not mapped to the department (a
+  renamed queue whose old name was never added, QSV-2). The change figures
+  then compare unlike things, and the page says so in a `.ds-note.qs-basis-note`
+  (caution edge, `role="status"`): `#dept-qs-note` under My Department's
+  exception-day note, and `qsBasisNoteUpsert_` under the exception-day note of
+  `individual-results` / `insights-results`. ONE wording function,
+  `qsBasisNoteText_({ depts, prior, months, admin })` (script-1-core, pure):
+  the earlier period by date, the department(s) by name, the trend months when
+  there are any, and -- only on `isAdminView_()` -- where to fix it. The
+  server decides: `meta.queueSplitPriorFellOpen` (+ `...Depts` in a combined
+  view) on My Department, `meta.queueSplitAllQueue = { prior, months }` on the
+  Individual Report and Insights, both from `Data.gs::qsMixedBasis_`. No note
+  when the SHOWN window itself fell open (everything is all-queue together),
+  and none for a quiet-window zero. The Insights copy is hidden while the
+  brief shows, like the exception-day note there (the page's own note covers
+  the comparison; the trend-month sentence is then not on screen). Pinned by
+  `manager-numbers.test.js` (rule, payloads, wording) and `drive-exceptions.js`
+  (rendered, both roles).
 - **The admin switch.** The note's `[data-exc-toggle]` button carries
   `data-admin-only`, so View-as hides it; the server ignores a non-admin's
   `includeExceptionDays` anyway (`setExceptionIncludeFromReq_`). It flips

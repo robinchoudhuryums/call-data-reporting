@@ -1567,10 +1567,13 @@ When something looks wrong, before assuming a code bug, check:
     **A renamed queue (QSV-2).** Each window a report shows -- the selected
     one, the prior one, each trend month -- is judged on its own. If a raw
     queue name changes (a phone-system cutover) and only the NEW name is
-    listed, earlier periods show all-queue figures rather than zero, and My
-    Department's payload carries `meta.queueSplitPriorFellOpen`. The right fix
-    is still to keep the OLD name in "Inbound queue aliases" beside the new
-    one: then both periods narrow and the comparison is like for like.
+    listed, earlier periods show all-queue figures rather than zero. The page
+    then says so (QSV-5): a note under the date controls on My Department,
+    the Individual Report and Insights names the earlier period (and any trend
+    months) counted over all queues, and tells an admin where to fix it. The
+    right fix is still to keep the OLD name in "Inbound queue aliases" beside
+    the new one: then both periods narrow, the comparison is like for like,
+    and the note goes away.
 
     **Run `auditQueueSplitAttribution()`** (dashboard project, editor,
     admin-gated, read-only; optional `QUEUE_SPLIT_AUDIT_DATE` = YYYY-MM-DD,

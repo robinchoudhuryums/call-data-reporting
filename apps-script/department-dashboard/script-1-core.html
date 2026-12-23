@@ -1327,6 +1327,72 @@
     return t ? '<div class="ds-note exc-part-note" role="status">' + escapeHtml(t) + '</div>' : '';
   }
 
+  /**
+   * QSV-5 (owner 2026-12-24): a report that counts a department's OWN queues
+   * can still hold an earlier period counted over ALL queues -- when that
+   * period's queue names are not mapped to the department (a renamed queue
+   * whose old name was never added). The change figures then compare unlike
+   * things, so the page says so. PURE: plain text, '' when nothing is mixed.
+   *   info = { depts: [names], prior: { from, to } | null,
+   *            months: ['YYYY-MM', ...], admin: boolean }
+   */
+  function qsBasisNoteText_(info) {
+    info = info || {};
+    var months = (info.months || []).slice().sort();
+    var prior = info.prior && info.prior.from && info.prior.to ? info.prior : null;
+    if (!prior && !months.length) return '';
+    var depts = (info.depts || []).filter(function (d) { return !!d; });
+    var who = depts.length ? (depts.length === 1 ? depts[0]
+      : depts.slice(0, -1).join(', ') + ' and ' + depts[depts.length - 1]) : 'this department';
+    var monthLabel = function (ym) { var p = String(ym).split('-'); return EXC_MON_[(+p[1]) - 1] + ' ' + p[0]; };
+    var parts = [];
+    if (prior) {
+      parts.push('The earlier period (' + excDateLabel_(prior.from)
+        + (prior.to !== prior.from ? ' to ' + excDateLabel_(prior.to) : '') + ') counts calls from all queues for '
+        + who + ', because the queue names used then are not mapped to ' + (depts.length > 1 ? 'them' : 'it')
+        + '. The current figures count only ' + (depts.length > 1 ? 'their' : 'its')
+        + ' own queues, so the changes shown are not like for like.');
+    }
+    if (months.length) {
+      var span = months.length === 1 ? monthLabel(months[0])
+        : (months.length === 2 ? monthLabel(months[0]) + ' and ' + monthLabel(months[1])
+          : months.length + ' months (' + monthLabel(months[0]) + ' to ' + monthLabel(months[months.length - 1]) + ')');
+      parts.push((prior ? 'In the trend, ' : 'In the trend for ' + who + ', ') + span
+        + (months.length === 1 ? ' counts' : ' count') + ' calls from all queues'
+        + (prior ? ' for the same reason.' : ', because the queue names used then are not mapped to it; later months count only its own queues.'));
+    }
+    if (info.admin) parts.push('To fix: add the older queue names under Dept Config → Inbound queue aliases.');
+    return parts.join(' ');
+  }
+  /** Paint (or hide) a queue-basis note element. */
+  function qsBasisNoteRender_(el, text) {
+    if (!el) return;
+    if (!text) { el.textContent = ''; el.style.display = 'none'; return; }
+    el.textContent = text;
+    el.style.display = '';
+  }
+  /** The note as a direct child of a report's results host (IR, Insights), under the exception-day note. */
+  function qsBasisNoteUpsert_(hostId, text) {
+    var host = $(hostId);
+    if (!host) return;
+    var el = host.querySelector(':scope > .qs-basis-note');
+    if (!el) {
+      if (!text) return;
+      var after = host.querySelector(':scope > .exc-note');
+      var html = '<div class="ds-note qs-basis-note" role="status" style="display:none;"></div>';
+      if (after) after.insertAdjacentHTML('afterend', html); else host.insertAdjacentHTML('afterbegin', html);
+      el = host.querySelector(':scope > .qs-basis-note');
+    }
+    qsBasisNoteRender_(el, text);
+  }
+  /** A report payload's meta -> the note's info (IR, Insights: meta.queueSplitAllQueue). */
+  function qsBasisInfoFromMeta_(meta) {
+    var mix = meta && meta.queueSplitAllQueue;
+    if (!mix) return null;
+    return { depts: [meta.department], prior: (mix.prior && meta.priorFrom && meta.priorTo) ? { from: meta.priorFrom, to: meta.priorTo } : null,
+             months: mix.months || [], admin: isAdminView_() };
+  }
+
   /** The note as the first child of a report's results host (IR, Insights). */
   function excNoteUpsert_(hostId, list) {
     var host = $(hostId);

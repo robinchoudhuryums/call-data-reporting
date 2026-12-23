@@ -795,6 +795,31 @@ function applyQueueSplitToRows_(srcRows, dept, opts) {
   return out;
 }
 
+/**
+ * PURE. QSV-5 (FO-262-35, owner 2026-12-24): does a narrowed report put
+ * all-queue figures beside its narrowed ones? From applyQueueSplitToRows_'s
+ * verdicts: only when the SHOWN window stayed narrowed (or quiet) while the
+ * prior window, or a trend month, fell open on its own evidence -- the QSV-2
+ * case, e.g. a renamed queue whose old name is not in the alias list. When the
+ * shown window itself fell open everything shares its all-queue basis
+ * (`byShown`), which is consistent, so that is NOT a mix.
+ * -> { prior: boolean, months: ['YYYY-MM', ...] } or null.
+ */
+function qsMixedBasis_(info) {
+  const v = (info && info.verdicts) || [];
+  if (!v.length || (v[0].state !== 'narrowed' && v[0].state !== 'quiet')) return null;
+  let prior = false;
+  const months = [];
+  for (let i = 1; i < v.length; i++) {
+    if (v[i].state !== 'fellOpen' || v[i].byShown) continue;
+    if (v[i].key === 'w1') prior = true;
+    else if (/^m\d{4}-\d{2}$/.test(String(v[i].key))) months.push(String(v[i].key).slice(1));
+  }
+  if (!prior && !months.length) return null;
+  months.sort();
+  return { prior: prior, months: months };
+}
+
 // QSV-1: how far back a quiet window looks for proof that the dept's queue
 // mapping is live. Four weeks, so a calendar month always holds its own
 // lookback (the monthly trend groups never need a second read).
@@ -1343,6 +1368,16 @@ function combineSummaries_(primary, parts) {
   });
   const exList = Object.keys(exByDate).sort().map(function (k) { return exByDate[k]; });
   if (exList.length && base.meta) base.meta.exceptionDays = exList;
+  // QSV-5: which of the depts shown compare narrowed figures with an
+  // all-queue prior window (each part judged its own; absent when none).
+  const mixedDepts = [];
+  parts.forEach(function (p) {
+    if (p && p.meta && p.meta.queueSplitPriorFellOpen && p.meta.department) mixedDepts.push(p.meta.department);
+  });
+  if (base.meta) {
+    if (mixedDepts.length) { base.meta.queueSplitPriorFellOpenDepts = mixedDepts; base.meta.queueSplitPriorFellOpen = true; }
+    else if (base.meta.queueSplitPriorFellOpen) delete base.meta.queueSplitPriorFellOpen;
+  }
   return {
     meta: base.meta,          // caller overwrites department/subScope fields
     rows: rows,
@@ -2176,7 +2211,9 @@ function computeSummary_(dept, from, to, scope, opts) {
       // weeks; every name seen belongs to another department) -- so the zeros
       // are real. Absent otherwise. QSV-2: the prior window's own verdict.
       queueSplitQuiet:      splitInfo.quiet ? true : undefined,
-      queueSplitPriorFellOpen: (splitInfo.verdicts[1] && splitInfo.verdicts[1].state === 'fellOpen') ? true : undefined,
+      // QSV-5: true only when that puts all-queue prior figures beside NARROWED
+      // current ones (qsMixedBasis_) -- the page then says so.
+      queueSplitPriorFellOpen: (qsMixedBasis_(splitInfo) || {}).prior ? true : undefined,
       // A dept with no mapped queues is deliberately left un-narrowed rather
       // than shown zeros; the client explains that differently from "your
       // history predates the split". NULL when the narrowing is switched off

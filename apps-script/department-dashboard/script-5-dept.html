@@ -2000,6 +2000,16 @@
     if (csvBtn) csvBtn.style.display = state.rows.length ? '' : 'none';
     state.meta = (data && data.meta) || null;
     excRenderNote_($('dept-exc-note'), (state.meta && state.meta.exceptionDays) || null, true);   // #81
+    // QSV-5: the prior-period chips compare narrowed figures with an all-queue
+    // earlier period (a renamed queue): say so, and for which department.
+    (function () {
+      var m = state.meta || {};
+      var mixed = !!m.queueSplitPriorFellOpen && m.priorFrom && m.priorTo;
+      qsBasisNoteRender_($('dept-qs-note'), mixed ? qsBasisNoteText_({
+        depts: (m.queueSplitPriorFellOpenDepts && m.queueSplitPriorFellOpenDepts.length)
+          ? m.queueSplitPriorFellOpenDepts : [m.department],
+        prior: { from: m.priorFrom, to: m.priorTo }, months: [], admin: isAdminView_() }) : '');
+    })();
     // Sub-queue Phase 1: per-dept subtotals for the combined view. Absent on a
     // single-dept payload, which is what keeps the flat render path unchanged.
     state.deptGroups = (data && data.deptGroups) || null;

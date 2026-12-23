@@ -900,6 +900,9 @@ function computeInsights_(dept, from, to, selectedAgents, roster,
       from: from, to: to,
       agentDailyMaxDays: INSIGHTS_AGENT_DAILY_MAX_DAYS_,   // MD4 (F-b): why a long window has no by-agent Daily view
       exceptionDays: exceptionDaysMeta_(excInfo, from, to).length ? exceptionDaysMeta_(excInfo, from, to) : undefined,   // #81
+      // QSV-5: { prior, months } when the narrowed selected window sits beside
+      // an all-queue prior window or trend months; absent otherwise.
+      queueSplitAllQueue: qsMixedBasis_(qsInfo) || undefined,
       priorFrom: priorFrom, priorTo: priorTo,
       comparisonMode: priorIsCustom ? 'custom' : 'prior',
       // F12: a custom prior window that OVERLAPS the current range silently

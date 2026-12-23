@@ -446,6 +446,95 @@ test('QSV-2: the prior window takes its own verdict -- a renamed queue no longer
   assert.equal(both.rows[0].priorRung, 9);
 });
 
+// ── QSV-5 (FO-262-35): the pages say when a comparison mixes bases ──────────
+test('QSV-5: My Department publishes the mixed comparison per department, and never when the shown window fell open', function () {
+  const queues = { CSR: ['A_Q_CSR'], Spanish: ['A_Q_SpanishNew'] };
+  const data = [
+    { date: '2026-07-20', rung: 19, split: qSplit({ A_Q_CSR: 10, A_Q_Spanish: 9 }) },
+    { date: '2026-07-21', rung: 17, split: qSplit({ A_Q_CSR: 10, A_Q_SpanishNew: 7 }) },
+  ];
+  // The combined CSR view: only its sub-queue's comparison is mixed, and the payload names it.
+  const combined = qsvRun(data, { department: 'CSR', from: '2026-07-21', to: '2026-07-21' }, queues);
+  assert.deepEqual(combined.deptGroups.map(function (g) { return g.dept; }), ['CSR', 'Spanish']);
+  assert.equal(combined.meta.queueSplitPriorFellOpen, true);
+  assert.deepEqual(combined.meta.queueSplitPriorFellOpenDepts, ['Spanish']);
+  // The other way round (the alias list holds the OLD name): the shown day falls
+  // open and takes the prior day with it -- one basis, nothing to warn about.
+  const shownOpen = qsvRun(data, { department: 'Spanish', from: '2026-07-21', to: '2026-07-21' },
+    { CSR: ['A_Q_CSR'], Spanish: ['A_Q_Spanish'] });
+  assert.equal(shownOpen.meta.queueSplitFellOpen, true);
+  assert.equal(shownOpen.meta.queueSplitPriorFellOpen, undefined);
+  assert.equal(shownOpen.rows[0].priorRung, 19, 'both days all-queue');
+});
+
+test('QSV-5: Insights and the Individual Report publish the mixed prior window and trend months', function () {
+  const h = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'CompanyOverview.gs', 'QCDReport.gs', 'DeptConfig.gs',
+    'Data.gs', 'NeonRead.gs', 'InsightsReport.gs', 'IndividualReport.gs', 'Digest.gs', 'EmailKit.gs', 'ExceptionDays.gs'] });
+  const sheet = qsvSheet([
+    { date: '2026-04-14', rung: 5, split: qSplit({ A_Q_Spanish: 5 }) },       // a trend month on the old name
+    { date: '2026-07-13', rung: 6, split: qSplit({ A_Q_Spanish: 6 }) },       // the prior window, old name
+    { date: '2026-07-20', rung: 8, split: qSplit({ A_Q_SpanishNew: 8 }) },    // the selected window, new name
+  ]);
+  const install = function (queues) {
+    h.state.userEmail = 'admin@x.com';
+    h.state.props = { SPREADSHEET_ID: 'fake', ADMIN_EMAILS: 'admin@x.com', QUEUE_SPLIT_SCOPE: 'dept' };
+    h.state.spreadsheet = makeFakeSpreadsheet({ sheets: {
+      'DO NOT EDIT!': rosterGrid({ CSR: ['Cara, 101'], Spanish: ['Anna, 104'] }), 'DQE Historical Data': sheet } });
+    MEMOS.forEach(function (k) { h.ctx[k] = null; });
+    h.state.cache.clear();
+    h.ctx.inboundQueuesForDept_ = function (d) { return queues[d] || []; };
+  };
+  const req = { department: 'Spanish', from: '2026-07-20', to: '2026-07-24', agents: ['Anna'] };
+  install({ CSR: ['A_Q_CSR'], Spanish: ['A_Q_SpanishNew'] });
+  const ins = plain(h.call('getInsightsReport', req));
+  assert.deepEqual(ins.meta.queueSplitAllQueue, { prior: true, months: ['2026-04'] });
+  assert.equal(ins.meta.priorFrom, '2026-07-13');
+  const ir = plain(h.call('getIndividualReport', Object.assign({ priorMode: 'prevPeriod' }, req)));
+  assert.deepEqual(ir.meta.queueSplitAllQueue, { prior: true, months: ['2026-04'] });
+  // Both names listed: everything narrows, and neither payload carries the field.
+  install({ CSR: ['A_Q_CSR'], Spanish: ['A_Q_SpanishNew', 'A_Q_Spanish'] });
+  assert.equal(plain(h.call('getInsightsReport', req)).meta.queueSplitAllQueue, undefined);
+  assert.equal(plain(h.call('getIndividualReport', Object.assign({ priorMode: 'prevPeriod' }, req))).meta.queueSplitAllQueue, undefined);
+});
+
+test('QSV-5: the note names the department, the earlier period and the months, in plain words', function () {
+  const core = fs.readFileSync(path.join(DASH, 'script-1-core.html'), 'utf8');
+  const grab = function (name) {
+    const start = core.indexOf('function ' + name + '(');
+    assert.notEqual(start, -1, name);
+    let depth = 0, end = -1;
+    for (let i = core.indexOf('{', start); i < core.length; i++) {
+      if (core[i] === '{') depth++; else if (core[i] === '}') { depth--; if (depth === 0) { end = i + 1; break; } }
+    }
+    return core.slice(start, end);
+  };
+  const consts = /var EXC_WD_ = \[[^\]]+\];\s*var EXC_MON_ = \[[^\]]+\];/.exec(core)[0];
+  // eslint-disable-next-line no-new-func
+  const note = new Function(consts + grab('excDateLabel_') + grab('qsBasisNoteText_') + 'return qsBasisNoteText_;')();
+  assert.equal(note({}), '');
+  assert.equal(note({ depts: ['Spanish'], prior: null, months: [] }), '', 'nothing mixed: no note');
+  assert.equal(note({ depts: ['Spanish'], prior: { from: '2026-07-20', to: '2026-07-20' }, months: [] }),
+    'The earlier period (Mon Jul 20) counts calls from all queues for Spanish, because the queue names used then are not mapped to it. '
+    + 'The current figures count only its own queues, so the changes shown are not like for like.');
+  assert.match(note({ depts: ['CSR', 'Spanish'], prior: { from: '2026-07-13', to: '2026-07-17' }, months: [] }),
+    /^The earlier period \(Mon Jul 13 to Fri Jul 17\) counts calls from all queues for CSR and Spanish, because the queue names used then are not mapped to them\. The current figures count only their own queues/);
+  assert.equal(note({ depts: ['Spanish'], prior: null, months: ['2026-05', '2026-04'] }),
+    'In the trend for Spanish, Apr 2026 and May 2026 count calls from all queues, because the queue names used then are not mapped to it; later months count only its own queues.');
+  const full = note({ depts: ['Spanish'], prior: { from: '2026-07-13', to: '2026-07-17' }, months: ['2026-02', '2026-03', '2026-04'], admin: true });
+  assert.match(full, /In the trend, 3 months \(Feb 2026 to Apr 2026\) count calls from all queues for the same reason\./);
+  assert.match(full, / To fix: add the older queue names under Dept Config → Inbound queue aliases\.$/);
+  assert.doesNotMatch(note({ depts: ['Spanish'], prior: { from: '2026-07-13', to: '2026-07-17' }, months: [] }), /To fix/,
+    'a manager is not told to edit a config they cannot reach');
+  assert.match(note({ depts: [], prior: null, months: ['2026-04'] }), /^In the trend for this department, Apr 2026 counts calls/);
+  // The three screens use it, and the brief view hides it with the other page notes.
+  const src = function (f) { return fs.readFileSync(path.join(DASH, f), 'utf8'); };
+  assert.match(src('script-6-ir.html'), /qsBasisNoteUpsert_\('individual-results', qsBasisNoteText_\(qsBasisInfoFromMeta_\(data && data\.meta\)\)\);/);
+  assert.match(src('script-8-insights.html'), /qsBasisNoteUpsert_\('insights-results', qsBasisNoteText_\(qsBasisInfoFromMeta_\(data && data\.meta\)\)\);/);
+  assert.match(src('script-5-dept.html'), /qsBasisNoteRender_\(\$\('dept-qs-note'\), mixed \? qsBasisNoteText_\(/);
+  assert.match(src('dashboard.html'), /<div id="dept-qs-note" class="ds-note qs-basis-note" role="status" style="display:none;"><\/div>/);
+  assert.match(src('styles.html'), /\.ins-region--brief #insights-results > \.qs-basis-note,/);
+});
+
 // ── QSV-3 (scan F38): the agent picker's Active group ───────────────────────
 test('QSV-3: the picker lists an agent Active only on the figures the report body shows', function () {
   // Anna is on both rosters and spent the whole window on CSR's queue; Bea

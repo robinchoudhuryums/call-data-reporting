@@ -2333,6 +2333,7 @@
     coverageNoteUpsert_('insights-results', 'insights',
       (data && data.meta && data.meta.from) || null, 'dqe');   // R12-26
     excNoteUpsert_('insights-results', (data && data.meta && data.meta.exceptionDays) || null);   // #81
+    qsBasisNoteUpsert_('insights-results', qsBasisNoteText_(qsBasisInfoFromMeta_(data && data.meta)));   // QSV-5
     // Round-16: reflect the saved fold open-state before painting so the
     // draw-on-open gating below reads the right state (incl. SWR pre-paints).
     insFoldsApply_();

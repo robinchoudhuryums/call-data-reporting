@@ -241,6 +241,41 @@ const vis = (sel) => { const el = document.querySelector(sel); return !!el && ge
   });
   record('a manager sees the note too', mn.shown && /8x8 outage/.test(mn.text), mn.text);
   record('but never the include switch', !mn.toggle);
+
+  // ---- QSV-5 (owner 2026-12-24): a comparison that mixes bases says so ------
+  // The fixtures never mix (one queue mapping, no renamed queue), so the mock
+  // adds the server's signal to otherwise real payloads (window.__QS_MIXED__).
+  const qsNotes = (pg) => pg.evaluate(() => {
+    const shown = (el) => !!el && getComputedStyle(el).display !== 'none' && el.offsetParent !== null;
+    const d = document.getElementById('dept-qs-note');
+    const i = document.querySelector('#insights-results > .qs-basis-note');
+    return { dept: shown(d) ? d.textContent : '', deptRole: d ? d.getAttribute('role') : '',
+             ins: i ? i.textContent : '', insShown: shown(i) };
+  });
+  const quiet = await qsNotes(mp);
+  record('QSV-5: no note while nothing is mixed', quiet.dept === '' && quiet.ins === '', JSON.stringify(quiet));
+  await mp.evaluate(() => { window.__QS_MIXED__ = 'one'; });
+  await mp.click('#refresh-btn'); await mp.waitForTimeout(3500);
+  const mixed = await qsNotes(mp);
+  record('QSV-5: My Department says the earlier period counts all queues, and for which department',
+    /^The earlier period \([A-Z][a-z]{2} [A-Z][a-z]{2} \d+( to [A-Z][a-z]{2} [A-Z][a-z]{2} \d+)?\) counts calls from all queues for CSR, because the queue names used then are not mapped to it\. The current figures count only its own queues, so the changes shown are not like for like\.$/.test(mixed.dept)
+      && mixed.deptRole === 'status', mixed.dept);
+  record('QSV-5: a manager is not told to edit the config', !/To fix/.test(mixed.dept) && !/To fix/.test(mixed.ins), mixed.dept);
+  record('QSV-5: the Insights region carries the months too (its copy hidden while the brief shows)',
+    /In the trend, 3 months \(Apr 2026 to Jun 2026\) count calls from all queues for the same reason\./.test(mixed.ins)
+      || /In the trend for CSR, 3 months \(Apr 2026 to Jun 2026\) count calls from all queues/.test(mixed.ins), mixed.ins);
+  await mp.evaluate(() => { window.__QS_MIXED__ = ''; });
+  await mp.click('#refresh-btn'); await mp.waitForTimeout(3500);
+  const cleared = await qsNotes(mp);
+  record('QSV-5: the note does not outlive the payload that carried it', cleared.dept === '' && !cleared.insShown, JSON.stringify(cleared));
+  // The admin copy adds where to fix it; two departments are both named.
+  await page.evaluate(() => { window.__QS_MIXED__ = 'two'; });
+  await page.click('#refresh-btn'); await page.waitForTimeout(3500);
+  const adminMixed = await qsNotes(page);
+  record('QSV-5: the admin sees both departments named and where to fix it',
+    /counts calls from all queues for CSR and Spanish, because the queue names used then are not mapped to them\./.test(adminMixed.dept)
+      && / To fix: add the older queue names under Dept Config → Inbound queue aliases\.$/.test(adminMixed.dept), adminMixed.dept);
+  await page.evaluate(() => { window.__QS_MIXED__ = ''; });
   record('no page / console errors (manager)', mp.__errors.length === 0, mp.__errors.join(' | ').slice(0, 200));
 
   await browser.close();
