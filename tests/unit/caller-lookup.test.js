@@ -628,6 +628,8 @@ test('CLR-2: the raw reading of a tab -- direction from the first leg that names
   assert.deepEqual(asked, ['2026-08-19', '2026-08-20', '2026-08-20'], 'a leg with no readable start falls back to the tab\'s date');
   assert.deepEqual(byDay.map(function (c) { return [c.callDate, c.callStart]; }), [['2026-08-20', null], ['2026-08-20', '07:00:00']],
     'the 08-19 call is already a record, so it is not read from the 08-20 tab');
+  assert.deepEqual(plainCl(dash.call('clRawCallsFromGrid_', stray, forms, '2026-08-20', both)).map(function (c) { return [c.callDate, c.callStart]; }),
+    [['2026-08-19', '14:50:00'], ['2026-08-20', null], ['2026-08-20', '07:00:00']], 'and when it is read, it carries its own day');
   assert.equal(dash.call('clRawDate_', '8/5/2026 7:05:09'), '2026-08-05');
   assert.equal(dash.call('clRawDate_', ''), null);
   // Nothing in a raw call is a number, a caller's name or a call id.
@@ -679,6 +681,16 @@ test('CLR-2: only a date with NO per-call row is searched, and a tab that does n
   assert.deepEqual(w.reads.filter(function (r) { return r.indexOf('Call_Legs_2026-08-22') === 0; }), ['Call_Legs_2026-08-22:9+3', 'Call_Legs_2026-08-22:1+26']);
   assert.doesNotMatch(JSON.stringify(res), new RegExp(NUM), 'the number is never in the reply');
   assert.deepEqual(res.meta.recordsBehind, { from: '2026-08-21', to: '2026-08-23' });
+
+  // A call whose own day is outside the span the coverage answers for is not
+  // listed: whether a record of it exists is not known.
+  const out = { meta: {} };
+  const ss = makeFakeSpreadsheet({ sheets: { 'Call_Legs_2026-08-21': [RAW_HDR,
+    rawLeg({ id: 'E1', start: '08/19/2026 15:00:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' }),
+    rawLeg({ id: 'E2', start: '08/21/2026 7:00:00', dir: 'Incoming', caller: P, callee: '201', calleeName: 'Anna Agent', answered: true, talk: '0:01:00' })] } });
+  dash.call('callerLookupRawSection_', out, NUM, { ss: ss, held: ['2026-08-21'] },
+    { inboundDates: {}, outboundDates: {}, knownFrom: '2026-08-21', knownTo: '2026-08-21' });
+  assert.deepEqual(plainCl(out.rawCalls).map(function (c) { return c.callDate; }), ['2026-08-21']);
 });
 
 test('CLR-2: with no Neon and no tab copy the raw tabs still answer; out of time, the days not reached are named', function () {
@@ -755,6 +767,9 @@ test('CLR-1: the screen\'s coverage note -- silent only when the records are cur
   n = note({ outboundAvailable: false, recordsThrough: { inbound: '2026-08-28', outbound: null }, recordsBehind: null }, 0);
   assert.deepEqual(n.lines, ['Call records on file: inbound through 2026-08-28.']);
   assert.deepEqual(note({}, 0), { warn: false, lines: [] }, 'an older server reply breaks nothing');
+  // Days not reached in time are a warning by themselves.
+  n = note({ recordsThrough: through, recordsBehind: null, raw: { available: true, dates: ['2026-08-27'], unreached: ['2026-08-26'] } }, 0);
+  assert.equal(n.warn, true);
 });
 
 test('CLR-1: "last contact on record" is the newest entry across the records, the raw data and the day summaries', function () {

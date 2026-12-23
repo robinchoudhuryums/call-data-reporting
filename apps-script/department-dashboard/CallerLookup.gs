@@ -571,6 +571,9 @@ function clCoverageMeta_(cov, to, dataThrough, available) {
 }
 
 function clFinishCoverage_(out, cov, to) {
+  // The newest imported day comes from the DQE SHEET, never getLatestDataDate:
+  // under DQE_READ_SOURCE=neon that reads Neon's own newest date, and a Neon
+  // that stopped receiving days would then be compared with itself.
   var dataThrough = null;
   try {
     var b = (typeof sheetScanDqeDateBounds_ === 'function') ? sheetScanDqeDateBounds_() : null;
