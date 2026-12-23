@@ -1077,7 +1077,9 @@ test('QSV: every cached surface that narrows keys on the rules version, so a rul
       const src = fs.readFileSync(path.join(D, f), 'utf8');
       assert.match(src, /queueSplitCacheTag_\(\)/, f + ' keys its cache on queueSplitCacheTag_()');
       const bare = src.split('\n').filter(function (l) {
-        return /getQueueSplitScope_\(\) : 'off'/.test(l) && /(Key|tag|qs)\b.*=/.test(l) && !/qsScope = \(typeof getQueueSplitScope_/.test(l);
+        // (Util.gs reads the bare scope once, to decide WHETHER to narrow; its key uses the tag.)
+        return /getQueueSplitScope_\(\) : 'off'/.test(l) && /(Key|tag|qs|qsScope)\b.*=/.test(l)
+          && !(f === 'Util.gs' && /const qsScope = \(typeof getQueueSplitScope_/.test(l));
       });
       assert.deepEqual(bare, [], f + ' still builds a key from the bare scope: ' + bare.join(' | '));
     });
