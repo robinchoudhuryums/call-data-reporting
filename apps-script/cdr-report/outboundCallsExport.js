@@ -20,8 +20,9 @@
 //     tab through today (first run seeds the last 30 days), starting AT that
 //     last date so its late rows are picked up -- PLUS (TOOL-1) every OLDER
 //     date whose Neon rows changed since the last run (updated_at past
-//     OUTBOUND_EXPORT_WATERMARK), at most OC_EXPORT_MAX_CHANGED_DATES_ per run,
-//     the rest in OUTBOUND_EXPORT_PENDING. The inbound twin's notes apply.
+//     OUTBOUND_EXPORT_WATERMARK), the first OC_EXPORT_MAX_CHANGED_DATES_ per run
+//     and then as many as the shared time budget allows (XDR-1), the rest in
+//     OUTBOUND_EXPORT_PENDING. The inbound twin's notes apply.
 //   - Explicit range: refreshes exactly that [from, to] window.
 //   Both APPEND the fresh rows and only then remove the older rows for the
 //   DATES the fetch returned (TOOL-3), so re-runs are idempotent, Neon
@@ -229,6 +230,7 @@ function oc_writeWindow_(sheet, rows, startIso, endIso) {
 }
 
 function exportOutboundCalls(fromIso, toIso) {
+  var drainT0 = Date.now();   // XDR-1: the changed-date drain's budget runs from here
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(OUTBOUND_EXPORT_SHEET);
   if (!sheet) {
@@ -319,14 +321,19 @@ function exportOutboundCalls(fromIso, toIso) {
         var floorIso = oc_keepCutoffIso_();
         var changed = since ? oc_changedDatesSince_(conn, since, startIso, floorIso) : [];
         // ic_planChangedDates_ is the inbound twin's pure planner (one project scope).
+        // XDR-1: the bound is the shared time budget (see the inbound twin), not a count.
         var plan = ic_planChangedDates_(changed, pending.filter(function (d) { return d >= floorIso && d < startIso; }),
-                                        OC_EXPORT_MAX_CHANGED_DATES_);
+                                        EXPORT_DRAIN_PLAN_MAX_);
         // OFB-1: per-date progress -- the plan is stored before the first
         // older date is read and each finished date leaves PENDING as it lands.
         changedLater = plan.later;
         props.setProperty('OUTBOUND_EXPORT_WATERMARK', runStartIso);
         props.setProperty('OUTBOUND_EXPORT_PENDING', JSON.stringify(plan.now.concat(plan.later)));
         for (var ci = 0; ci < plan.now.length; ci++) {
+          if (!exportDrainMayContinue_(ci, Date.now() - drainT0, OC_EXPORT_MAX_CHANGED_DATES_)) {
+            changedLater = plan.now.slice(ci).concat(plan.later);
+            break;
+          }
           var d = plan.now[ci];
           var dRows = oc_fetchRows_(conn, d, d);
           if (dRows.length) {
@@ -397,6 +404,7 @@ function runOutboundCallsExport_() {
         durationMs: Date.now() - t0,
         notes: res.replaced + ' replaced, ' + pruned + ' pruned'
                + (res.skipped ? (' (' + res.skipped + ')') : '')
+               + (typeof exportDrainedNote_ === 'function' ? exportDrainedNote_(res.changedDates) : '')   // XDR-1
                + (typeof exportPendingNote_ === 'function' ? exportPendingNote_(res.pendingList) : ''),   // HST-1
       });
     }

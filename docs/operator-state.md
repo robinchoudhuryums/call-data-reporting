@@ -2039,8 +2039,10 @@ When something looks wrong, before assuming a code bug, check:
     emails, and the Health page shows both. (b) TOOL-1: the incremental run
     also re-reads every OLDER date whose `inbound_calls` rows changed since the
     previous run (`updated_at` past the engine-written
-    `INBOUND_EXPORT_WATERMARK`; at most 10 such dates a run, newest first, the
-    rest held in `INBOUND_EXPORT_PENDING`) -- a parked-then-fixed date, a force
+    `INBOUND_EXPORT_WATERMARK`; newest first -- the first 10 always, then as
+    many as fit in a 4-minute budget (XDR-1; it was 10 a run), the rest held
+    in `INBOUND_EXPORT_PENDING`; the run's Pipeline Health note says how many
+    it re-exported and names what is left) -- a parked-then-fixed date, a force
     re-import of an older day, the PC-1 rewrite (#72) and the BF-1 backfill now
     reach this copy by themselves (both bump `updated_at` since this batch; a
     rewrite run BEFORE this deploy still needs the one-time re-export below).
@@ -2347,7 +2349,13 @@ When something looks wrong, before assuming a code bug, check:
     the T-7 sanitizer-loss tally -- a non-zero figure means coerced cells
     were EXCLUDED from the mirror, so run the sheetRepairs and re-run.
     AFTER a rebuild: the zero-talk signature (a row with `answered > 0` and TTT
-    `0:00:00`) is the corruption check that found the Aug 5-13 2026 rows, and
+    `0:00:00`) is the corruption check that found the Aug 5-13 2026 rows --
+    **the bulk run's Neon copy now runs it, and the duplicate check, on every
+    date it copies (NCK-1)**: three or more such rows on a date, or an agent
+    with more than one row, puts a WARNING under that date in its summary
+    email, "with warnings" in the subject and a count in its `bulkNeonCopy`
+    Pipeline Health note. The date is copied all the same, so read the warning
+    before trusting it: the sheet may be the damaged side. And
     `runDqeParityCheck` over the span should read CLEAN. Same-day duplicate
     `(date, agent)` rows -- which `neonDedupeByKey_` would collapse
     last-write-wins on the Neon side -- are found by `findDqeDuplicateRows`
@@ -3761,9 +3769,10 @@ When something looks wrong, before assuming a code bug, check:
       roster spelling: capture only applies the rule going forward. The
       `Inbound Calls` / `Outbound Calls` export tabs pick up the rewritten
       dates by themselves (TOOL-1, broad-scan 2026-10-12: the rewrite bumps
-      `updated_at`, and each daily export re-reads up to 10 changed older
-      dates, newest first -- a history-wide rewrite reaches the whole ~400-day
-      tab over several weeks of runs; for an immediate refresh run
+      `updated_at`, and each daily export re-reads the changed older dates,
+      newest first, for up to 4 minutes a run (XDR-1; it was 10 dates a run) --
+      a history-wide rewrite reaches the whole ~400-day tab over a few runs
+      instead of several weeks; for an immediate refresh run
       `exportInboundCalls('<from>', '<to>')` / `exportOutboundCalls(...)` once).
       A rewrite run BEFORE the Batch 4 deploy did not bump `updated_at`, so
       re-export those dates once by hand (#49 / #50).
@@ -5350,3 +5359,65 @@ When something looks wrong, before assuming a code bug, check:
     Finish Neon copy, the mirror's Run now and Make a date whole all work as
     before and can take turns with it on the same queue. Walk Regression
     Scenario S77 after the push. Pinned by `tests/unit/finish-owed.test.js`.
+107. **The `Run Ledger` tab -- which one-time repairs were run, and how they
+    ended (RLG-1 / RLG-2, cycle 262 Expansion H3 / G3).** A one-time repair is
+    run by hand once after a push, and until now nothing recorded that it
+    ran: each project keeps its own Script Properties, and the dashboard
+    cannot read another project's. cdr-import and cdr-report now append one
+    row per APPLY run to the **`Run Ledger`** tab of the CDR Report workbook
+    (`runLedger.js`, one identical file in both projects): Ran At (UTC) |
+    Project | Tool | Outcome | Rows | Notes | Build Stamp. A preview / dry run
+    records nothing. The tab is created on first use, kept to its seven
+    columns and to its newest ~2,000 rows; do not keep notes in it.
+    **What records:** `repairDialInHandOvers` / `repairUnprovenDialIns`
+    (#104), `rewritePerCallAgentNames` (#72), `rebuildDirectCallHeldDates`
+    (#90) -- cdr-import; `repairQcdViolationFlags` (#73) and the five DQE
+    sheet repairs (`repairDqeSlotTimestamps`, `repairDqeAbandonedIds`,
+    `repairDqeOldPstTimestampShift`, `repairDqeDuplicateMerge`,
+    `repairDqeDateNormalize`) -- cdr-report; and every "Finish what is owed"
+    session (#106), which records `started` when you click OK and `done` /
+    `stopped` / `STOPPED` when it ends.
+    **Outcomes:** `ok`; `partial` (it stopped at its time budget -- run it
+    again); `no-op` (it returned without doing anything, e.g. a sheet it
+    needs was missing); `FAILED` (it threw; the Notes hold the message).
+    Notes carry counts and dates only: anything shaped like a phone number, a
+    call id or a hash is blanked before it is written.
+    **On the Health page (pipeline section):**
+    - **"One-time repairs: last runs"** (`run-ledger`) watches the four the
+      gap named -- #104, #72, #73, #90. OK when each has a clean last run;
+      muted when some have no run on record (not a fault: a repair run BEFORE
+      the push that added the ledger is simply not there, and the row says so
+      rather than guess); WARN when a repair's LAST run was `FAILED` or
+      `partial`, naming it. The hint lists each repair's last run and
+      result, plus any other tool on record. **It shows the last run only.**
+      Whether a repair must be run again after a later push is in its own
+      item (#72: after a new alias override; #90: after a push that changes
+      direct credit; #104: once, then never unless Health `dialin-party`
+      counts rows again).
+    - **"Finish what is owed: last run"** (`finish-owed`): running (a start
+      with no end yet), finished, stopped by request, or WARN when it stopped
+      needing you -- and WARN "stalled" when a start is more than 26 hours
+      old with no end after it. A session ends itself within 24 hours and
+      records its end, so that state means its closing run never happened;
+      use Bulk Export -> Stop finishing what is owed, then start it again.
+    **First entries:** after the push, run whichever of the four repairs its
+    item says is still owed; the row moves from "no run on record yet" as
+    each lands. `DIALIN_REPAIR_LAST(_RESULT)` in cdr-import's properties is
+    still written (#104), but the ledger is now the record to read.
+    **Two read-only tools sit beside it** (cdr-import, CDR Tools ->
+    Diagnostics; both print dates and counts only and write nothing):
+    - **"Dates a bulk archive wrote (CSR check)…"**
+      (`listBulkArchivedCsrDates`, HPR-1): the dates whose CSR Transfer rows
+      were last written by a bulk archive before a date you give -- the day
+      you pushed BRS-7. Before that push a bulk archive could store a CSR
+      agent's transfer count short, with no error; these are the dates worth
+      re-importing (#56) if those figures matter. It reads the Build Ledger
+      (#96), so it cannot see dates archived before the ledger recorded CSR
+      rows, nor a bulk run of a single date.
+    - **"Placed-and-handed-over calls per held tab"**
+      (`countPlacedHandOvers`, HPR-2): how many such calls each held
+      `Call_Legs` tab holds -- what import rules v2 / v3 (#104, CNH-3 / CNH-7)
+      would file differently, to judge whether re-importing an older date for
+      them is worth the run.
+    Pinned by `tests/unit/run-ledger.test.js` and
+    `tests/unit/history-probes.test.js`; Regression Scenario S78.

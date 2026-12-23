@@ -260,6 +260,7 @@ function getSystemHealth(req) {
     healthDeployCurrencyRow_(add, ctx);   // G4
     healthRuleRegisterRow_(add);   // ST3
     healthHistoryOwedRow_(add);    // HST-1
+    healthRunLedgerRows_(add);     // RLG-1 / RLG-2
     healthNeonConfigRows_(add, ctx);
   }
   if (part !== 'fast') healthNeonLiveRows_(add, ctx);
@@ -1905,6 +1906,168 @@ function healthHistoryOwedRow_(add) {
     var v = healthHistoryOwedVerdict_(sh.getDataRange().getDisplayValues(), Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'));
     add('pipeline', 'history-owed', label, v.status, v.value, v.hint);
   } catch (e) { add('pipeline', 'history-owed', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+// ── RLG-1 / RLG-2 (broad-scan cycle 262, Expansion H3 / G3): the Run Ledger ──
+// cdr-import and cdr-report append one row per APPLY run of a one-time repair
+// to the `Run Ledger` tab of this workbook (runLedger.js in each project --
+// Ran At | Project | Tool | Outcome | Rows | Notes | Build Stamp). Their own
+// Script Properties are out of this project's reach, so until this tab the
+// Health page could not say whether #104, #72, #73 or #90 had been run at all.
+// Two rows read it: `run-ledger` (the last run of each repair it watches) and
+// `finish-owed` (a "Finish what is owed" session in flight, done or stalled,
+// FO-262-23). The dashboard never writes the tab (INV-01). Operator State #107.
+var HEALTH_RUN_LEDGER_SHEET_ = 'Run Ledger';
+var HEALTH_RUN_LEDGER_SCAN_ROWS_ = 600;
+var HEALTH_RUN_LEDGER_BAD_ = ['FAILED', 'partial', 'STOPPED'];
+var HEALTH_RUN_LEDGER_ALSO_MAX_ = 6;
+var HEALTH_FINISH_OWED_TOOL_ = 'finishWhatIsOwed';
+var HEALTH_FINISH_OWED_STALL_HOURS_ = 26;   // a session ends itself at 24 h and records its end
+// The one-time repairs the row watches: the tool's function name, its Operator State item, what it repairs.
+var HEALTH_RUN_LEDGER_REPAIRS_ = [
+  { tool: 'repairDialInHandOvers', item: 104, what: 'a caller\'s number stored as the dial-in' },
+  { tool: 'rewritePerCallAgentNames', item: 72, what: 'stored per-call agent names' },
+  { tool: 'repairQcdViolationFlags', item: 73, what: 'QCD violation flags' },
+  { tool: 'rebuildDirectCallHeldDates', item: 90, what: 'the per-call direct list for the held dates' },
+];
+
+/**
+ * PURE. The newest row per tool from a Run Ledger grid (row 0 = headers;
+ * display values). Returns { byTool: { tool: {at, atMs, project, outcome,
+ * rows, notes} }, firstAt, count } or null when the layout is not recognised.
+ */
+function healthRunLedgerParse_(grid) {
+  if (!grid || !grid.length) return { byTool: {}, firstAt: '', count: 0 };
+  var head = grid[0].map(function (h) { return String(h || '').trim(); });
+  var c = { at: head.indexOf('Ran At'), project: head.indexOf('Project'), tool: head.indexOf('Tool'),
+            outcome: head.indexOf('Outcome'), rows: head.indexOf('Rows'), notes: head.indexOf('Notes') };
+  if (c.at < 0 || c.tool < 0 || c.outcome < 0) return null;
+  var byTool = {}, firstAt = '', count = 0;
+  for (var i = 1; i < grid.length; i++) {
+    var tool = String(grid[i][c.tool] || '').trim();
+    var at = String(grid[i][c.at] || '').trim();
+    var ms = Date.parse(at);
+    if (!tool || isNaN(ms)) continue;
+    count++;
+    if (!firstAt || at < firstAt) firstAt = at;
+    if (byTool[tool] && byTool[tool].atMs > ms) continue;
+    byTool[tool] = { at: at, atMs: ms, project: c.project < 0 ? '' : String(grid[i][c.project] || ''),
+                     outcome: String(grid[i][c.outcome] || '').trim(),
+                     rows: c.rows < 0 ? '' : String(grid[i][c.rows] || ''),
+                     notes: c.notes < 0 ? '' : String(grid[i][c.notes] || '') };
+  }
+  return { byTool: byTool, firstAt: firstAt, count: count };
+}
+
+/** PURE. 'YYYY-MM-DD HH:MM UTC' from the ledger's ISO stamp. */
+function healthRunLedgerWhen_(at) {
+  return String(at || '').slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
+/** PURE. RLG-1: the `run-ledger` row for a parsed ledger. */
+function healthRunLedgerVerdict_(parsed) {
+  var where = 'the "' + HEALTH_RUN_LEDGER_SHEET_ + '" tab in the CDR Report workbook (Operator State #107)';
+  var watched = HEALTH_RUN_LEDGER_REPAIRS_.map(function (r) { return '#' + r.item + ' ' + r.tool; }).join(', ');
+  if (!parsed) {
+    return { status: 'warn', value: 'layout not recognised',
+      hint: 'Expected Ran At / Tool / Outcome in row 1 of ' + where + '. Push cdr-import and cdr-report and deploy the dashboard from the same commit.' };
+  }
+  if (!parsed.count) {
+    return { status: 'muted', value: 'no run on record yet',
+      hint: 'cdr-import and cdr-report record each one-time repair\'s APPLY run in ' + where + ' from their next push. '
+        + 'A repair run before that push is not on record, so this row cannot say whether it was done. Watched: ' + watched + '.' };
+  }
+  var since = healthRunLedgerWhen_(parsed.firstAt);
+  var recorded = 0, bad = [], lines = [];
+  HEALTH_RUN_LEDGER_REPAIRS_.forEach(function (r) {
+    var row = parsed.byTool[r.tool];
+    if (!row) {
+      lines.push('#' + r.item + ' ' + r.tool + ' (' + r.what + '): no run on record since the ledger began ' + since + '.');
+      return;
+    }
+    recorded++;
+    var isBad = HEALTH_RUN_LEDGER_BAD_.indexOf(row.outcome) !== -1;
+    if (isBad) bad.push('#' + r.item);
+    lines.push('#' + r.item + ' ' + r.tool + ': ' + row.outcome + ' ' + healthRunLedgerWhen_(row.at)
+      + (row.notes ? ' — ' + row.notes : '') + (isBad ? ' RUN IT AGAIN (its item says how).' : ''));
+  });
+  var watchedNames = {};
+  HEALTH_RUN_LEDGER_REPAIRS_.forEach(function (r) { watchedNames[r.tool] = true; });
+  var also = Object.keys(parsed.byTool).filter(function (t) { return !watchedNames[t] && t !== HEALTH_FINISH_OWED_TOOL_; })
+    .sort(function (a, b) { return parsed.byTool[b].atMs - parsed.byTool[a].atMs; });
+  var alsoBad = also.filter(function (t) { return HEALTH_RUN_LEDGER_BAD_.indexOf(parsed.byTool[t].outcome) !== -1; });
+  var total = HEALTH_RUN_LEDGER_REPAIRS_.length;
+  var hint = lines.join(' ')
+    + (also.length ? ' Also on record: ' + also.slice(0, HEALTH_RUN_LEDGER_ALSO_MAX_).map(function (t) {
+        return t + ' ' + parsed.byTool[t].outcome + ' ' + healthRunLedgerWhen_(parsed.byTool[t].at);
+      }).join('; ') + (also.length > HEALTH_RUN_LEDGER_ALSO_MAX_ ? ' …' : '') + '.' : '')
+    + ' This row shows each repair\'s LAST apply run; whether it must be run again after a later push is in its item. '
+    + 'Every run is in ' + where + '.';
+  if (bad.length || alsoBad.length) {
+    return { status: 'warn',
+      value: (bad.length ? bad.join(', ') + ' did not finish' : alsoBad.join(', ') + ' did not finish')
+        + ' · ' + recorded + ' of ' + total + ' watched repairs on record',
+      hint: hint };
+  }
+  return { status: recorded === total ? 'ok' : 'muted',
+    value: recorded + ' of ' + total + ' watched repairs on record' + (also.length ? ' · ' + also.length + ' other tool(s)' : ''),
+    hint: hint };
+}
+
+/** PURE. RLG-2 (FO-262-23): the `finish-owed` row -- a "Finish what is owed" session in flight, done or stalled. */
+function healthFinishOwedVerdict_(parsed, nowMs) {
+  var how = 'CDR Import → CDR Tools → Finish what is owed… (Operator State #106)';
+  var row = parsed && parsed.byTool ? parsed.byTool[HEALTH_FINISH_OWED_TOOL_] : null;
+  if (!row) {
+    return { status: 'muted', value: 'no run on record',
+      hint: 'A run records its start and its end in the "' + HEALTH_RUN_LEDGER_SHEET_ + '" tab from the next cdr-import push. ' + how + '.' };
+  }
+  var when = healthRunLedgerWhen_(row.at);
+  var hours = Math.max(0, Math.round((nowMs - row.atMs) / 3600000));
+  if (row.outcome === 'started') {
+    if (hours > HEALTH_FINISH_OWED_STALL_HOURS_) {
+      return { status: 'warn', value: 'started ' + when + ' and no end on record (' + hours + ' h) — stalled',
+        hint: 'A run ends itself within 24 hours and records its end, so a start this old with none after it means its closing '
+          + 'run never happened: its trigger was removed, or the ledger could not be written. In the CDR Import workbook: '
+          + 'CDR Tools → Bulk Export → Stop finishing what is owed, then start it again. The History Status tab '
+          + '(#105) shows what is still owed either way.' };
+    }
+    return { status: 'ok', value: 'running — started ' + when + ' (' + hours + ' h ago)',
+      hint: 'It works through what History Status lists and emails when it ends. To end it now: CDR Tools → Bulk Export → '
+        + 'Stop finishing what is owed. ' + (row.notes ? row.notes + '.' : '') };
+  }
+  if (row.outcome === 'STOPPED') {
+    return { status: 'warn', value: 'stopped ' + when + ' and needs you',
+      hint: (row.notes || 'Its email has the reason') + '. Fix the cause, then ' + how + ' continues from where it stopped.' };
+  }
+  return { status: 'ok',
+    value: (row.outcome === 'stopped' ? 'stopped by request ' : 'last run finished ') + when,
+    hint: (row.notes ? row.notes + '. ' : '') + (row.rows ? row.rows + ' run(s). ' : '') + how + '.' };
+}
+
+/** RLG-1 / RLG-2: Health rows read from the Run Ledger tab (one bounded tail read for both). */
+function healthRunLedgerRows_(add) {
+  var repairs = 'One-time repairs: last runs';
+  var finish = 'Finish what is owed: last run';
+  try {
+    var ss = openSpreadsheet_();
+    var sh = ss ? ss.getSheetByName(HEALTH_RUN_LEDGER_SHEET_) : null;
+    var parsed = { byTool: {}, firstAt: '', count: 0 };
+    if (sh && sh.getLastRow() >= 2) {
+      var last = sh.getLastRow();
+      var width = Math.min(7, sh.getMaxColumns());
+      var start = Math.max(2, last - HEALTH_RUN_LEDGER_SCAN_ROWS_ + 1);
+      var grid = sh.getRange(1, 1, 1, width).getDisplayValues()
+        .concat(sh.getRange(start, 1, last - start + 1, width).getDisplayValues());
+      parsed = healthRunLedgerParse_(grid);
+    }
+    var v = healthRunLedgerVerdict_(parsed);
+    add('pipeline', 'run-ledger', repairs, v.status, v.value, v.hint);
+    var f = healthFinishOwedVerdict_(parsed, Date.now());
+    add('pipeline', 'finish-owed', finish, f.status, f.value, f.hint);
+  } catch (e) {
+    add('pipeline', 'run-ledger', repairs, 'warn', 'probe failed', String(e && e.message || e));
+  }
 }
 
 /**

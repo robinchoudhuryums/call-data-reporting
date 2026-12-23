@@ -90,7 +90,9 @@ function onOpen() {
     .addItem('Internal-call wait: before vs after (pick date)…', 'previewInternalWaitStartForDate')
     .addItem('Internal-call wait: before vs after (all dates)',  'previewInternalWaitStartAllDates')
     .addItem('Transfer shapes for a dept…',                      'showTransferShapesDialog')
-    .addItem('Queue split: talk if it followed the answer (F41)', 'diagnoseQueueSplitTalk');
+    .addItem('Queue split: talk if it followed the answer (F41)', 'diagnoseQueueSplitTalk')
+    .addItem('Dates a bulk archive wrote (CSR check)…',           'listBulkArchivedCsrDates')   // HPR-1
+    .addItem('Placed-and-handed-over calls per held tab',         'countPlacedHandOvers');      // HPR-2
 
   // DDR-1: reports built from a dashboard CSV dumped into a scratch sheet.
   const reportsSubMenu = ui.createMenu('📊 Reports')

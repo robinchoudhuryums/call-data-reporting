@@ -19,7 +19,7 @@ const { loadGas } = require('../harness/loadGas');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
 const h = loadGas({ project: 'cdr-import',
-  files: ['buildDQEHistoricalData.js', 'autoImport.js', 'NeonMirror.js', 'bulkNeonFinish.js', 'historyStatus.js', 'finishOwed.js'] });
+  files: ['buildDQEHistoricalData.js', 'autoImport.js', 'NeonMirror.js', 'bulkNeonFinish.js', 'historyStatus.js', 'finishOwed.js', 'runLedger.js'] });
 const SRC = function (rel) { return fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', rel), 'utf8'); };
 const plain = function (v) { return JSON.parse(JSON.stringify(v)); };
 const PH_HEADER = ['Timestamp', 'Step', 'Status', 'Rows', 'Duration (ms)', 'Notes'];
@@ -120,6 +120,11 @@ function drive(max) {
   let n = 0;
   while (state() && n < (max || 12)) { h.call(HANDLER); n++; }
   return n;
+}
+/** The session's Run Ledger rows (RLG-2): [tool, outcome, rows, notes]. */
+function ledger(target) {
+  const sh = target.getSheetByName('Run Ledger');
+  return sh ? sh.getDataRange().getDisplayValues().slice(1).map(function (r) { return [r[2], r[3], r[4], r[5]]; }) : [];
 }
 const lastMail = function () { return h.state.sentEmails[h.state.sentEmails.length - 1]; };
 const finishMails = function () {
@@ -411,6 +416,8 @@ test('FWO-1: the menu item shows the plan first; Cancel changes nothing, OK star
   assert.equal(triggers().length, 1);
   assert.equal(triggers()[0]._spec.after, 60000);
   assert.equal(w.alerts[w.alerts.length - 1].title, 'Started');
+  // RLG-2 (FO-262-23): the start is on record where the dashboard can read it.
+  assert.deepEqual(ledger(w.target), [['finishWhatIsOwed', 'started', '', '1 step(s) planned (menu)']]);
 
   // A second click while it runs does not start a second session.
   res = plain(h.call('finishWhatIsOwed'));
@@ -472,6 +479,8 @@ test('FWO-1: one session takes an open bulk queue to the end -- no prompt, one e
   assert.ok(w.target.getSheetByName('History Status'), 'the status tab is republished at the end');
   // The bulk run's dates were handed to the Neon copy (Neon is down here, so they stay queued).
   assert.deepEqual(JSON.parse(h.state.props.BULK_NEON_PENDING).dates, dates);
+  // RLG-2: the end is on record -- it closes the 'started' row the menu wrote.
+  assert.deepEqual(ledger(w.target), [['finishWhatIsOwed', 'done', '2', 'finished; 0 date(s) still need a person']]);
 });
 
 test('FWO-1: a paused bulk run reschedules itself; the failing streak ends the session with the queue open and says why', function () {
@@ -501,6 +510,9 @@ test('FWO-1: a paused bulk run reschedules itself; the failing streak ends the s
   const row = health(w.target).filter(function (r) { return r.step === 'finishOwed'; }).pop();
   assert.equal(row.status, 'failure');
   assert.ok(h.state.props.bulkQueue, 'the queue is left open for the next "Finish what is owed…"');
+  const end = ledger(w.target).pop();
+  assert.deepEqual([end[0], end[1]], ['finishWhatIsOwed', 'STOPPED'], 'RLG-2: a stop that needs a person reads so on Health');
+  assert.match(end[3], /3 date\(s\) in a row failed/);
 });
 
 test('FWO-1: a final archive that fails is tried once more, then the session stops with the run still open', function () {
@@ -880,6 +892,7 @@ test('FWO-1: Stop -- a session between runs is closed at once; one in flight sto
   assert.match(lastMail().body, /Bulk run: 2 date\(s\) are still queued\./);
   assert.deepEqual([h.state.props.bulkIndex, JSON.parse(h.state.props.bulkQueue).length], ['1', 3], 'the queue is open where it stopped');
   assert.equal(health(w.target).filter(function (r) { return r.step === 'finishOwed'; }).pop().status, 'success', 'a requested stop is not a failure');
+  assert.deepEqual(ledger(w.target).pop().slice(0, 2), ['finishWhatIsOwed', 'stopped']);
 });
 
 test('FWO-1: the closing email lists what still needs a person, and says so when the status could not be republished', function () {

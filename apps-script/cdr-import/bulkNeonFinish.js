@@ -83,6 +83,12 @@ var BULK_NEON_CHUNK_CHARS_ = 8000;
 var BULK_NEON_RESULTS_FLUSH_ = 150;
 var BULK_NEON_ERR_CHARS_ = 300;     // one step's error text, as kept in the state
 var BULK_NEON_HEALTH_STEP_ = 'bulkNeonCopy';
+// NCK-1 (cycle 262, H3 / G7): the two post-rebuild checks, run on each date's
+// DQE rows before they are copied. A row that answered calls with 0:00:00 talk
+// is normal once a date at most; this many is the signature of a rebuild from
+// a source without talk fields (the Aug 5-13 2026 incident, Operator State #56).
+var BULK_NEON_ZERO_TALK_WARN_ = 3;
+var BULK_NEON_WARN_NAMES_ = 3;      // names quoted per warning
 
 // FO-261-22: Logger.log formats a NUMBER in a %s slot as a Java Double
 // ("1.0 date(s)"), so substitute here and hand it one finished string (dcLog_'s rule).
@@ -142,6 +148,7 @@ function bnStateRead_() {
     unreachableRuns: Number(st.unreachableRuns) || 0,
     queuedAt: st.queuedAt || null,
     emailed: Number(st.emailed) || 0,   // BRS-1: dates already reported in an earlier part of the summary
+    warned: Number(st.warned) || 0,     // NCK-1: dates copied with a warning so far in this pass
   };
 }
 
@@ -657,6 +664,10 @@ function bnMirrorDate_(conn, iso, dqeRows, directRows, configSheet) {
 
   // DQE: authoritative per-date replace (the IMP-5 writer deletes the date first).
   if (dqeRows.length) {
+    // NCK-1: the post-rebuild checks, on the rows about to be copied. They warn
+    // and never block: the copy is what the run was asked for.
+    try { out.warnings = bnDqeWarnings_(bnDqeChecks_(dqeRows)); }
+    catch (ce) { out.warnings = []; }
     try {
       var batch = dqeRows.filter(function (r) { return r[1] && r[2]; }).map(nmDqePayloadRow_);
       var before = bnNeonKeys_(conn, 'SELECT agent_name FROM dqe_history WHERE call_date = ?::date', iso);
@@ -711,6 +722,43 @@ function bnMirrorDate_(conn, iso, dqeRows, directRows, configSheet) {
   return out;
 }
 
+/**
+ * PURE. NCK-1: what a date's DQE display rows say about the rebuild that wrote
+ * them -- { zeroTalk, zeroTalkNames, duplicates, duplicateNames }.
+ *   zero talk  an agent row with answered > 0 and TTT 0:00:00 (or blank);
+ *   duplicate  an agent with more than one row for the date -- Neon's key is
+ *              (date, agent), so the copy keeps only the last of them.
+ */
+function bnDqeChecks_(rows) {
+  var zero = [], seen = {}, dup = [];
+  (rows || []).forEach(function (r) {
+    var name = String(r[2] || '').trim();
+    if (!r[1] || !name) return;
+    var answered = parseInt(r[7], 10) || 0;
+    var ttt = String(r[8] || '').trim();
+    if (answered > 0 && (!ttt || /^0+:0+(:0+)?$/.test(ttt))) zero.push(name);
+    seen[name] = (seen[name] || 0) + 1;
+    if (seen[name] === 2) dup.push(name);
+  });
+  return { zeroTalk: zero.length, zeroTalkNames: zero.slice(0, BULK_NEON_WARN_NAMES_),
+           duplicates: dup.length, duplicateNames: dup.slice(0, BULK_NEON_WARN_NAMES_) };
+}
+
+/** PURE. NCK-1: the warnings a date's checks earn ([] when it looks sound). */
+function bnDqeWarnings_(checks) {
+  var w = [];
+  var names = function (list, n) { return list.join(', ') + (n > list.length ? ', …' : ''); };
+  if (checks.zeroTalk >= BULK_NEON_ZERO_TALK_WARN_) {
+    w.push(checks.zeroTalk + ' agent rows answered calls with 0:00:00 talk (' + names(checks.zeroTalkNames, checks.zeroTalk)
+      + ') -- at most one a date is normal; check the rebuild\'s source before trusting this date (#56)');
+  }
+  if (checks.duplicates) {
+    w.push(checks.duplicates + ' agent(s) have more than one row for the date (' + names(checks.duplicateNames, checks.duplicates)
+      + ') -- Neon keeps one; run previewDqeDuplicateMerge, then repairDqeDuplicateMerge (cdr-report)');
+  }
+  return w;
+}
+
 function bnLine_(r) {
   var t = function (x) {
     if (!x) return 'not copied';
@@ -721,7 +769,8 @@ function bnLine_(r) {
     + (typeof r.directCalls === 'number' ? ' | direct calls listed ' + r.directCalls
       : (r.directCalls ? ' | direct calls list kept as it was (' + r.directCalls + ')' : ''))
     + ' | inbound ' + (r.inbound != null ? r.inbound : '-') + ' | outbound ' + (r.outbound != null ? r.outbound : '-')
-    + (r.errors && r.errors.length ? '  FAILED: ' + r.errors.join('; ') : '');
+    + (r.errors && r.errors.length ? '  FAILED: ' + r.errors.join('; ') : '')
+    + (r.warnings && r.warnings.length ? '\n    WARNING: ' + r.warnings.join('\n    WARNING: ') : '');
 }
 
 function bnNotify_(subject, body) {
@@ -766,6 +815,7 @@ function bnRun_(st, opts) {
       st.dates.shift();
       st.results.push(r);
       if (r.errors.length) st.failed[iso] = r.errors.join('; ');
+      if (r.warnings && r.warnings.length) st.warned = (Number(st.warned) || 0) + 1;   // NCK-1
       st.unreachableRuns = 0;
       bnLog_('[bulk-neon] %s', bnLine_(r));
       copied++;
@@ -822,6 +872,7 @@ function bnEmailResults_(results, failedDates, opts) {
   var sum = function (k, f) { return results.reduce(function (a, r) { return a + ((r[k] && r[k][f]) || 0); }, 0); };
   var lines = results.map(bnLine_);
   var before = Number(opts.before) || 0;
+  var warned = results.filter(function (r) { return r.warnings && r.warnings.length; }).length;   // NCK-1
   var lead = opts.part
     ? 'The bulk run\'s Neon copy is still running. This part covers ' + results.length + ' date(s)'
       + (before ? ' (' + before + ' were reported earlier)' : '') + '; ' + opts.left + ' are left and another email follows.\n\n'
@@ -831,6 +882,8 @@ function bnEmailResults_(results, failedDates, opts) {
     + 'Per date, Neon\'s rows before -> after. "Stale removed" counts agents Neon had for the date '
     + 'that the rebuilt sheet no longer has.\n\n'
     + lines.join('\n') + '\n\n'
+    + (warned ? warned + ' date(s) above carry a WARNING from the post-rebuild checks. They were copied all the same -- '
+      + 'read each before trusting the date.\n\n' : '')
     + 'Totals' + (before || opts.part ? ' for these ' + results.length + ' date(s)' : '') + ': DQE ' + sum('dqe', 'before') + ' -> ' + sum('dqe', 'after') + ' (' + sum('dqe', 'removed') + ' stale removed); '
     + 'Direct ' + sum('direct', 'before') + ' -> ' + sum('direct', 'after') + ' (' + sum('direct', 'removed') + ' stale removed).\n'
     + (failedDates.length
@@ -840,7 +893,8 @@ function bnEmailResults_(results, failedDates, opts) {
       : '');
   bnNotify_('[CDR Import] Bulk Neon copy '
     + (opts.part ? 'in progress: ' + results.length + ' more date(s)'
-      : (failedDates.length ? 'finished with failures' : 'done') + ': ' + (before + results.length) + ' date(s)'), body);
+      : (failedDates.length ? 'finished with failures' : 'done') + ': ' + (before + results.length) + ' date(s)')
+    + (warned ? ' — ' + warned + ' with warnings' : ''), body);
 }
 
 function bnFinish_(st, copied) {
@@ -858,12 +912,14 @@ function bnFinish_(st, copied) {
       bnHealth_('failure', total, failedDates.length + ' of ' + total + ' date(s) were not fully copied to Neon: '
         + failedDates.join(', ').slice(0, 400) + ' -- retry with "Finish Neon copy for the last bulk run" or drop them');
     } else {
-      bnHealth_('success', total, total + ' date(s) copied to Neon');
+      bnHealth_('success', total, total + ' date(s) copied to Neon'
+        + (st.warned ? '; ' + st.warned + ' with a post-rebuild WARNING (zero-talk or duplicate rows) -- see its summary email' : ''));
     }
   }
   st.results = [];
   st.dates = [];
   st.emailed = 0;
+  st.warned = 0;
   bnStateWrite_(st);
   // HST-1: the copied dates leave the History Status tab's owed list (failed ones stay named).
   if (total && typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk Neon copy');

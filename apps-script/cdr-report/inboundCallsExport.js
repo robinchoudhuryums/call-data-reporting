@@ -15,9 +15,9 @@
 //     INBOUND_EXPORT_WATERMARK): a parked-then-fixed date, a force
 //     re-import of an older day, the PC-1 name rewrite, the BF-1 ring
 //     backfill. Before this, only the newest date was ever re-read, so
-//     those corrections never reached the outage copy. At most
-//     IC_EXPORT_MAX_CHANGED_DATES_ such dates per run, newest first; the
-//     rest wait in INBOUND_EXPORT_PENDING for the next run.
+//     those corrections never reached the outage copy. Newest first: the
+//     first IC_EXPORT_MAX_CHANGED_DATES_ always, then as many as the run's
+//     time budget allows (XDR-1); the rest wait in INBOUND_EXPORT_PENDING.
 //   - With an explicit range: refreshes exactly that [from, to] window.
 //   Both paths APPEND the fresh Neon rows and only then remove the sheet's
 //   older rows for the dates the fetch returned (TOOL-3: a failed append --
@@ -157,11 +157,23 @@ function ic_removeRowsInRange_(sheet, startIso, endIso, onlyDates, maxRow) {
   return matchRows.length;
 }
 
-// TOOL-1: at most this many changed OLDER dates are re-read per run (newest
-// first); the rest wait in INBOUND_EXPORT_PENDING. Bounds a one-off
-// history-wide change (the PC-1 rewrite touches every date) to a few days a
-// run instead of one huge read past the execution ceiling.
+// TOOL-1: changed OLDER dates are re-read newest first; what a run does not
+// reach waits in INBOUND_EXPORT_PENDING. XDR-1 (cycle 262, H3 / G7): the bound
+// is TIME, not a count. It was ten dates a run whatever they cost, so a
+// rebuilt month took three daily runs to reach the fallback tab while each
+// run finished in seconds. A run now always takes the first
+// IC_EXPORT_MAX_CHANGED_DATES_ (the old guarantee) and then keeps going while
+// it is inside EXPORT_DRAIN_BUDGET_MS_, measured from the run's start; the
+// per-date PENDING bookkeeping (OFB-1) is unchanged, so a run cut short at any
+// point resumes where it stopped. The outbound twin shares the budget.
 var IC_EXPORT_MAX_CHANGED_DATES_ = 10;
+var EXPORT_DRAIN_BUDGET_MS_ = 4 * 60 * 1000;
+var EXPORT_DRAIN_PLAN_MAX_ = 400;   // dates one run may plan: a year and a bit of history
+
+/** PURE (XDR-1). May the run start changed date number `index` (0-based)? */
+function exportDrainMayContinue_(index, elapsedMs, minDates) {
+  return index < minDates || elapsedMs <= EXPORT_DRAIN_BUDGET_MS_;
+}
 // The watermark is the run's START minus this margin (script clock vs Neon
 // clock skew); a row changed inside the margin is simply re-read once more.
 var IC_EXPORT_WATERMARK_MARGIN_MS_ = 3600000;
@@ -342,6 +354,7 @@ function ic_trimEmptyColumns_(sheet, width) {
 }
 
 function exportInboundCalls(fromIso, toIso) {
+  var drainT0 = Date.now();   // XDR-1: the changed-date drain's budget runs from here
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(INBOUND_EXPORT_SHEET);
   if (!sheet) {
@@ -430,7 +443,7 @@ function exportInboundCalls(fromIso, toIso) {
       var floorIso = ic_keepCutoffIso_();
       var changed = since ? ic_changedDatesSince_(conn, since, startIso, floorIso) : [];
       var plan = ic_planChangedDates_(changed, pending.filter(function (d) { return d >= floorIso && d < startIso; }),
-                                      IC_EXPORT_MAX_CHANGED_DATES_);
+                                      EXPORT_DRAIN_PLAN_MAX_);
       // OFB-1: progress is stored PER DATE. The whole plan goes into PENDING
       // (and the watermark moves) before the first older date is read, and
       // each finished date leaves PENDING as it lands -- so a run that stops
@@ -440,6 +453,11 @@ function exportInboundCalls(fromIso, toIso) {
       props.setProperty('INBOUND_EXPORT_WATERMARK', runStartIso);
       props.setProperty('INBOUND_EXPORT_PENDING', JSON.stringify(plan.now.concat(plan.later)));
       for (var ci = 0; ci < plan.now.length; ci++) {
+        // XDR-1: out of budget -- the rest are already in PENDING for the next run.
+        if (!exportDrainMayContinue_(ci, Date.now() - drainT0, IC_EXPORT_MAX_CHANGED_DATES_)) {
+          changedLater = plan.now.slice(ci).concat(plan.later);
+          break;
+        }
         var d = plan.now[ci];
         var dRows = ic_fetchRows_(conn, d, d);
         if (dRows.length) {
@@ -533,6 +551,12 @@ function exportPendingNote_(list) {
     + (dates.length > EXPORT_PENDING_NOTE_MAX_ ? ' …' : '');
 }
 
+/** PURE (XDR-1). How many older changed dates this run re-exported ('' when none). */
+function exportDrainedNote_(list) {
+  var n = (list || []).length;
+  return n ? '; ' + n + ' older changed date(s) re-exported' : '';
+}
+
 /** Trigger handler: incremental export + prune, one Pipeline Health row. */
 function runInboundCallsExport_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -546,7 +570,8 @@ function runInboundCallsExport_() {
       logPipelineHealth_(ss, {
         step: 'inboundExport', status: 'success', rows: res.written,
         durationMs: Date.now() - t0,
-        notes: res.replaced + ' replaced, ' + pruned + ' pruned' + exportPendingNote_(res.pendingList),
+        notes: res.replaced + ' replaced, ' + pruned + ' pruned' + exportDrainedNote_(res.changedDates)
+          + exportPendingNote_(res.pendingList),
       });
     }
   } catch (e) {

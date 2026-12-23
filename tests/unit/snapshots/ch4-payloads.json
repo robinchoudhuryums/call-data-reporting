@@ -75,6 +75,22 @@
     "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
    },
    {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -680,6 +696,22 @@
     "status": "muted",
     "value": "not published yet",
     "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
    },
    {
     "section": "neon",
@@ -1353,6 +1385,22 @@
     "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
    },
    {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -1966,6 +2014,22 @@
     "status": "muted",
     "value": "not published yet",
     "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
    },
    {
     "section": "neon",
@@ -2653,6 +2717,22 @@
     "status": "muted",
     "value": "not published yet",
     "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
    },
    {
     "section": "neon",
@@ -3347,6 +3427,22 @@
     "status": "muted",
     "value": "not published yet",
     "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
    },
    {
     "section": "neon",

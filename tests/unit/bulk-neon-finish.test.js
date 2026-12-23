@@ -687,3 +687,79 @@ test('BRS-6: clearing an "empty" date refuses when DQE Historical Data is missin
     h.ctx.SpreadsheetApp.getUi = realUi;
   }
 });
+
+// ── NCK-1 (cycle 262, Expansion H3 / G7): the post-rebuild checks ───────────
+// "Answered calls with 0:00:00 talk" is the signature of a rebuild from a
+// source without talk fields (Aug 5-13 2026), and a duplicate (date, agent)
+// row is collapsed by Neon's key. Both used to be editor-run from memory; the
+// copy now runs them on the rows it is about to copy and says so in its
+// summary. They warn; they never block the copy.
+
+test('NCK-1: the checks -- zero talk needs answered calls, a blank or 0:00 talk counts, and a duplicate is counted once per agent', function () {
+  const row = function (agent, answered, ttt) { const r = dqeRow('09/08/2026', agent); r[7] = answered; r[8] = ttt; return r; };
+  const c = plain(h.call('bnDqeChecks_', [
+    row('Anna', 5, '0:10:00'), row('Bob', 4, '0:00:00'), row('Cal', 0, '0:00:00'), row('Dee', 2, ''), row('Eve', 1, '00:00'),
+    row('Fay', 3, '0:00:01'), row('Bob', 1, '0:01:00'), row('Bob', 1, '0:01:00'), row('A_Q_CSR', 0, '0:00:00'), row('', 9, '0:00:00'),
+  ]));
+  assert.deepEqual([c.zeroTalk, c.zeroTalkNames], [3, ['Bob', 'Dee', 'Eve']], 'Cal answered nothing; Fay talked for a second');
+  assert.deepEqual([c.duplicates, c.duplicateNames], [1, ['Bob']], 'three rows for one agent are ONE duplicate');
+  assert.deepEqual(plain(h.call('bnDqeChecks_', [])), { zeroTalk: 0, zeroTalkNames: [], duplicates: 0, duplicateNames: [] });
+
+  const warn = function (ch) { return plain(h.call('bnDqeWarnings_', ch)); };
+  assert.deepEqual(warn({ zeroTalk: 2, zeroTalkNames: ['a', 'b'], duplicates: 0, duplicateNames: [] }), [],
+    'one or two such rows a date is the normal shape');
+  const w = warn({ zeroTalk: 9, zeroTalkNames: ['a', 'b', 'c'], duplicates: 2, duplicateNames: ['x', 'y'] });
+  assert.equal(w.length, 2);
+  assert.match(w[0], /^9 agent rows answered calls with 0:00:00 talk \(a, b, c, …\)/);
+  assert.match(w[1], /^2 agent\(s\) have more than one row for the date \(x, y\) -- Neon keeps one; run previewDqeDuplicateMerge/);
+});
+
+test('NCK-1: a date that trips a check is still copied, and its warning is in the summary, the subject and the Health note', function () {
+  install();
+  const zero = function (agent) { const r = dqeRow('09/08/2026', agent); r[8] = '0:00:00'; return r; };
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: {
+    'DQE Historical Data': [new Array(37).fill('h'), zero('Anna'), zero('Bob'), zero('Cal'), dqeRow('09/08/2026', 'Anna'), dqeRow('09/09/2026', 'Anna')],
+    'Direct Call History': [DIRECT_HEADERS].concat(DIRECT_ROWS),
+  } });
+  const health = [];
+  h.ctx.logPipelineHealthWithFallback_ = function (ss, ev) { health.push(ev); };
+  h.call('bulkNeonQueueDates_', ['2026-09-08', '2026-09-09']);
+  const cap = newCap();
+  wire(cap);
+  let res;
+  try { res = plain(h.call('runBulkNeonFinish_')); } finally { delete h.ctx.logPipelineHealthWithFallback_; }
+  assert.deepEqual(res, { copied: 2, done: 2, failed: 0 }, 'a warning is not a failure');
+  assert.ok(cap.log.indexOf('dqe Anna,Bob,Cal,Anna') !== -1, 'the date was copied all the same');
+  const mail = h.state.sentEmails[0];
+  assert.match(mail.subject, /Bulk Neon copy done: 2 date\(s\) — 1 with warnings/);
+  assert.match(mail.body, /2026-09-08  DQE [^\n]*\n {4}WARNING: 3 agent rows answered calls with 0:00:00 talk \(Anna, Bob, Cal\)[^\n]*\n {4}WARNING: 1 agent\(s\) have more than one row for the date \(Anna\)/);
+  assert.match(mail.body, /1 date\(s\) above carry a WARNING from the post-rebuild checks\. They were copied all the same/);
+  assert.doesNotMatch(mail.body.split('2026-09-09  DQE')[1].split('\n')[0], /WARNING/, 'the sound date carries none');
+  const row = health.filter(function (e) { return e.step === 'bulkNeonCopy'; }).pop();
+  assert.equal(row.status, 'success');
+  assert.match(row.notes, /2 date\(s\) copied to Neon; 1 with a post-rebuild WARNING/);
+  assert.equal(h.state.props.BULK_NEON_PENDING, undefined);
+});
+
+test('NCK-1: the warned count survives a budget pause, and a clean pass says nothing', function () {
+  install();
+  const st = plain(h.call('bnStateRead_'));
+  assert.equal(st.warned, 0);
+  h.state.props.BULK_NEON_PENDING = JSON.stringify({ dates: ['2026-09-09'], failed: {}, results: [], emailed: 0, warned: 2 });
+  assert.equal(plain(h.call('bnStateRead_')).warned, 2);
+  const health = [];
+  h.ctx.logPipelineHealthWithFallback_ = function (ss, ev) { health.push(ev); };
+  const cap = newCap();
+  wire(cap);
+  try { h.call('runBulkNeonFinish_'); } finally { delete h.ctx.logPipelineHealthWithFallback_; }
+  assert.match(health.pop().notes, /; 2 with a post-rebuild WARNING/, 'dates warned before the pause are still counted');
+  assert.doesNotMatch(h.state.sentEmails[0].subject, /warnings/, 'this part of the summary has none of its own');
+
+  install();
+  h.call('bulkNeonQueueDates_', ['2026-09-09']);
+  wire(newCap());
+  h.ctx.logPipelineHealthWithFallback_ = function (ss, ev) { health.push(ev); };
+  try { h.call('runBulkNeonFinish_'); } finally { delete h.ctx.logPipelineHealthWithFallback_; }
+  assert.equal(health.pop().notes, '1 date(s) copied to Neon');
+  assert.doesNotMatch(h.state.sentEmails[0].body, /WARNING/);
+});

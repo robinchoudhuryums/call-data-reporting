@@ -430,28 +430,57 @@ test('TOOL-1: an incremental run also refreshes OLDER dates whose Neon rows chan
   assert.equal(h.state.props.INBOUND_EXPORT_PENDING, '[]');
 });
 
-test('TOOL-1: at most IC_EXPORT_MAX_CHANGED_DATES_ a run, newest first; the rest wait in PENDING and run next time', function () {
+test('XDR-1: changed older dates drain under a TIME budget -- all of them in time; out of time, the first ten and the rest next run', function () {
   const today = h.call('ic_isoToday_');
   const changed = [], byDate = { [today]: [neonRow({ date: today, id: 't' })] };
   for (let i = 2; i <= 13; i++) {
     const d = h.call('ic_isoDaysAgo_', i);
     changed.push(d); byDate[d] = [neonRow({ date: d, id: 'n' + i })];
   }
-  const sheet = fakeSheet([sheetRow(today, 'old-t')], { header: HEADERS() });
-  h.state.spreadsheet = fakeSS(sheet);
-  h.state.props.INBOUND_EXPORT_WATERMARK = '2026-01-01T00:00:00.000Z';
-  delete h.state.props.INBOUND_EXPORT_PENDING;
+  const fresh = function () {
+    const sheet = fakeSheet([sheetRow(today, 'old-t')], { header: HEADERS() });
+    h.state.spreadsheet = fakeSS(sheet);
+    h.state.props.INBOUND_EXPORT_WATERMARK = '2026-01-01T00:00:00.000Z';
+    delete h.state.props.INBOUND_EXPORT_PENDING;
+    return sheet;
+  };
+  // In time: all twelve in ONE run (it was ten a run, so a rebuilt month took three daily runs).
+  fresh();
   h.ctx.getNeonConn = function () { return routedConn(byDate, changed, []); };
-  const r1 = h.call('exportInboundCalls');
+  const r0 = h.call('exportInboundCalls');
+  assert.equal(r0.changedDates.length, 12);
+  assert.equal(r0.changedDates[0], h.call('ic_isoDaysAgo_', 2), 'newest first');
+  assert.equal(r0.pendingDates, 0);
+  assert.equal(h.state.props.INBOUND_EXPORT_PENDING, '[]');
+  assert.equal(h.call('exportDrainedNote_', r0.changedDates), '; 12 older changed date(s) re-exported');
+  assert.equal(h.call('exportDrainedNote_', []), '');
+
+  // Out of time: the clock passes the budget once the first date has been read.
+  // The first IC_EXPORT_MAX_CHANGED_DATES_ still run (the old guarantee); the rest wait.
+  fresh();
+  const log = [];
+  h.ctx.getNeonConn = function () { return routedConn(byDate, changed, log); };
+  const realNow = h.ctx.Date.now;
+  h.ctx.Date.now = function () {
+    const perDate = log.filter(function (e) { return e.kind === 'fetch' && e.from === e.to; }).length;
+    return realNow() + (perDate >= 1 ? h.ctx.EXPORT_DRAIN_BUDGET_MS_ + 1000 : 0);
+  };
+  let r1;
+  try { r1 = h.call('exportInboundCalls'); } finally { h.ctx.Date.now = realNow; }
   assert.equal(r1.changedDates.length, h.ctx.IC_EXPORT_MAX_CHANGED_DATES_);
-  assert.equal(r1.changedDates[0], h.call('ic_isoDaysAgo_', 2), 'newest first');
   const pending = JSON.parse(h.state.props.INBOUND_EXPORT_PENDING);
   assert.deepEqual(pending, [h.call('ic_isoDaysAgo_', 12), h.call('ic_isoDaysAgo_', 13)]);
+  assert.deepEqual(JSON.parse(JSON.stringify(r1.pendingList)), pending, 'the Health note names what is left (HST-1)');
   // Next run: nothing NEW changed, but the pending pair is still refreshed.
   h.ctx.getNeonConn = function () { return routedConn(byDate, [], []); };
   const r2 = h.call('exportInboundCalls');
   assert.deepEqual(JSON.parse(JSON.stringify(r2.changedDates)), pending);
   assert.equal(h.state.props.INBOUND_EXPORT_PENDING, '[]');
+
+  // The rule itself.
+  const may = function (i, ms) { return h.call('exportDrainMayContinue_', i, ms, 10); };
+  assert.deepEqual([may(0, 9e9), may(9, 9e9), may(10, h.ctx.EXPORT_DRAIN_BUDGET_MS_), may(10, h.ctx.EXPORT_DRAIN_BUDGET_MS_ + 1), may(200, 0)],
+    [true, true, true, false, true]);
 });
 
 test('TOOL-1: the first run sets a watermark without asking; an explicit range never reads or moves it', function () {
@@ -481,6 +510,10 @@ test('TOOL-1: the outbound twin queries outbound_calls with the same plan and pr
   assert.match(src, /props\.setProperty\('OUTBOUND_EXPORT_PENDING', JSON\.stringify\(plan\.now\.concat\(plan\.later\)\)\);/);
   assert.match(src, /props\.setProperty\('OUTBOUND_EXPORT_PENDING', JSON\.stringify\(plan\.now\.slice\(ci \+ 1\)\.concat\(plan\.later\)\)\);/);
   assert.match(src, /ic_planChangedDates_\(changed, pending\.filter/);
+  // XDR-1: the same time budget, measured from the run's start, with what is left kept pending.
+  assert.match(src, /function exportOutboundCalls\([^)]*\) \{\n  var drainT0 = Date\.now\(\);/);
+  assert.match(src, /if \(!exportDrainMayContinue_\(ci, Date\.now\(\) - drainT0, OC_EXPORT_MAX_CHANGED_DATES_\)\) \{\n\s+changedLater = plan\.now\.slice\(ci\)\.concat\(plan\.later\);\n\s+break;/);
+  assert.match(src, /exportDrainedNote_\(res\.changedDates\)/);
 });
 
 test('TOOL-3: a failed append (the cell cap) leaves the previous copy of the date in place', function () {

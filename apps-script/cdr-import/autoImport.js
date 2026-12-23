@@ -17,6 +17,10 @@ function getTargetSsId_() {
   if (!id) id = '15KgGg4ol_uSRGlUwLmUIRJ8fDlDqUcy2iQdnY9IbuE0';
   return id;
 }
+/** RLG-1: where runLedger.js writes from THIS project -- the CDR Report workbook, reached by id. */
+function runLedgerHome_() {
+  return { project: 'cdr-import', ss: SpreadsheetApp.openById(getTargetSsId_()) };
+}
 const MAX_COLS = 44;
 
 const DEPT_COLORS = {

@@ -1942,6 +1942,12 @@ function dcNeonDirectOwed_(iso, opts) {
 }
 
 function rebuildDirectCallHeldDates(fromIso) {
+  // RLG-1: recorded in the Run Ledger (#90 on the Health page); `partial` when it stopped at its budget.
+  const run = function () { return rebuildDirectCallHeldDates_(fromIso); };
+  return (typeof runLedgered_ === 'function') ? runLedgered_('rebuildDirectCallHeldDates', run) : run();
+}
+
+function rebuildDirectCallHeldDates_(fromIso) {
   const target = SpreadsheetApp.openById(getTargetSsId_());
   const configSheet = target.getSheetByName('DO NOT EDIT!');
   if (!configSheet) { dcLog_('[direct-rebuild] "DO NOT EDIT!" not found in the CDR Report spreadsheet.'); return null; }
@@ -1973,7 +1979,7 @@ function rebuildDirectCallHeldDates(fromIso) {
     }
   }
   dcLog_('[direct-rebuild] rebuilt %s of %s held date(s).', String(done.length), String(tabs.length));
-  return { rebuilt: done, held: tabs.length };
+  return { rebuilt: done, held: tabs.length, partial: done.length < tabs.length };
 }
 
 function diagnoseDirectCallAttribution(dateIso) {
@@ -2432,10 +2438,17 @@ function dcDialInHandOvers_(apply, clearUnproven) {
   const label = !apply ? 'previewDialInHandOvers' : (clearUnproven ? 'repairUnprovenDialIns' : 'repairDialInHandOvers');
   try {
     const out = dcDialInHandOversRun_(apply, clearUnproven, label);
-    if (apply) dcHandOverRecord_(dcHandOverResult_(out));
+    if (apply) {
+      dcHandOverRecord_(dcHandOverResult_(out));
+      // RLG-1 (FO-262-16): the same record where the dashboard can read it (#104 on the Health page).
+      if (typeof runLedgerRecord_ === 'function') runLedgerRecord_(label, out.stoppedAtBudget ? 'partial' : 'ok', '', dcHandOverResult_(out));
+    }
     return out;
   } catch (e) {
-    if (apply) dcHandOverRecord_('FAILED: ' + (e && e.message ? e.message : e));
+    if (apply) {
+      dcHandOverRecord_('FAILED: ' + (e && e.message ? e.message : e));
+      if (typeof runLedgerRecord_ === 'function') runLedgerRecord_(label, 'FAILED', '', (e && e.message) ? e.message : String(e));
+    }
     throw e;
   }
 }

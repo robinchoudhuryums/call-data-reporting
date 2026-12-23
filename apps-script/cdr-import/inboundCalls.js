@@ -3344,7 +3344,11 @@ var PCR_QUERY_TIMEOUT_S_ = 30;   // NTQ-2: the platform maximum
 /** EDITOR-RUN, read-only: what rewritePerCallAgentNames() WOULD change. */
 function previewPerCallAgentNameRewrite() { return perCallAgentRewrite_(false); }
 /** EDITOR-RUN: rewrite stored raw agent names to roster-canonical (preview + backup first). */
-function rewritePerCallAgentNames() { return perCallAgentRewrite_(true); }
+function rewritePerCallAgentNames() {
+  // RLG-1: the apply run is recorded in the Run Ledger (#72 on the Health page).
+  var run = function () { return perCallAgentRewrite_(true); };
+  return (typeof runLedgered_ === 'function') ? runLedgered_('rewritePerCallAgentNames', run) : run();
+}
 
 function perCallAgentRewrite_(apply) {
   var label = apply ? 'rewritePerCallAgentNames' : 'previewPerCallAgentNameRewrite';

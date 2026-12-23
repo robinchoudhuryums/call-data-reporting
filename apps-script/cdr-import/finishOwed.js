@@ -444,6 +444,11 @@ function finishWhatIsOwed() {
     say('❌ Could not start', 'Its trigger could not be created (this project may be at its trigger limit). Nothing was changed.');
     return { error: true };
   }
+  // RLG-2 (FO-262-23): the session's start, where the dashboard can read it --
+  // a start with no end after it is a run in flight, or one that stalled.
+  if (typeof runLedgerRecord_ === 'function') {
+    runLedgerRecord_('finishWhatIsOwed', 'started', '', plan.steps + ' step(s) planned (' + (ui ? 'menu' : 'editor') + ')');
+  }
   say('Started', 'It starts in about a minute and works through the list by itself. You can close this sheet. '
     + 'One email arrives when it ends, and the History Status tab is refreshed then.');
   return { started: true, plan: plan };
@@ -915,6 +920,11 @@ function foEnd_(st, how, targetSS) {
     (how.failed ? 'stopped: ' + how.failed + ' -- its email has what it did; CDR Tools -> "Finish what is owed…" continues'
       : (how.stopped ? 'stopped by request' : 'done')
         + ' after ' + (st.runs || 0) + ' run(s)' + (you != null ? '; ' + you + ' date(s) still need a person' : '')));
+  if (typeof runLedgerRecord_ === 'function') {   // RLG-2: the end that closes the 'started' row
+    runLedgerRecord_('finishWhatIsOwed', how.failed ? 'STOPPED' : (how.stopped ? 'stopped' : 'done'), st.runs || 0,
+      (how.failed ? how.failed : (how.stopped ? 'stopped by request' : 'finished'))
+        + (you != null ? '; ' + you + ' date(s) still need a person' : ''));
+  }
   foStateClear_();
   return { ended: true, failed: how.failed || '', stopped: !!how.stopped, needsYou: you };
 }
