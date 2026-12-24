@@ -5503,6 +5503,7 @@
     var side = el && el.closest ? el.closest('.dept-side') : null;
     if (side) side.classList.toggle('dept-side--direct', tdcActive_());
     if (!el || !tdcActive_()) return;
+    tdcOpenLabelSync_();   // MFC-4: the button says where it goes for THIS view
     if (!TDC_.wired) {
       TDC_.wired = true;
       var ob = $('tdc-open-report');
@@ -5844,11 +5845,34 @@
       + '<td class="num">' + dcTalkHtml_(k) + '</td></tr>' : '';
     if (typeof apReattach_ === 'function') apReattach_();
   }
+  // MFC-4 (cycle 262, scan F9): the Reports-menu Direct Calls modal is the
+  // ADMIN's (Operator State #98: managers get the My Department version). The
+  // panel's button used to click that menu item for everyone, so a manager got
+  // a modal they are not offered, locked to their LANDING department -- the
+  // wrong one on a sub-queue or a second department. Anyone but an admin (and
+  // an admin inside View-as) is taken to the Direct view of the agent table
+  // instead: this page's department and dates, already loaded.
+  var TDC_OPEN_LABEL_ = { modal: 'Open the Direct Calls report \u2197', table: 'Show in the agent table' };
+  function tdcOpensModal_() { return typeof isAdminView_ === 'function' && isAdminView_(); }
+  function tdcOpenLabelSync_() {
+    var ob = $('tdc-open-report');
+    if (!ob) return;
+    var label = tdcOpensModal_() ? TDC_OPEN_LABEL_.modal : TDC_OPEN_LABEL_.table;
+    if (ob.textContent !== label) ob.textContent = label;
+  }
   // "Open the Direct Calls report": the modal, on the same dept and dates, run.
   function tdcOpenReport_() {
     var key = tdcKey_();
+    if (!key) return;
+    if (!tdcOpensModal_()) {
+      obSetDir_('direct');
+      var tb = $('agents-dc-tbody');
+      var wrap = tb && tb.closest ? (tb.closest('table') || tb) : tb;
+      if (wrap) { try { wrap.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) {} }
+      return;
+    }
     var btn = $('direct-call-report-btn');
-    if (!key || !btn) return;
+    if (!btn) return;
     var p = key.split('|');
     if ($('direct-call-from')) $('direct-call-from').value = p[1];
     if ($('direct-call-to')) $('direct-call-to').value = p[2];
@@ -5856,6 +5880,9 @@
     if ($('direct-call-preset')) $('direct-call-preset').value = 'custom';
     var sel = $('direct-call-dept');
     if (sel) sel.value = p[0];
+    // The select must really hold this department before the run, or the
+    // report would be another department's under this panel's dates.
+    if (sel && sel.value !== p[0]) return;
     if (typeof runDirectCallReport === 'function') runDirectCallReport();
   }
 

@@ -861,10 +861,10 @@ function sendDigestEmail_(opts) {
       { stale: opts.staleLatest !== undefined });
   }
 
-  // Deep link into the dashboard pre-primed to this digest's exact view
-  // (the state-in-URL share format): the Insights report with this
-  // window, the full roster selected, and -- for weekly/monthly -- the
-  // cadence-appropriate custom prior window. The intimidation hurdle is
+  // Deep link into the dashboard pre-primed to this digest's department and
+  // window (the state-in-URL share format). The page compares against its
+  // own preceding period (CA-2), so the link carries no comparison (MFC-6).
+  // The intimidation hurdle is
   // highest at an empty report form; this link skips it entirely. Falls
   // back to the bare dashboard URL ('' when DASHBOARD_URL is unset, in
   // which case no button renders -- same degradation as before).
@@ -1040,11 +1040,17 @@ function digestInsightsPrior_(cadence, fromIso, toIso) {
 
 /**
  * Builds the state-in-URL deep link this digest's button targets: the
- * Insights report primed with the digest window, the dept's full
- * roster selected, and (weekly/monthly) the cadence-appropriate custom
- * prior window -- the same `#/route?from=...&agents=a|b` format the
- * dashboard's SHARE_STATE_ registry reads. Returns '' when
- * DASHBOARD_URL is unset (caller falls back to the old generic link).
+ * Insights report primed with the digest's department and window -- the
+ * `#/route?dept=...&from=...&to=...` format the dashboard's SHARE_STATE_
+ * registry reads. Returns '' when DASHBOARD_URL is unset (caller falls back
+ * to the old generic link).
+ *
+ * MFC-6 (cycle 262, scan F46): the link used to add `mode=custom&pfrom&pto`
+ * for the weekly / monthly cadence. Since CA-2 the page ignores a link's
+ * comparison and always compares against the preceding period (INV-28), so
+ * those parameters promised a comparison the page never showed. The email's
+ * own deltas still use digestInsightsPrior_ (the previous calendar month for
+ * the monthly digest), which can differ from the page's by a few days.
  */
 function digestDeepLink_(dept, fromIso, toIso, cadence) {
   const base = String(PropertiesService.getScriptProperties()
@@ -1058,10 +1064,6 @@ function digestDeepLink_(dept, fromIso, toIso, cadence) {
   const parts = ['dept=' + encodeURIComponent(dept), 'from=' + fromIso, 'to=' + toIso];
   if (roster.names.length) {
     parts.push('agents=' + encodeURIComponent(roster.names.join('|')));
-  }
-  const prior = digestInsightsPrior_(cadence, fromIso, toIso);
-  if (prior) {
-    parts.push('mode=custom', 'pfrom=' + prior.from, 'pto=' + prior.to);
   }
   return base.split('#')[0] + '#/report/insights?' + parts.join('&');
 }

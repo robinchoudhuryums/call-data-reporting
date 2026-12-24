@@ -1739,6 +1739,10 @@
    * exception days (window.__EXCEPTION_DAYS__): "not a working day".
    * `holidaysOnly` skips the exception days -- for a caller that draws them
    * itself (the day bars' striped bucket).
+   * `dept` (MFC-11, optional): also a ONE-department exception day of that
+   * department (window.__EXCEPTION_DAYS_DEPT__) -- the server's
+   * computePriorWindow_(from, to, dept) rule. Without it only all-department
+   * days count, as before.
    *
    * The SINGLE client-side reader of that global: script-2-chrome
    * (workingDaysBetween_), script-6-ir (the INV-28 prior window) and
@@ -1747,7 +1751,7 @@
    * entries, the others did not. cross-file-pins.test.js fails if a fifth
    * copy appears.
    */
-  function isCompanyHolidayIso_(iso, holidaysOnly) {
+  function isCompanyHolidayIso_(iso, holidaysOnly, dept) {
     var ranges = (typeof window !== 'undefined' && window.__COMPANY_HOLIDAYS__) || [];
     for (var i = 0; i < ranges.length; i++) {
       var r = ranges[i];
@@ -1761,6 +1765,11 @@
     // admin has switched them back in (then neither side skips it).
     var exc = (typeof window !== 'undefined' && window.__EXCEPTION_DAYS__) || [];
     if (!holidaysOnly && exc.length && exc.indexOf(iso) !== -1 && !excIncludeOn_()) return true;
+    if (!holidaysOnly && dept) {
+      var byDept = (typeof window !== 'undefined' && window.__EXCEPTION_DAYS_DEPT__) || {};
+      var mine = Object.prototype.hasOwnProperty.call(byDept, dept) ? byDept[dept] : null;
+      if (mine && mine.length && mine.indexOf(iso) !== -1 && !excIncludeOn_()) return true;
+    }
     return false;
   }
 

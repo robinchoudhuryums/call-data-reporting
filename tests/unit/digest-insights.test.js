@@ -114,13 +114,22 @@ test('digest: deep link primes the Insights report in the share-state format', f
     .indexOf('dept=Eligibility%20MM%26R&') !== -1, 'and is encoded');
   assert.ok(link.indexOf('from=2026-05-01') !== -1 && link.indexOf('to=2026-05-31') !== -1);
   assert.ok(link.indexOf('agents=' + encodeURIComponent('Anna|Ben')) !== -1, 'full roster selection');
-  // Monthly cadence -> custom prior window = previous calendar month.
-  assert.ok(link.indexOf('mode=custom') !== -1);
-  assert.ok(link.indexOf('pfrom=2026-04-01') !== -1 && link.indexOf('pto=2026-04-30') !== -1);
-
-  // Daily cadence: INV-28 auto-adjacent -> no custom prior params.
-  const daily = h.call('digestDeepLink_', 'Alpha', '2026-05-12', '2026-05-12', 'daily');
-  assert.ok(daily.indexOf('mode=custom') === -1);
+  // MFC-6 (scan F46): no comparison in the link, on any cadence. The page has
+  // ignored a link's mode / pfrom / pto since CA-2 and always compares against
+  // the preceding period, so the monthly / weekly link promised a comparison
+  // the page never showed.
+  ['monthly', 'weekly', 'daily'].forEach(function (cadence) {
+    const l = h.call('digestDeepLink_', 'Alpha', '2026-05-04', '2026-05-08', cadence);
+    assert.ok(!/[?&](mode|pfrom|pto)=/.test(l), cadence + ': ' + l);
+    assert.ok(l.indexOf('from=2026-05-04&to=2026-05-08') !== -1, cadence);
+  });
+  // The parameters the page DOES read are exactly the ones the link carries.
+  const fs = require('node:fs'), path = require('node:path');
+  const nav = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-4-nav.html'), 'utf8');
+  assert.match(nav, /'\/report\/insights': shareDatesProvider_\(\s*(\/\/[^\n]*\n\s*)*\{ fields: \{ from: 'ins-from', to: 'ins-to' \},/);
+  // The email body still compares against its own cadence window.
+  assert.deepEqual(JSON.parse(JSON.stringify(h.call('digestInsightsPrior_', 'monthly', '2026-05-01', '2026-05-31'))),
+    { from: '2026-04-01', to: '2026-04-30' });
 });
 
 test('digest: insights-format body carries the rollup + per-agent deltas vs the prior month', function () {

@@ -1056,7 +1056,11 @@
      The compare context and the Comparison & agents button moved onto the
      brief's tools line (insBriefMountTools_); the rest is redundant there. */
   .ins-region.ins-region--brief { margin: 0; }
-  .ins-region--brief > .ins-region-summary,
+  /* MFC-7 (scan F43): the toggle is hidden only while the region is OPEN. A
+     region folded before the brief appeared keeps its toggle, or the rest of
+     the report (and the brief's own "Comparison & agents" button) had no way
+     back. */
+  .ins-region--brief[open] > .ins-region-summary,
   .ins-region--brief #insights-results > .ir-results-header,
   .ins-region--brief #insights-results > #ins-team-insights,
   .ins-region--brief #insights-results > .ds-zone,
@@ -2882,6 +2886,10 @@
   /* UD-1: date inputs can't shrink below ~140px, so three columns overflow a
      phone-width modal body sideways; stack them. */
   @media (max-width: 700px) { .ir-row { grid-template-columns: 1fr; } }
+  /* MFC-2 (scan F7): `display: grid` above beats the bare `hidden` attribute,
+     so a form row marked hidden (the Insights "Compare against" row, CA-2)
+     was drawn and usable whenever its form showed. */
+  .ir-row[hidden] { display: none; }
   /* Round-16 (owner cleanup): .ir-form-grid was referenced by five admin
      forms (Alert Config, Report Subscribers, ...) but never DEFINED, so
      their .ir-col children -- each carrying flex-basis inline styles that
@@ -8543,9 +8551,10 @@
     display: flex; flex-direction: column; gap: 8px; }
   .esc-resolve-label { display: block; font-size: 12px; color: var(--muted); }
   .esc-resolve-label textarea { margin-top: 4px; }
-  .esc-resolved-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
   .esc-resolve-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .esc-row-error { font-size: 12px; }
+  /* MFC-3: the card-level message line (escRowError_), outside every fold. */
+  .esc-card-error { font-size: 12px; margin-top: 8px; }
 
   /* §4 toolbar filter */
   .esc-filter-wrap { position: relative; display: inline-flex; align-items: center; }

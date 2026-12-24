@@ -967,8 +967,31 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
   is stored (the server strips admin-only fields per-viewer first, INV-39).
   `ovLoad_` paints it instantly then revalidates; best-effort (any
   storage/parse error falls back to the normal fetch, and the live fetch
-  always runs). Bump the `v1` if the Overview payload shape changes
-  meaningfully.
+  always runs). **MFC-10: the snapshot stores the build stamp and its write
+  time, and is painted only by the build that wrote it, within 7 days
+  (`ovCacheUsable_`); `ovPaintCached_` drops one whose paint throws and falls
+  through to the ordinary load.** So a payload-shape change needs no key bump
+  on a `deploy.sh` deploy -- the stamp moves; a bare `clasp push` ships no
+  stamp, and there the try is the only guard.
+- **`hidden` does not hide an element whose class sets `display` (MFC-2).**
+  There is no global `[hidden] { display: none }` rule, so the attribute loses
+  to any class rule -- `.ir-row { display: grid }` drew the Insights "Compare
+  against" row CA-2 had marked hidden. A class that sets `display` and is ever
+  used with `hidden` needs its own `.cls[hidden] { display: none; }` (as
+  `.ir-row`, `.dtf-rest`, `.dept-team-strip`, `.coaching-gate-field` have).
+  What enforces this: nothing -- prose only (FO-262-42 is the sweep).
+- **A row action's failure goes where it can be seen (MFC-3).** On the
+  Escalations worklist `escRowError_(id, msg)` writes to the card's inner
+  `.esc-row-error` span only while that span is on screen; inside a folded
+  block (or with no span at all) the message goes to the card's
+  `.esc-card-error` line, which every card carries outside every fold. A new
+  card action reports through `escRowError_` and needs nothing else.
+- **`window.__EXCEPTION_DAYS_DEPT__` (MFC-11)** is `{ dept: [iso] }` for the
+  viewer's own departments: the one-department exception days, beside the
+  all-department `__EXCEPTION_DAYS__`. `isCompanyHolidayIso_(iso, holidaysOnly,
+  dept)` reads it only when a department is passed -- today by the IR
+  comparison preview (`irRunDept_`), mirroring the server's
+  `computePriorWindow_(from, to, dept)`.
 - **The diagonal wave, and where a spotlight has to stop scrolling (R18b,
   owner).** Two small motion/geometry rules that are easy to reimplement
   wrongly. (1) `waveIn_(container, selector)` (script-1-core) staggers a grid
@@ -2745,8 +2768,11 @@ stay pinned by INV-39, INV-53 and INV-06.
   through the report's OWN `getDirectCallReport` (admin-only while vetted), so
   the card and the report can never disagree -- answered (missed, busy, int /
   ext), answer % (busy excluded), outbound (int / ext), a per-agent table, the
-  D1 coverage note, and a button that opens the report on the same dept and
-  dates, run (`tdcOpenReport_`). LAZY: nothing is fetched until it is opened,
+  D1 coverage note, and a button (`tdcOpenReport_`) that -- MFC-4 -- opens the
+  report modal on the same dept and dates, run, for an ADMIN outside View-as
+  only; for everyone else it reads "Show in the agent table" and switches the
+  agent table to its Direct view on this page (the modal is the admin's, #98,
+  and its dept select is locked to a manager's landing dept). LAZY: nothing is fetched until it is opened,
   then once per dept + window (`TDC_.key`, seq-guarded); `tdcSync_` rides
   `obViewSync_`, so it follows every render. `data-admin-only` plus
   `tdcActive_` (admin, not View-as). Pinned by `drive-deptoutbound.js`.

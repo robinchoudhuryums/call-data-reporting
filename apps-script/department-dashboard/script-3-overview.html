@@ -38,19 +38,43 @@
   // payload the client received is stored (the server strips admin-only fields
   // per-viewer before serving). Best-effort: any storage/parse error falls back
   // to the normal fetch path, and the live fetch ALWAYS runs regardless.
+  //
+  // MFC-10 (cycle 262, scan F60): the snapshot is only painted when it was
+  // written by THIS build of the page and is at most OV_CACHE_MAX_AGE_MS_ old.
+  // It used to be painted whatever its age or shape, outside any try: a deploy
+  // whose render reads a field an older snapshot lacks would have thrown
+  // before the live fetch was issued, for every returning viewer, on every
+  // reload. ovPaintCached_ is the third guard -- a paint that throws drops
+  // the snapshot and falls through to the ordinary load.
   var OV_CACHE_KEY_ = 'cdr.ov.cache.v1:' + (USER.email || '') + ':' + (USER.role || '');
+  var OV_CACHE_MAX_AGE_MS_ = 7 * 24 * 3600 * 1000;
+  function ovCacheBuild_() {
+    try { return String((typeof window !== 'undefined' && window.__BUILD_STAMP__) || ''); } catch (e) { return ''; }
+  }
+  /** PURE. The stored snapshot's payload if this build may paint it, else null. */
+  function ovCacheUsable_(obj, build, nowMs) {
+    if (!obj || !obj.data || !obj.data.depts) return null;
+    if (String(obj.build == null ? '\u0000' : obj.build) !== String(build)) return null;   // another build (or pre-MFC-10)
+    var at = Number(obj.at);
+    if (!isFinite(at) || at <= 0 || nowMs - at > OV_CACHE_MAX_AGE_MS_ || at - nowMs > 60000) return null;
+    return obj.data;
+  }
+  function ovDropCache_() {
+    try { localStorage.removeItem(OV_CACHE_KEY_); } catch (e) { /* best-effort */ }
+  }
   function ovReadCache_() {
     try {
       var raw = localStorage.getItem(OV_CACHE_KEY_);
       if (!raw) return null;
-      var obj = JSON.parse(raw);
-      return (obj && obj.data && obj.data.depts) ? obj.data : null;
+      var data = ovCacheUsable_(JSON.parse(raw), ovCacheBuild_(), Date.now());
+      if (!data) ovDropCache_();   // never usable again: free the space
+      return data;
     } catch (e) { return null; }
   }
   function ovWriteCache_(data) {
     try {
       if (data && data.depts) {
-        localStorage.setItem(OV_CACHE_KEY_, JSON.stringify({ data: data, at: Date.now() }));
+        localStorage.setItem(OV_CACHE_KEY_, JSON.stringify({ data: data, at: Date.now(), build: ovCacheBuild_() }));
       }
     } catch (e) { /* quota / disabled -- SWR is best-effort */ }
   }
@@ -254,6 +278,23 @@
     ovSettleCallbacks_.splice(0).forEach(function (fn) { try { fn(); } catch (e) {} });
   }
 
+  // Instant paint from the last snapshot; the live fetch swaps it. False (and
+  // the snapshot gone) when the render threw.
+  function ovPaintCached_(cached) {
+    var prev = ovLastData;
+    try {
+      ovRevealBody_();
+      ovLastData = cached;
+      ovRender_(cached);
+      ovSetCachedIndicator_(true);
+      return true;
+    } catch (e) {
+      ovLastData = prev;
+      ovDropCache_();
+      try { ovSetCachedIndicator_(false); } catch (e2) { /* the pill is decoration */ }
+      return false;
+    }
+  }
   function ovLoad_(silent) {
     var paintedFromCache = false;
     var __otok = ++ovLoadSeq_;
@@ -262,12 +303,10 @@
     // the admin's cache key (it would paint a manager view after exiting).
     if (!silent && !viewAsDept_) {
       var cached = ovReadCache_();
+      // MFC-10: a snapshot that cannot be painted is dropped, and the load
+      // carries on as if there had been none -- the live fetch always runs.
+      if (cached && !ovPaintCached_(cached)) cached = null;
       if (cached) {
-        // Instant paint from the last snapshot; the live fetch below swaps it.
-        ovRevealBody_();
-        ovLastData = cached;
-        ovRender_(cached);
-        ovSetCachedIndicator_(true);
         paintedFromCache = true;
         ovMarkSettled_();   // 2b: content is on screen
       } else {

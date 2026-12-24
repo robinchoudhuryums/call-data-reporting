@@ -875,6 +875,28 @@ function exceptionDaysInRange_(from, to, dept) {
 }
 
 /**
+ * MFC-11 (FO-261-4): { dept: [iso, ...] } of the active exception days that name
+ * departments (renderDashboard_ ships the all-department ones separately), limited to
+ * `user.departments` -- the effective list every gate reads. Same membership
+ * test as exceptionDayFor_ (the day's own dept list, exact name).
+ */
+function exceptionDaysByDeptFor_(user) {
+  const out = {};
+  try {
+    const mine = {};
+    ((user && user.departments) || []).forEach(function (d) { mine[d] = true; });
+    getExceptionDays_().forEach(function (d) {
+      (d.depts || []).forEach(function (dept) {
+        if (!mine[dept]) return;
+        if (!out[dept]) out[dept] = [];
+        if (out[dept].indexOf(d.date) === -1) out[dept].push(d.date);
+      });
+    });
+  } catch (e) { return {}; }
+  return out;
+}
+
+/**
  * The "not a day to count" test for workday walks (alert reasons, coaching,
  * comparison windows, per-workday averages): a company holiday OR an
  * exception day for `dept` (null = all-department days only).

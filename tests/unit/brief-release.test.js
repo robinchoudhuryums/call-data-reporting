@@ -101,7 +101,9 @@ test('BRF-1: the four client gates follow the switch, not the role', function ()
   assert.match(css, /\n  #insights-results\.ins-has-brief #ins-headline \{ display: none !important; \}/);
   assert.ok(!/body:not\(\[data-view-as="manager"\]\) #insights-results\.ins-has-brief/.test(css), 'no View-as guard left');
   const r = extractFn(S8, 'insRenderBrief_');
-  assert.ok(r.indexOf("res.classList.remove('ins-has-brief')") > r.indexOf('if (!insBriefActive_()'),
+  // MFC-5: the not-shown branch calls insBriefHide_, which takes the class off.
+  assert.match(r, /if \(!insBriefActive_\(\) \|\| !data \|\| !data\.teamStats\) \{\s*insBriefHide_\(\);/);
+  assert.match(extractFn(S8, 'insBriefHide_'), /res\.classList\.remove\('ins-has-brief'\)/,
     'the class comes off whenever the brief is not shown');
   // 4. the trend-point shading marks what the brief's Team row quotes.
   assert.match(S8, /if \(metric === 'pct' && !daily && insBriefActive_\(\)\) \{/);

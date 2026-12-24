@@ -245,7 +245,8 @@ When something looks wrong, before assuming a code bug, check:
     (`DIGEST_LOCK_RETRY_<cadence>`), and emails the admins only when those run
     out. For an older window use `resendDigests({ cadence, fromIso, toIso })`.
     **G2 (cycle 261 E3): the same recovery has a page** -- Alerts modal →
-    "Re-send a missed email" → Check sends lists each digest cadence, the Daily
+    "Re-send a missed email" (its result line now stays on screen after the
+    table reloads, MFC-9) → Check sends lists each digest cadence, the Daily
     Call Queue Report and the alerts with their last outcome and what a
     re-send would do, then re-sends through the same verbs (a digest to all,
     to its failed recipients, to everyone again with Force, or to chosen
@@ -1130,9 +1131,13 @@ When something looks wrong, before assuming a code bug, check:
     range) never touches this engine's state; the admin-only "Send to
     subscribers…" (`sendQcdAllDeptToSubscribers`, single-day) CLAIMS
     `QUEUE_REPORT_LAST_SENT` when it delivers the gate's current target day
-    (so the poll can't double-blast) and never writes
-    `QUEUE_REPORT_LAST_RESULT` (that stays the trigger run's diagnostic --
-    a manual send must not repaint the Health outcome row). **R18c closed the
+    (so the poll can't double-blast). **MFC-9 (2026-12-24): on that same
+    condition -- the target day, delivered -- it also records the outcome**
+    (`Sent <date> to N subscribers (manual send by <admin>)`), so a morning
+    the engine recorded as LATE / FAILED-ALL / NO-SUBSCRIBERS stops showing as
+    failed on Health and in the re-send console once an admin has sent it. A
+    manual send of any OTHER date still writes nothing to
+    `QUEUE_REPORT_LAST_RESULT`: that row is about the target day. **R18c closed the
     reverse direction:** the blast REFUSES an already-sent day unless
     `force:true` -- the confirm dialog reads `lastSent` fresh
     (`getQueueReportInit`), warns "ALREADY sent today" with the danger tone
@@ -5081,7 +5086,9 @@ When something looks wrong, before assuming a code bug, check:
     Overview tile's Outbound row; the agent panel's Outbound tab, its outbound
     figures and the day strip; the day quick view; for Direct, the Team Direct
     Calls panel, the Direct button and the agent panel's Direct tab. **Admins
-    keep the real figures**; View-as shows the manager page. Managers pick a
+    keep the real figures**; View-as shows the manager page. (Since MFC-8,
+    2026-12-24, a View-as opened right after Save shows the new state; no
+    reload is needed for your own preview.) Managers pick a
     change up on their next page load (an already-open tab gets the refusal as
     its error on its next outbound read). **Direct since the #98 release
     (2026-12-14):** a direct pause now shows managers the note beside the
@@ -5105,7 +5112,8 @@ When something looks wrong, before assuming a code bug, check:
     their 3-month average, and the "Default target" chip tells them an admin
     can set a target. An admin's **View as** then previews the brief too
     (before release it hides it). Managers pick a change up on their next page
-    load; untick + Save withdraws it the same way, no redeploy. A failed
+    load; your own View-as shows it at once (MFC-8 -- it used to need a
+    reload); untick + Save withdraws it the same way, no redeploy. A failed
     property read keeps it admin-only. Pinned by `brief-release.test.js` +
     `drive-brief-release.js`; walk S61 (the View-as step) after turning it on.
 

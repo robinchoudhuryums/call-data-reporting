@@ -1582,8 +1582,15 @@ function sendQcdAllDeptEmail(req) {
  * partial-claim rule: delivered recipients are never re-blasted). Any other
  * date never touches the marker -- the automated engine only ever sends the
  * current target day, so there is nothing to dedupe against.
- * QUEUE_REPORT_LAST_RESULT is deliberately NOT written (it is the TRIGGER
- * run's diagnostic; a manual send must not repaint the Health outcome row).
+ *
+ * MFC-9 (cycle 262, scan F23): the SAME condition decides the outcome row.
+ * QUEUE_REPORT_LAST_RESULT is the engine's record for its target day, and it
+ * used never to be written here -- so after an admin re-sent a day the engine
+ * had recorded as LATE / FAILED-ALL / NO-SUBSCRIBERS, the Health page and the
+ * re-send console went on showing the failure for a day that had gone out.
+ * When the marker is claimed (the target day, delivered) the outcome is
+ * recorded as a manual send, naming who sent it. A send of any OTHER date
+ * still writes nothing: that row is not about that day.
  */
 function sendQcdAllDeptToSubscribers(req) {
   assertAdmin_();
@@ -1621,6 +1628,13 @@ function sendQcdAllDeptToSubscribers(req) {
         props.setProperty(QUEUE_REPORT_LAST_SENT_PROP, date);
         markerClaimed = true;
       } catch (e) { /* best-effort -- worst case the morning poll re-sends */ }
+      if (markerClaimed) {
+        try {
+          queueReportRecordResult_(props,
+            'Sent ' + date + ' to ' + result.count + ' subscriber' + (result.count === 1 ? '' : 's')
+            + ' (manual send by ' + Session.getActiveUser().getEmail() + ') at ' + new Date());
+        } catch (e2) { /* the send stands; the row keeps its earlier text */ }
+      }
     }
   }
   finally { queueReportReleaseSend_(props, claim.token); }

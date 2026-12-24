@@ -1153,8 +1153,14 @@
    *   custom      -> the supplied customFrom/customTo ({error} when
    *                  missing or out of order; controlLabel names the
    *                  form control in the message)
+   *
+   * `dept` (MFC-11 / FO-261-4, optional): the department the report runs
+   * for. prevPeriod then also skips that department's ONE-department
+   * exception days, as the server's computePriorWindow_(from, to, dept) does
+   * (F11) -- without it the preview could name a window one day off the one
+   * the report used.
    */
-  function resolveComparisonWindow_(mode, from, to, customFrom, customTo, controlLabel) {
+  function resolveComparisonWindow_(mode, from, to, customFrom, customTo, controlLabel, dept) {
     if (!mode || mode === 'none') return null;
     if (mode === 'custom') {
       if (!customFrom || !customTo) {
@@ -1200,7 +1206,7 @@
       const ms = 86400000;
       const isBiz = function (d) {
         const dow = d.getDay();
-        return dow !== 0 && dow !== 6 && !isCompanyHolidayIso_(isoOf(d));
+        return dow !== 0 && dow !== 6 && !isCompanyHolidayIso_(isoOf(d), false, dept || null);
       };
       let workdays = 0;
       for (let d = new Date(start.getTime()); d <= end; d = new Date(d.getTime() + ms)) {
@@ -1225,12 +1231,20 @@
     return null;
   }
 
+  // MFC-11: the department an Individual Report run is for -- the picked
+  // sub-queue group's, else the page's (the runIrReport rule).
+  function irRunDept_() {
+    try {
+      const sq = subqPickerScope_($('ir-agent-list'));
+      return (sq && !sq.mixed && sq.dept) || getRequestedDept() || null;
+    } catch (e) { return null; }
+  }
   function irResolvePriorRange_(from, to) {
     const mode = $('ir-compare-mode') ? $('ir-compare-mode').value : 'none';
     return resolveComparisonWindow_(mode, from, to,
       $('ir-prior-from') ? $('ir-prior-from').value : '',
       $('ir-prior-to')   ? $('ir-prior-to').value   : '',
-      'Compare with');
+      'Compare with', irRunDept_());
   }
 
   // Wire the Compare with dropdown: show/hide custom date inputs;
@@ -1411,7 +1425,7 @@
     if (keepCustom) {
       prior = irResolvePriorRange_(from, to);   // reads ir-compare-mode='custom' + ir-prior-from/to
     } else {
-      prior = resolveComparisonWindow_(popMode, from, to, '', '', 'the compare control');
+      prior = resolveComparisonWindow_(popMode, from, to, '', '', 'the compare control', irRunDept_());
     }
 
     // Sync the popover state back into the setup form so going Back (or

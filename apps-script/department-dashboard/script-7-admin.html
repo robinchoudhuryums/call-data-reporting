@@ -464,11 +464,18 @@
     const qd = $('al-resend-qdate');
     if (qd && !qd.value && q.suggestedDate) qd.value = q.suggestedDate;
   }
-  function alResendLoad_() {
-    alResendStatus_('', 'Checking…');
+  // MFC-9 (cycle 262, scan F23): `keep` is the result of the send that asked
+  // for this reload. The reload used to blank the status line as it finished,
+  // so "Sent ..." was on screen for about a second and the admin could not
+  // tell whether the re-send had worked.
+  function alResendLoad_(keep) {
+    const kept = (typeof keep === 'string' && keep) ? keep : '';
+    alResendStatus_('', kept || 'Checking…');
     google.script.run
-      .withSuccessHandler(function (d) { alResendStatus_('', ''); alResendRender_(d); })
-      .withFailureHandler(function (err) { alResendStatus_('error', 'Could not check: ' + ((err && err.message) || err)); })
+      .withSuccessHandler(function (d) { alResendStatus_('', kept); alResendRender_(d); })
+      .withFailureHandler(function (err) {
+        alResendStatus_('error', (kept ? kept + ' The table below could not be refreshed: ' : 'Could not check: ') + ((err && err.message) || err));
+      })
       .getSendRecoveryInit();
   }
   function alResendDigest_(cadence, emails) {
@@ -479,7 +486,7 @@
     const go = function (req) {
       alResendStatus_('', 'Sending…');
       google.script.run
-        .withSuccessHandler(function (out) { alResendStatus_('', (out && out.message) || 'Done.'); alResendLoad_(); })
+        .withSuccessHandler(function (out) { alResendLoad_((out && out.message) || 'Done.'); })
         .withFailureHandler(function (err) { alResendStatus_('error', (err && err.message) || String(err)); })
         .resendDigests(req);
     };
@@ -529,10 +536,9 @@
       alResendStatus_('', 'Sending…');
       google.script.run
         .withSuccessHandler(function (r) {
-          alResendStatus_('', r && r.noRecipients ? 'Nobody subscribes to the queue report.'
+          alResendLoad_(r && r.noRecipients ? 'Nobody subscribes to the queue report.'
             : 'Sent the ' + date + ' report to ' + ((r && r.count) || 0) + ' subscriber(s)'
               + (r && r.failed && r.failed.length ? ', ' + r.failed.length + ' failed' : '') + '.');
-          alResendLoad_();
         })
         .withFailureHandler(function (err) { alResendStatus_('error', (err && err.message) || String(err)); })
         .sendQcdAllDeptToSubscribers({ date: date, force: true });

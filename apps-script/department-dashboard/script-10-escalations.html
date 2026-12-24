@@ -773,8 +773,12 @@
           + '<span class="status status-error esc-move-error" data-id="' + idAttr + '" style="display:none;"></span>'
           + '</div></div>';
       }
-      // Inline resolve form. The "Resolved" checkbox + Save stay DISABLED
-      // until a resolution note is entered (mirrors the server requirement).
+      // Inline resolve form. Save stays DISABLED until a resolution note is
+      // entered (mirrors the server requirement). MFC-1 (owner 2026-12-24): the
+      // "Mark resolved" checkbox is GONE -- nothing ever read it, so "Save
+      // resolution" closed the escalation ticked or not while its tooltip said
+      // to tick it. Saving the resolution IS the close; "Save comment only" is
+      // the note that leaves it open.
       // R12-15 (P3-2): the form sits behind a disclosure (the Activity
       // pattern) so a multi-card list isn't a wall of repeated empty
       // textareas; all field classes/data-ids are unchanged, so the
@@ -786,9 +790,8 @@
         + '<textarea class="esc-resolve-text" rows="2" data-id="' + idAttr + '"></textarea></label>'
         + '<label class="esc-resolve-label">Comments <span class="esc-optional">(optional)</span>'
         + '<textarea class="esc-comments-text" rows="1" data-id="' + idAttr + '"></textarea></label>'
-        + '<label class="esc-resolved-check"><input type="checkbox" class="esc-resolved-box" data-id="' + idAttr + '" disabled> Mark resolved</label>'
         + '<div class="esc-resolve-actions">'
-        + '<button class="btn esc-resolve-save" type="button" data-id="' + idAttr + '" disabled title="Save what was done; tick Mark resolved to close the escalation">Save resolution</button>'
+        + '<button class="btn esc-resolve-save" type="button" data-id="' + idAttr + '" disabled title="Save what was done and close the escalation. To add a note without closing it, use Save comment only">Save resolution</button>'
         + '<button class="btn btn-ghost esc-comment-save" type="button" data-id="' + idAttr + '" title="Add a progress note without resolving the escalation">Save comment only</button>'
         + '<span class="status status-error esc-row-error" data-id="' + idAttr + '" style="display:none;"></span>'
         + '</div></div></details>';
@@ -826,6 +829,8 @@
       }
     }
 
+    // MFC-3: the card's own message line, never inside a folded block (escRowError_).
+    body += '<div class="status status-error esc-card-error" role="alert" data-id="' + idAttr + '" style="display:none;"></div>';
     body += resolveTail;
 
     // §5: append-only activity trail, collapsed by default (progressive
@@ -874,17 +879,14 @@
     return aa;
   }
 
-  // Enable the checkbox + Save only once a resolution note is present; same
-  // gate for the §2 reopen reason -> its Reopen button.
+  // Enable Save only once a resolution note is present; same gate for the §2
+  // reopen reason -> its Reopen button.
   function escOnListInput_(e) {
     if (e.target.classList.contains('esc-resolve-text')) {
       const id = e.target.getAttribute('data-id');
       const has = !!e.target.value.trim();
-      const box  = document.querySelector('.esc-resolved-box[data-id="' + escCssId_(id) + '"]');
       const save = document.querySelector('.esc-resolve-save[data-id="' + escCssId_(id) + '"]');
-      if (box)  box.disabled = !has;
       if (save) save.disabled = !has;
-      if (!has && box) box.checked = false;
       return;
     }
     if (e.target.classList.contains('esc-reopen-text')) {
@@ -1483,11 +1485,29 @@
     if (!msg) { el.style.display = 'none'; el.textContent = ''; return; }
     el.textContent = msg; el.style.display = '';
   }
+  // MFC-3 (cycle 262, scan F41): a row's status span sits beside the form it
+  // belongs to -- inside the folded "Resolve / comment…" block on a worklist
+  // card, inside the hidden reopen form on a resolved one, and some cards have
+  // none. A failed Start, Delete or Remove wrote its message there and nothing
+  // showed. When that span is not on screen the message goes to the card's own
+  // line (.esc-card-error), which no fold contains.
+  function escRowErrorHidden_(el) {
+    for (var n = el.parentNode; n && n.nodeType === 1; n = n.parentNode) {
+      if (n.tagName === 'DETAILS' && !n.open) return true;
+      if (n.style && n.style.display === 'none') return true;
+      if (n.classList && n.classList.contains('esc-card')) break;
+    }
+    return false;
+  }
   function escRowError_(id, msg) {
-    const el = document.querySelector('.esc-row-error[data-id="' + escCssId_(id) + '"]');
-    if (!el) return;
-    if (!msg) { el.style.display = 'none'; el.textContent = ''; return; }
-    el.textContent = msg; el.style.display = '';
+    const at = '[data-id="' + escCssId_(id) + '"]';
+    const el = document.querySelector('.esc-row-error' + at);
+    const card = document.querySelector('.esc-card-error' + at);
+    [el, card].forEach(function (x) { if (x) { x.style.display = 'none'; x.textContent = ''; } });
+    if (!msg) return;
+    const target = (el && !escRowErrorHidden_(el)) ? el : (card || el);
+    if (!target) return;
+    target.textContent = msg; target.style.display = '';
   }
 
   // ── Guided tour (#5, onboarding) ──────────────────────────────

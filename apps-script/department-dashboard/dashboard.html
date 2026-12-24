@@ -4150,6 +4150,9 @@
     window.__COMPANY_HOLIDAYS__ = <?!= companyHolidaysJson ?>;
     // #81: ALL-department exception days (ISO dates) -- not working days either.
     window.__EXCEPTION_DAYS__ = <?!= exceptionDaysJson ?>;
+    // MFC-11: ONE-department exception days of the viewer's own departments
+    // ({ dept: [iso] }) -- the IR comparison preview skips them as the server does.
+    window.__EXCEPTION_DAYS_DEPT__ = <?!= exceptionDaysDeptJson ?>;
     // R7 (G-3): admin UI-surface toggles (UI_FLAGS Script Property; keys from
     // the Config.gs UI_FLAG_SURFACES registry). Applied as body[data-ui-flags].
     window.__UI_FLAGS__ = <?!= uiFlagsJson ?>;

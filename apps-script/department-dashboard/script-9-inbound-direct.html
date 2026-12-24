@@ -3412,6 +3412,21 @@
   // Read-only status table from getSystemHealth() (SystemHealth.gs) + the
   // Neon-backup service controls (NeonBackup.gs). Rows carry a status chip
   // (ok / warn / muted) and a remediation hint on warn rows.
+
+  // MFC-8 (cycle 262, scan F42): the two Health switches a manager's view
+  // depends on are read from values baked into the page at load
+  // (window.__REPORTS_PAUSED__, USER.briefManagers). After a save here the
+  // admin's own session takes the saved value, so View-as shows the new
+  // state without a reload. Nothing an admin sees outside View-as changes.
+  function healthSessionFlag_(which, value) {
+    try {
+      if (which === 'paused') {
+        window.__REPORTS_PAUSED__ = { keys: ((value && value.keys) || []).slice(), note: (value && value.note) || '' };
+      } else if (which === 'brief' && typeof USER !== 'undefined' && USER) {
+        USER.briefManagers = !!value;
+      }
+    } catch (e) { /* the server holds the saved state; a reload reads it */ }
+  }
   function initSystemHealth_() {
     const btn = $('system-health-btn');
     const modal = $('health-modal');
@@ -3483,8 +3498,12 @@
           healthPauseDirty_ = false;
           const n = (resp && resp.keys) ? resp.keys.length : 0;
           if (noteEl && resp) noteEl.value = resp.note || '';
+          // MFC-8 (scan F42): this session's own copy follows the save, so a
+          // View-as preview opened next shows what was just set (it kept the
+          // load-time value until a reload).
+          healthSessionFlag_('paused', resp);
           if (st) st.textContent = 'Saved — ' + (n ? n + ' report' + (n === 1 ? '' : 's') + ' paused for managers'
-            : 'nothing paused') + '. Managers pick this up on their next page load.';
+            : 'nothing paused') + '. Managers pick this up on their next page load; your View-as preview shows it now.';
         })
         .withFailureHandler(function (err) {
           pauseSave.disabled = false;
@@ -3508,8 +3527,9 @@
           const en = !!(resp && resp.enabled);
           if (relBox) relBox.checked = en;
           healthReleaseState_(en);
+          healthSessionFlag_('brief', en);   // MFC-8
           if (st) st.textContent = 'Saved — the Insights brief is ' + (en ? 'shown to managers' : 'admin-only')
-            + '. Managers pick this up on their next page load.';
+            + '. Managers pick this up on their next page load; your View-as preview shows it now.';
         })
         .withFailureHandler(function (err) {
           relSave.disabled = false;

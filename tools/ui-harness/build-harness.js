@@ -1024,6 +1024,12 @@ html = html.replace('<?!= workWindowJson ?>', JSON.stringify({ pst: '6:30 AM - 3
 html = html.replace('<?!= companyHolidaysJson ?>', JSON.stringify([]));
 // #81: the fixture's all-department exception days, as renderDashboard_ injects them.
 html = html.replace('<?!= exceptionDaysJson ?>', JSON.stringify(((P['exception-init'] || {}).days || []).filter(function (d) { return d.active !== false && !(d.depts || []).length; }).map(function (d) { return d.date; })));
+// MFC-11: the fixture's ONE-department exception days, { dept: [iso] }.
+html = html.replace('<?!= exceptionDaysDeptJson ?>', JSON.stringify(((P['exception-init'] || {}).days || []).reduce(function (m, d) {
+  if (d.active === false) return m;
+  (d.depts || []).forEach(function (x) { (m[x] = m[x] || []).push(d.date); });
+  return m;
+}, {})));
 html = html.replace('<?!= uiFlagsJson ?>', JSON.stringify([]));
 // RP-1 (#99): nothing paused, except in the `paused` variant.
 html = html.replace('<?!= reportPausesJson ?>', JSON.stringify(variant === 'paused'

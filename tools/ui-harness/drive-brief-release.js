@@ -177,6 +177,61 @@ const briefState = (page) => page.evaluate(() => {
     record('admin: unticking and Save withdraws it (one save call with enabled:false; the note says admin-only)',
       JSON.stringify(h2.call || null).indexOf('"enabled":false') !== -1 && /admin-only/.test(h2.status) && /admin-only/.test(h2.state),
       JSON.stringify(h2));
+
+    // MFC-8 (scan F42): the admin's own session follows the save -- a View-as
+    // opened next shows what a manager will now get, with no reload.
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    await page.selectOption('#view-as-select', opts.indexOf('CSR') !== -1 ? 'CSR' : opts[0]);
+    await page.waitForTimeout(3500);
+    const vaOff = await briefState(page);
+    record('MFC-8: after the withdrawal is saved, View-as in the same session shows no brief (the headline is back)',
+      vaOff.viewAs === 'manager' && !vaOff.shown && vaOff.headline && !vaOff.hasBriefClass, JSON.stringify(vaOff));
+    await page.selectOption('#view-as-select', '');
+    await page.waitForTimeout(3500);
+
+    // MFC-7 (scan F43): a region folded while the brief shows keeps its toggle.
+    const fold = await page.evaluate(() => {
+      const reg = document.getElementById('dept-insights-region');
+      const sum = reg.querySelector(':scope > .ins-region-summary');
+      const vis = () => getComputedStyle(sum).display !== 'none' && sum.getBoundingClientRect().height > 0;
+      const out = { brief: getComputedStyle(document.getElementById('ins-brief')).display !== 'none',
+        briefMode: reg.classList.contains('ins-region--brief'), openHidden: reg.open && !vis() };
+      reg.open = false;
+      out.foldedShown = vis();
+      sum.click();
+      out.reopened = reg.open;
+      return out;
+    });
+    await page.waitForTimeout(600);
+    record('MFC-7: with the brief showing, a folded Insights region shows its toggle and opens from it',
+      fold.brief && fold.briefMode && fold.openHidden && fold.foldedShown && fold.reopened, JSON.stringify(fold));
+
+    // MFC-5 (scan F10) + MFC-2 (scan F7): a run that fails with nothing saved
+    // for that window takes the brief off the page, and the form that shows
+    // in its place has no "Compare against" control.
+    await page.evaluate(() => { window.__HARNESS__.failOnce = { getInsightsReport: 5 }; });
+    await page.fill('#from-date', meta.ytdStart);
+    await page.click('#refresh-btn');
+    await page.waitForTimeout(4500);
+    const failed = await page.evaluate(() => {
+      const brief = document.getElementById('ins-brief');
+      const form = document.getElementById('insights-form');
+      const cmp = document.getElementById('ins-compare-mode');
+      const err = document.querySelector('#insights-form .status-error, #ins-form-error');
+      const shown = (e) => !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0;
+      window.__HARNESS__.failOnce = {};
+      return { brief: shown(brief), briefRows: brief ? brief.querySelectorAll('.ins-brief-row').length : -1,
+        briefMode: document.getElementById('dept-insights-region').classList.contains('ins-region--brief'),
+        form: shown(form), error: err ? err.textContent.trim().slice(0, 80) : null,
+        compare: shown(cmp), compareRow: cmp ? getComputedStyle(cmp.closest('.ir-row')).display : null,
+        compareValue: cmp ? cmp.value : null };
+    });
+    record('MFC-5: a failed Insights run leaves no brief on the page (the form and its error show instead)',
+      !failed.brief && failed.briefRows === 0 && !failed.briefMode && failed.form && /injected failure/.test(failed.error || ''),
+      JSON.stringify(failed));
+    record('MFC-2: the fallback form does not draw the hidden "Compare against" row',
+      failed.form && !failed.compare && failed.compareRow === 'none' && failed.compareValue === 'prevPeriod', JSON.stringify(failed));
     await page.close();
   }
 

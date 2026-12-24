@@ -1156,6 +1156,7 @@
         if (insLauncherAutoRun_ || insAutoRunPending_) {
           insLauncherAutoRun_ = false;
           insAutoRunPending_ = false;
+          insBriefDrop_();   // MFC-5: the run it was waiting on is cancelled
           insShowForm();
         }
         // R8-A7: disarm the one-shot chip-scroll too (the dept page's
@@ -1403,6 +1404,7 @@
         // can't fire on a later unrelated render. (The fallback branch above
         // is fine: its repaint consumes the flag normally.)
         insScrollPending_ = null;
+        insBriefDrop_();   // MFC-5: never another run's findings above this error
         insShowForm();   // dismisses the launcher loading pane if active
         insSetFormError('Error: ' + (err && err.message ? err.message : String(err)));
       })
@@ -1983,6 +1985,31 @@
     if (!box || box.style.display === 'none' || !box.childElementCount) return;
     dsFrostShow_(box, (dept && dept !== box.getAttribute('data-brief-dept')) ? 'Loading ' + dept + '…' : 'Refreshing…');
   }
+  // The brief off the page: its rows gone, every section back home under the
+  // viewer's own folds, the region's header back. Shared by a render with
+  // nothing to show and (MFC-5) a run that failed.
+  function insBriefHide_() {
+    var box = $('ins-brief');
+    var res = $('insights-results');
+    if (!box) return;
+    insBriefRestoreFolds_();   // home for good: back to the viewer's own fold layout
+    insTrendScope = insTrendScopePref_;   // MD3: the scope the viewer chose, not the Team row's
+    box.style.display = 'none'; box.innerHTML = '';
+    box.removeAttribute('data-brief-dept');
+    if (res) res.classList.remove('ins-has-brief');
+    insBriefRegionSync_(false);   // RG-1
+  }
+  // MFC-5 (cycle 262, scan F10): a run that failed with nothing saved to fall
+  // back on used to lift the brief's frost and leave it -- the PREVIOUS
+  // department's (or window's) findings, now reading as this one's, above an
+  // error. No payload is coming, so the brief goes with the report.
+  function insBriefDrop_() {
+    var box = $('ins-brief');
+    if (!box) return;
+    dsFrostHide_(box);
+    insBriefUnmountAll_();
+    insBriefHide_();
+  }
   function insRenderBrief_(data) {
     var box = $('ins-brief');
     if (box) dsFrostHide_(box);
@@ -1998,11 +2025,7 @@
     insSyncFoldHeads_(data, agentsV, trendV, agentRows);
     if (!box) return;
     if (!insBriefActive_() || !data || !data.teamStats) {
-      insBriefRestoreFolds_();   // home for good: back to the viewer's own fold layout
-      insTrendScope = insTrendScopePref_;   // MD3: the scope the viewer chose, not the Team row's
-      box.style.display = 'none'; box.innerHTML = '';
-      if (res) res.classList.remove('ins-has-brief');
-      insBriefRegionSync_(false);   // RG-1
+      insBriefHide_();
       return;
     }
     var ts = data.teamStats || {};

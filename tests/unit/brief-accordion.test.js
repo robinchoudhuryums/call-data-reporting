@@ -314,9 +314,13 @@ test('3: the brief sits under the team cards and above the agent table (who sees
 test('3: sections move into the rows and back home on every rebuild; the store is untouched', function () {
   const r = extractFn(S8, 'insRenderBrief_');
   assert.ok(r.indexOf('insBriefUnmountAll_();') < r.indexOf('var rows = ['), 'every section goes home before the rows are rebuilt');
-  assert.ok(r.indexOf("box.style.display = 'none'") > r.indexOf('insBriefUnmountAll_();'), 'including when the brief hides');
+  // MFC-5: the hide is one helper (insBriefHide_), shared with a failed run.
+  const hide = extractFn(S8, 'insBriefHide_');
+  assert.ok(r.indexOf('insBriefHide_();') > r.indexOf('insBriefUnmountAll_();'), 'including when the brief hides');
+  assert.match(hide, /box\.style\.display = 'none'; box\.innerHTML = '';/);
   assert.ok(r.indexOf('insBriefMountAll_();') > r.indexOf('box.innerHTML = '), 'mounted after the rows exist');
-  assert.match(r, /if \(!insBriefActive_\(\) \|\| !data \|\| !data\.teamStats\) \{\s*insBriefRestoreFolds_\(\);/,
+  assert.match(r, /if \(!insBriefActive_\(\) \|\| !data \|\| !data\.teamStats\) \{\s*insBriefHide_\(\);\s*return;/);
+  assert.match(hide, /insBriefRestoreFolds_\(\);/,
     'a section going home for good takes the viewer\'s saved fold state again (Agents open for a manager)');
   assert.match(extractFn(S8, 'insBriefActive_'), /document\.body\.getAttribute\('data-view-as'\) === 'manager'/,
     'View-as gets the manager layout (BRF-1: with or without the brief, as released)');
@@ -461,7 +465,8 @@ test('TT-1: the Team row opens the chart on Team total, and never writes the sav
 
 test('MD3: with no brief the viewer\'s own scope comes back; the draw-on-open gate follows the fold holding the chart', function () {
   const r = extractFn(S8, 'insRenderBrief_');
-  const gone = r.slice(r.indexOf('if (!insBriefActive_()'), r.indexOf("box.style.display = 'none'"));
+  const gone = extractFn(S8, 'insBriefHide_');   // MFC-5: what the no-brief branch of the render calls
+  assert.match(r, /if \(!insBriefActive_\(\) \|\| !data \|\| !data\.teamStats\) \{\s*insBriefHide_\(\);/);
   assert.match(gone, /insTrendScope = insTrendScopePref_;/, 'a manager / View-as sees the scope the viewer chose, not the one the row left');
   assert.match(extractFn(S8, 'insTrendChartOpen_'), /insFoldOpen_\(\(f && f\.getAttribute\('data-fold'\)\) \|\| 'trend'\)/);
   assert.ok(!/insFoldOpen_\('trend'\)/.test(S8), 'no draw gate asks about the Trends fold by name');
