@@ -111,7 +111,9 @@ function qoaRostersByDept_(ss) {
   var body = sheet.getRange(2, QOA_ROSTER_FIRST_COL_, lastRow - 1, width).getValues();
   for (var c = 0; c < width; c++) {
     var dept = String(headers[c] || '').trim();
-    if (!dept) continue;
+    // CTL-7 (scan F22): STOP at the first blank header, the dashboard's own rule
+    // (INV-11). Skipping it read the insurance block past it as departments.
+    if (!dept) break;
     var names = {};
     for (var r = 0; r < body.length; r++) {
       // INV-03: "Name, ext1, ext2" -- the name is everything before the first comma.

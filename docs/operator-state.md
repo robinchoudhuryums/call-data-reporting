@@ -434,9 +434,9 @@ When something looks wrong, before assuming a code bug, check:
     and, since BU-1, **`DQE_UPSERT_UNTIL`**, the matching ceiling (rows
     on/before it), so one re-import batch mirrors only its own dates. An
     unreadable ceiling is ignored and the log says so; one before the floor
-    writes nothing. Change the window only after a run has FINISHED (a
-    partial run's resume pointer carries on from its index under the new
-    window). Since BU-2 it writes inline literals (INV-68) in 200-row
+    writes nothing. The resume pointer records its window (CTL-3,
+    2026-12-28): changing either date part-way starts the new window from the
+    top, so no row is left out. Since BU-2 it writes inline literals (INV-68) in 200-row
     commits instead of 37 bound values per row -- the old ~50 rows a minute
     is gone, so a batch usually finishes in one run.
     (`DIRECT_UPSERT_SINCE` is the same knob on the Direct backfill, item
@@ -2131,7 +2131,11 @@ When something looks wrong, before assuming a code bug, check:
     **One-time after deploying the schema
     extension** (cols 16–17, Call Start / Is Internal): run
     `exportInboundCalls('<capture-start-ISO>', '<today-ISO>')` once from the
-    editor so historical rows gain the two new columns — until then old rows
+    editor (CTL-1, 2026-12-28: the export reads a week at a time, oldest
+    first, and halves the piece when a read hits the 30 s limit, so a long
+    range is safe; the log names each piece done, and if the run is cut short,
+    run it again from the day after the last one named)
+    so historical rows gain the two new columns — until then old rows
     have blank Call Start and fall out of the fallback heatmap (same rule as
     Neon's pre-extension null `call_start` rows). Retention: the prune keeps
     `INBOUND_EXPORT_KEEP_DAYS` days (Script Property, default 400) so the
@@ -2223,13 +2227,14 @@ When something looks wrong, before assuming a code bug, check:
     `runOutboundCallsExport_` at 9 AM script-TZ: incremental export +
     retention prune, one `outboundExport` Pipeline Health row per run; a
     not-yet-created `outbound_calls` table is a clean `no-table` skip, not a
-    failure). The three Batch 4 rules of #49 apply here too: a Neon-down
+    failure -- but a check that could not be READ is one, CTL-6; it used to be
+    logged as the same clean skip). The three Batch 4 rules of #49 apply here too: a Neon-down
     failure is tagged and not emailed (TOOL-2), changed older dates are
     re-read (`OUTBOUND_EXPORT_WATERMARK` / `OUTBOUND_EXPORT_PENDING`, TOOL-1),
     and the write appends before it removes (TOOL-3).
     **One-time seed:** run `exportOutboundCalls('<capture-start-ISO>',
-    '<today-ISO>')` once from the editor so the tab covers history rather
-    than only the last 30 days (the no-arg seed window). Do this while Neon
+    '<today-ISO>')` once from the editor (read in weeks like #49's, CTL-1) so
+    the tab covers history rather than only the last 30 days (the no-arg seed window). Do this while Neon
     is REACHABLE — the export reads Neon, so it cannot be run to escape an
     outage already in progress; the copy is a standing insurance policy, not
     a recovery tool.
@@ -2429,8 +2434,10 @@ When something looks wrong, before assuming a code bug, check:
     since Batch 1 (2026-09-03) the four `*_RESUME` pointers -- `DQE_UPSERT_RESUME`,
     `DQE_BACKFILL_RESUME`, `CDR_BACKFILL_RESUME` and `QCD_BACKFILL_RESUME`, all
     cdr-report -- are FINGERPRINTED
-    (`{index,rowCount,key}`) and restart from 0 by themselves when the sheet
-    changed underneath them (T-8, `nbResumeRead_`). **Corollary: hand-setting one
+    (`{index,rowCount,key}`, plus the upsert's date window, CTL-3) and restart
+    from 0 by themselves when the sheet or that window changed underneath them
+    (T-8, `nbResumeRead_`). One exception: after changing `CDR_BACKFILL_BEFORE`
+    part-way, clear `CDR_BACKFILL_RESUME` / `CDR_PHONES_BACKFILL_RESUME` by hand. **Corollary: hand-setting one
     to a bare row index does NOT resume there** -- the fingerprint fails to parse
     and the pass starts from 0 (2026-09-08: an operator set `CDR_BACKFILL_RESUME`
     to `24600` and the run ignored it). To skip work, use the `*_SINCE` date

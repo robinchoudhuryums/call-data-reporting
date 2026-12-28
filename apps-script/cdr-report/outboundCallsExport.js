@@ -253,6 +253,8 @@ function exportOutboundCalls(fromIso, toIso) {
   var hasData = lastRow >= 2;
 
   var endIso = toIso || oc_isoToday_();
+  exportAddDays_(endIso, 0);   // CTL-1: refuse a malformed date (see the inbound twin)
+  if (endIso > oc_isoToday_()) endIso = oc_isoToday_();
   var startIso;
   if (fromIso) {
     startIso = fromIso;
@@ -270,6 +272,7 @@ function exportOutboundCalls(fromIso, toIso) {
   } else {
     startIso = oc_isoDaysAgo_(OUTBOUND_EXPORT_SEED_DAYS);
   }
+  exportAddDays_(startIso, 0);
   if (startIso > endIso) {
     Logger.log('exportOutboundCalls: nothing to refresh (start %s > end %s).', startIso, endIso);
     return { written: 0, replaced: 0 };
@@ -292,24 +295,28 @@ function exportOutboundCalls(fromIso, toIso) {
     // the dashboard can be deployed ahead of the capture (the NeonCoverage
     // ncMissingTableError_ precedent), and a daily trigger must not log a
     // failure row for it every morning.
-    var exists = false;
-    try {
-      var chk = conn.createStatement();
-      var crs = chk.executeQuery("SELECT to_regclass('public.outbound_calls') IS NOT NULL AS ok");
-      exists = crs.next() ? String(crs.getString('ok')) === 'true' : false;
-      crs.close(); chk.close();
-    } catch (eChk) { exists = false; }
+    // CTL-6 (scan F14): to_regclass answers NULL for a missing table, so only a
+    // broken read THROWS here -- and that used to be caught as "no table", a
+    // success row over a copy that had stopped refreshing. It now fails the run.
+    var chk = conn.createStatement();
+    var crs = chk.executeQuery("SELECT to_regclass('public.outbound_calls') IS NOT NULL AS ok");
+    var ok = crs.next() ? String(crs.getString('ok')) : '';
+    crs.close(); chk.close();
+    var exists = ok === 'true' || ok === 't';
     if (!exists) {
       Logger.log('exportOutboundCalls: outbound_calls does not exist yet — nothing to export.');
       result = { written: 0, replaced: 0, skipped: 'no-table' };
     } else {
-      var rows = oc_fetchRows_(conn, startIso, endIso);
-      if (rows.length) {
+      // CTL-1: a week at a time (see the inbound twin's exportReadInPieces_).
+      exportReadInPieces_('exportOutboundCalls', startIso, endIso, function (a, b) {
+        return oc_fetchRows_(conn, a, b);
+      }, function (rows, a, b) {
         // An unexpectedly empty Neon result must NEVER blank the fallback copy.
         appended = true;
-        var r0 = oc_writeWindow_(sheet, rows, startIso, endIso);
+        var r0 = oc_writeWindow_(sheet, rows, a, b);
         written += r0.written; replaced += r0.replaced;
-      } else {
+      });
+      if (!appended) {
         Logger.log('exportOutboundCalls: no outbound_calls rows for %s..%s — window left untouched.',
                    startIso, endIso);
       }

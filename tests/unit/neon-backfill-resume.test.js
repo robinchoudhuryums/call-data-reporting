@@ -124,7 +124,7 @@ test('T-8: a full run clears the pointer and stores an OK summary in DQE_UPSERT_
 test('T-8: a fingerprinted pointer whose sheet is UNCHANGED resumes at its index', function () {
   const cap = install(ROWS);
   // Resume at index 2 (the 08/06 Anna row): fingerprint = 4 rows, that row's key.
-  h.state.props.DQE_UPSERT_RESUME = JSON.stringify({ index: 2, rowCount: 4, key: K('08/06/2026', 'Anna') });
+  h.state.props.DQE_UPSERT_RESUME = JSON.stringify({ index: 2, rowCount: 4, key: K('08/06/2026', 'Anna'), window: '..' });
   h.call('backfillDQEHistoryUpsert');
   assert.equal(upsertedRows(cap), 2, 'only the two rows from index 2 on');
   const dates = cap.statements[0].binds.filter(function (v, i) { return i % DQE_BINDS_PER_ROW === 1; });
@@ -136,14 +136,14 @@ test('T-8: a row deleted above the pointer changes the row count -> restart from
   // was saved. Positionally, index 2 is now the 08/06 BEN row, so the old
   // bare-index resume would have skipped 08/06 Anna for good.
   const cap = install([ROWS[0], ROWS[2], ROWS[3]]);
-  h.state.props.DQE_UPSERT_RESUME = JSON.stringify({ index: 2, rowCount: 4, key: K('08/06/2026', 'Anna') });
+  h.state.props.DQE_UPSERT_RESUME = JSON.stringify({ index: 2, rowCount: 4, key: K('08/06/2026', 'Anna'), window: '..' });
   h.call('backfillDQEHistoryUpsert');
   assert.equal(upsertedRows(cap), 3, 'every surviving row, from the top');
 });
 
 test('T-8: same row count but a different row at the index (one deleted, one inserted) -> restart from 0', function () {
   const cap = install([ROWS[0], ROWS[2], ROWS[3], dqeRow('08/07/2026', 'Anna')]);
-  h.state.props.DQE_UPSERT_RESUME = JSON.stringify({ index: 2, rowCount: 4, key: K('08/06/2026', 'Anna') });
+  h.state.props.DQE_UPSERT_RESUME = JSON.stringify({ index: 2, rowCount: 4, key: K('08/06/2026', 'Anna'), window: '..' });
   h.call('backfillDQEHistoryUpsert');
   assert.equal(upsertedRows(cap), 4, 'the fingerprint caught the shift');
 });
@@ -166,7 +166,7 @@ test('T-8: the pointer written on a batch failure carries the fingerprint (index
   const st = JSON.parse(h.state.props.DQE_UPSERT_RESUME);
   assert.match(st.writtenAt, /^\d{4}-\d{2}-\d{2}T/, 'CRT-6: the pointer carries its age');
   delete st.writtenAt;
-  assert.deepEqual(st, { index: 0, rowCount: 4, key: K('08/05/2026', 'Anna') });
+  assert.deepEqual(st, { index: 0, rowCount: 4, key: K('08/05/2026', 'Anna'), window: '..' }, 'CTL-3: and the window it ran under');
   assert.equal(cap.rollbacks, 1);
 });
 
@@ -758,4 +758,129 @@ test('CRT-8: findDqeDuplicateRows neutralizes a formula-leading agent name in it
   const out = h.state.spreadsheet.getSheetByName('DQE Duplicate Rows')._data;
   assert.equal(out[1][3], "'=cmd|x");
   assert.equal(out[2][3], "'=cmd|x");
+});
+
+// ── CTL-3 (cycle 262, scan F35): the pointer belongs to its date window ─────
+test('CTL-3: a pointer saved under one window is not continued under another', function () {
+  const at4 = function (win) {
+    return JSON.stringify(Object.assign({ index: 4, rowCount: 5, key: K('10/01/2026', 'Anna') }, win === undefined ? {} : { window: win }));
+  };
+  const run = function (pointer, since, until) {
+    const cap = install(WINDOW_ROWS);
+    h.state.props.DQE_UPSERT_RESUME = pointer;
+    if (since) h.state.props.DQE_UPSERT_SINCE = since;
+    if (until) h.state.props.DQE_UPSERT_UNTIL = until;
+    const log = withLog(function () { h.call('backfillDQEHistoryUpsert'); });
+    return { dates: upsertedDates(cap), log: log };
+  };
+  // Same window: carries on at index 4.
+  assert.deepEqual(run(at4('2026-10-01..'), '2026-10-01').dates, ['2026-10-01']);
+  // An EARLIER floor: the September rows the first window skipped are above the pointer.
+  let r = run(at4('2026-10-01..'), '2026-09-21');
+  assert.equal(r.dates.length, 4, 'was 1: three rows skipped for good, under a "complete"');
+  assert.match(r.log, /the date window changed \(2026-10-01\.\. -> 2026-09-21\.\.\)\. Restarting from 0/);
+  // The window cleared, and a pointer from before this rule (no window on it).
+  assert.equal(run(at4('2026-10-01..2026-10-02')).dates.length, 5);
+  r = run(at4(undefined), '2026-10-01');
+  assert.equal(r.dates.length, 2);
+  assert.match(r.log, /\(not recorded -> 2026-10-01\.\.\)/);
+});
+
+test('CTL-3: a run stopped by the clock stores the window beside the index', function () {
+  install(WINDOW_ROWS);
+  h.state.props.DQE_UPSERT_SINCE = '2026-09-21';
+  h.state.props.DQE_UPSERT_UNTIL = '2026-09-30';
+  const realNow = h.ctx.Date.now;
+  let n = 0;
+  h.ctx.Date.now = function () { return realNow() + (n++ ? 300000 : 0); };
+  try { h.call('backfillDQEHistoryUpsert'); } finally { h.ctx.Date.now = realNow; }
+  assert.equal(JSON.parse(h.state.props.DQE_UPSERT_RESUME).window, '2026-09-21..2026-09-30');
+});
+
+// ── CTL-2 (FO-261-17): the fill-only backfills write inline too ─────────────
+/** Records every statement; `counts` answers getUpdateCount in turn (default: the row count of the statement). */
+function fillConn(cap, counts) {
+  const st = function (inlineOnly, sql0) {
+    const binds = [];
+    let last = 0;
+    return {
+      setString: function (i, v) { binds[i - 1] = v; }, setInt: function (i, v) { binds[i - 1] = v; }, setDouble: function (i, v) { binds[i - 1] = v; },
+      execute: function (sql) {
+        const text = inlineOnly ? sql : sql0;
+        cap.statements.push({ sql: text, inline: inlineOnly, binds: inlineOnly ? decodeInlineValues(text) : binds.slice() });
+        last = counts && counts.length ? counts.shift() : (inlineOnly ? decodeInlineValues(text).length : binds.length) / cap.perRow;
+        return false;
+      },
+      getUpdateCount: function () { return last; },
+      close: function () {},
+    };
+  };
+  return {
+    setAutoCommit: function () {},
+    createStatement: function () { return st(true); },
+    prepareStatement: function (sql) { return st(false, sql); },
+    commit: function () { cap.commits++; }, rollback: function () { cap.rollbacks++; }, close: function () { cap.closes++; },
+  };
+}
+const QCD_FILL_ROWS = [
+  ['August 2026', 'Week 32', '08/05/2026', 'A_Q_CSR', 'Total Calls', '19', '18', '1', '0:02:00', '0:00:21', '5.26%', '1'],
+  ['August 2026', 'Week 32', '08/05/2026', "A_Q_O'Neil $nq$", 'New Calls', '', '3', '0', 'junk', '0:00:09', '0', '0'],
+  ['August 2026', 'Week 32', 'not a date', 'A_Q_CSR', 'Total Calls', '1', '1', '0', '', '', '', ''],
+];
+const FILLS = [
+  { fn: 'backfillDQEHistory', perRow: 37, constraint: 'uq_dqe_history', sheet: 'DQE Historical Data', width: 34, pointer: 'DQE_BACKFILL_RESUME', good: 3,
+    rows: [dqeRow('08/05/2026', "O'Neil $nq$ (Bob)", { 34: '{"A_Q_CSR":{"u":1}}', 35: '2', 36: '500', 10: '10:23:33,10:08:41' }),
+           dqeRow('08/05/2026', 'Ben', { 29: '1762242202191,1762242165529', 32: 'No abd calls' }), dqeRow('08/06/2026', 'Cara')] },
+  { fn: 'backfillQCDHistory', perRow: 12, constraint: 'uq_qcd_history', sheet: 'QCD Historical Data', width: 12, pointer: 'QCD_BACKFILL_RESUME', good: 2, rows: QCD_FILL_ROWS },
+];
+function runFill(F, opts) {
+  opts = opts || {};
+  h.state.props = { NEON_HOST: 'h', NEON_DB: 'd', NEON_USER: 'u', NEON_PASS: 'p' };
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { [F.sheet]: [new Array(F.width).fill('h')].concat(opts.rows || F.rows) } });
+  const cap = { statements: [], commits: 0, rollbacks: 0, closes: 0, perRow: F.perRow };
+  h.ctx.getNeonConn_backfill = function () { return opts.conn ? opts.conn(cap) : fillConn(cap, opts.counts); };
+  const realCap = h.ctx.NEON_INLINE_STMT_CHARS_;
+  if (opts.bound) h.ctx.NEON_INLINE_STMT_CHARS_ = 10;
+  try { cap.log = withLog(function () { h.call(F.fn); }); } finally { h.ctx.NEON_INLINE_STMT_CHARS_ = realCap; }
+  return cap;
+}
+
+FILLS.forEach(function (F) {
+  test('CTL-2: ' + F.fn + ' writes inline, equals the bound statement value for value, and never overwrites', function () {
+    const inline = runFill(F);
+    assert.equal(inline.statements.length, 1, 'one packed statement');
+    assert.ok(inline.statements[0].inline, 'was: every value bound');
+    const bound = runFill(F, { bound: true });
+    assert.equal(bound.statements.length, F.good);
+    assert.ok(bound.statements.every(function (s) { return !s.inline; }));
+    inline.statements.concat(bound.statements).forEach(function (s) {
+      assert.ok(s.sql.endsWith(' ON CONFLICT ON CONSTRAINT ' + F.constraint + ' DO NOTHING'), s.sql.slice(-80));
+      assert.doesNotMatch(s.sql, /DO UPDATE/, 'a fill must leave a stored row alone, the oversize fallback included');
+    });
+    const norm = function (list) { return [].concat.apply([], list.map(function (s) { return s.binds; })).map(function (v) { return v == null ? null : String(v); }); };
+    assert.equal(norm(inline.statements).length, F.good * F.perRow);
+    assert.deepEqual(norm(inline.statements), norm(bound.statements));
+    if (F.perRow === 12) assert.equal(norm(inline.statements)[10], '0.0526', 'R8-B1: the rate is stored as a fraction');
+  });
+
+  test('CTL-2: ' + F.fn + ' still counts only the rows actually inserted, and keeps its pointer on a failure', function () {
+    assert.match(runFill(F, { counts: [1] }).log, new RegExp('\\(' + F.good + ' attempted, 1 newly inserted\\)'));
+    assert.match(runFill(F, { counts: [-1] }).log, new RegExp(F.good + ' newly inserted'), 'no count from the driver: the batch size, as before');
+    assert.match(runFill(F, { bound: true, counts: [1, 0, 0] }).log, /, 1 newly inserted/, 'the fallback is counted too');
+    let cap;
+    assert.throws(function () {
+      runFill(F, { conn: function (c) { cap = c; const k = fillConn(c); k.createStatement = function () { return { execute: function () { throw new Error('boom'); }, close: function () {} }; }; return k; } });
+    }, /boom/);
+    assert.equal(cap.rollbacks, 1);
+    assert.equal(JSON.parse(h.state.props[F.pointer]).index, 0);
+  });
+});
+
+test('CTL-2: the fill refuses a fallback statement whose ending it does not recognise', function () {
+  const cap = { statements: [], perRow: 12 };
+  assert.throws(function () {
+    h.fn('nbInsertFillOnly_')(fillConn(cap), 'H ', ' DO UPDATE', ' DO NOTHING', [{}], function () { return 'x'.repeat(40000); },
+      function (c) { c.prepareStatement('H (?) DO UPDATE SET a = 1'); });
+  }, /refusing, it could overwrite/);
+  assert.equal(cap.statements.length, 0);
 });

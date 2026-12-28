@@ -378,7 +378,10 @@ tests/
                               this batch),
                               cache-warm-budget (the
                               O-4 whole-run budget), neon-backfill-resume
-                              (T-8 fingerprinted resume pointers; BU-1 the
+                              (T-8 fingerprinted resume pointers, tied to
+                              the date window since CTL-3; CTL-2: the
+                              fill-only backfills inline == bound and never
+                              DO UPDATE; BU-1 the
                               DQE_UPSERT_UNTIL ceiling, the refusal when it
                               precedes the floor; BU-2 the inline write ==
                               the bound fallback value for value, 200-row
@@ -537,7 +540,7 @@ tests/
                               inbound-export (the "Inbound Calls" tab's
                               cols 16-17 + coercion guards feeding that
                               fallback, and FO-2's First Agent / First Ring
-                              Sec at 23-24, the ring read via to_jsonb; OFB-1: a failed run still sorts, an out-of-order tab is re-sorted before the connect, per-date PENDING progress, on both tabs; OFB-5: empty columns right of the headers are dropped, a used one kept), freshness-weekend (the OPS-7
+                              Sec at 23-24, the ring read via to_jsonb; OFB-1: a failed run still sorts, an out-of-order tab is re-sorted before the connect, per-date PENDING progress, on both tabs; OFB-5: empty columns right of the headers are dropped, a used one kept; CTL-1: a window is read a week at a time, oldest first, halved after a timeout, and a stopped run resumes; CTL-6: a failed table check is a failure, not "no table"), freshness-weekend (the OPS-7
                               weekend/holiday staleness credit the header
                               pill and Overview banner never had)
                               (index↔file sync + the size/bullet ratchets),
@@ -712,7 +715,8 @@ tests/
                               sender, in-flight sharing, async replay, no held
                               failure, cleared by Refresh),
                               dashboard-cdr-helpers + dashboard-cdr-core
-                              (generateCustomReportCore_ end-to-end via a
+                              (CTL-4: a stale CRB_DIAG_COL never stops the
+                              report; generateCustomReportCore_ end-to-end via a
                               LOCAL recording fake — deliberately not a
                               loosening of the shared strict harness; caught
                               the T-7 panel-clear clipping bug),
@@ -928,7 +932,8 @@ tests/
                               window, and a typo'd hour property that must
                               NARROW to the default rather than widen to
                               24/7; plus the NEO-3 skipReadHealth contract),
-                              queue-overlap-audit (the read-only diagnostic
+                              queue-overlap-audit (CTL-7: the roster block ends
+                              at the first blank header; the read-only diagnostic
                               behind "does one CALL get counted by two
                               queues?": cross-queue overlap detection, the
                               REP-4 N/A-parent guard, the Dept Config parent

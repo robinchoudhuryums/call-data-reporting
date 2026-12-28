@@ -42,6 +42,8 @@ function makeRecordingSheet_(opts) {
   };
   function makeRange(r0, c0, nr, nc) {
     nr = nr || 1; nc = nc || 1;
+    // CTL-4: a range past the last column throws, as the real sheet does.
+    if (typeof c0 === 'number' && c0 + nc - 1 > sheet._maxCols) throw new Error('getRange past getMaxColumns: col ' + c0 + ' + ' + nc + ' > ' + sheet._maxCols);
     const real = {
       getValues: function () {
         const out = [];
@@ -453,4 +455,41 @@ test('core: diagnostics panel summary counts reconcile with the parsed lists', f
   assert.equal(r.dash.get(4, col), 'OB Ext Answered');
   assert.equal(r.dash.get(4, col + 1), 2, 'unique answered contacts: Cust A, Cust B');
   assert.equal(r.dash.get(4, col + 2), 5, 'total = 3 + 1 + 1 ((N) multipliers)');
+});
+
+// ── CTL-4 (cycle 262, scan F21): CRB_DIAG_COL is a memo, not an instruction ─
+test('CTL-4: a remembered panel column the sheet no longer has, or nobody could have written, never stops the report', function () {
+  const f = standardRows_();
+  const go = function (prev, maxCols) {
+    return runCore_(f.rows, f.durDisplays, {
+      dept: 'Sales', start: D(2026, 6, 1), end: D(2026, 6, 30), cats: { OB_EXT: true }, prevDiagCol: prev,
+      preSeed: maxCols ? function (dash) { dash._maxCols = maxCols; } : null,
+    });
+  };
+  const good = go(null);
+  const header = function (r) { return r.dash.getRange(HEADER_ROW, 1, 1, 9).getValues()[0]; };
+  [900, 'abc', '12abc', '-3', '0', '99999999'].forEach(function (v) {
+    const r = go(v);
+    assert.deepEqual(header(r), header(good), 'CRB_DIAG_COL=' + v);
+    assert.ok(Number(h.state.props.CRB_DIAG_COL) >= 12 && Number(h.state.props.CRB_DIAG_COL) < 100, 'and it is rewritten: ' + h.state.props.CRB_DIAG_COL);
+  });
+  // Left of the panel's minimum column are the inputs: never cleared.
+  const r2 = go('2');
+  assert.equal(r2.dash.get(2, 2), 'Sales');
+});
+
+// ── CTL-5 (scan F36): the text says where things are ────────────────────────
+test('CTL-5: no text sends anyone to column L or to a menu that is gone', function () {
+  const fs = require('fs'), path = require('path');
+  const dir = path.join(__dirname, '..', '..', 'apps-script', 'cdr-report');
+  const src = fs.readFileSync(path.join(dir, 'dashboardCDR.js'), 'utf8');
+  const menu = fs.readFileSync(path.join(dir, 'CDR Tools menu.js'), 'utf8');
+  const code = src.split('\n').filter(function (l) { return !/^const DIAG_COL/.test(l); }).join('\n');
+  assert.doesNotMatch(code, /column L\b/);
+  assert.doesNotMatch(src + menu, /Admin Tools|Run Dashboard Report|transferDailyReportsData|measureCalculationSpeed/);
+  const alerts = [];
+  h.ctx.SpreadsheetApp.getUi = function () { return { alert: function (m) { alerts.push(m); } }; };
+  h.call('runDiagnosticsOnly');
+  const named = /Custom Report → (Update Dashboard \(Run Report\))/.exec(alerts[0]);
+  assert.ok(named && menu.indexOf("'" + named[1] + "'") !== -1, 'the item it names is on the menu');
 });

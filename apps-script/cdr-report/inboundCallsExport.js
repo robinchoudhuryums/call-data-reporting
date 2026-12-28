@@ -19,6 +19,8 @@
 //     first IC_EXPORT_MAX_CHANGED_DATES_ always, then as many as the run's
 //     time budget allows (XDR-1); the rest wait in INBOUND_EXPORT_PENDING.
 //   - With an explicit range: refreshes exactly that [from, to] window.
+//   Either window is read a week at a time, oldest first (CTL-1), so its
+//   length no longer decides whether the read beats the 30 s statement limit.
 //   Both paths APPEND the fresh Neon rows and only then remove the sheet's
 //   older rows for the dates the fetch returned (TOOL-3: a failed append --
 //   e.g. at the cell cap -- now leaves the previous copy in place), so
@@ -256,6 +258,58 @@ function ic_fetchRows_(conn, startIso, endIso) {
   return JSON.parse(json || '[]');
 }
 
+// CTL-1 (cycle 262 Batch 7, scan F13): a window is read a WEEK at a time. One
+// json_agg over the whole window had to finish inside the 30 s statement limit
+// (NTQ-2), so a run after a long gap, or a one-shot history re-export (Operator
+// State #49 / #50 / #72), was cancelled -- and asked for the same window again
+// next time. A daily run is still one statement. Shared with the outbound twin.
+var EXPORT_PIECE_DAYS_ = 7;
+
+/** PURE. True for a statement the 30 s limit stopped (the dashboard's neonReadFailKind_ rule). */
+function exportIsTimeout_(e) {
+  return /cancell?ing statement|statement timeout|timed? ?out|57014/i.test(String((e && e.message) || e || ''));
+}
+
+/** PURE. ISO date + n days (noon UTC, so no DST edge). Refuses anything but a real YYYY-MM-DD. */
+function exportAddDays_(iso, n) {
+  var t = /^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? Date.parse(iso + 'T12:00:00Z') : NaN;
+  if (isNaN(t)) throw new Error('Export dates must be YYYY-MM-DD, got "' + iso + '".');
+  return new Date(t + n * 86400000).toISOString().slice(0, 10);
+}
+
+/**
+ * Reads [startIso, endIso] piece by piece and hands each piece's rows to
+ * `write` before the next is read. OLDEST first on purpose: the no-argument
+ * window starts at the newest date on the tab, so a run that stops part-way
+ * resumes after what it wrote, with no gap behind it. A piece the limit
+ * stopped is retried at half its length, and the shorter length is kept; a
+ * single day that still times out, or any other error, is thrown.
+ */
+function exportReadInPieces_(label, startIso, endIso, fetch, write) {
+  var days = EXPORT_PIECE_DAYS_, from = startIso;
+  while (from <= endIso) {
+    var to = exportAddDays_(from, days - 1);
+    if (to > endIso) to = endIso;
+    var rows;
+    try {
+      rows = fetch(from, to);
+    } catch (e) {
+      if (exportIsTimeout_(e) && from < to) {
+        var span = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+        days = Math.floor(span / 2);
+        Logger.log('%s: reading %s..%s hit the statement time limit -- trying %s day(s) at a time.', label, from, to, days);
+        continue;
+      }
+      if (from > startIso) Logger.log('%s: stopped at %s -- %s..%s is done; continue from %s.',
+        label, from, startIso, exportAddDays_(from, -1), from);
+      throw e;
+    }
+    if (rows.length) write(rows, from, to);
+    if (from > startIso || to < endIso) Logger.log('%s: %s..%s done (%s row(s)).', label, from, to, rows.length);
+    from = exportAddDays_(to, 1);
+  }
+}
+
 /**
  * Appends one window's fresh rows, THEN removes the older copy of the dates
  * the fetch returned (R8-E3 per-date replace). TOOL-3: the old order (delete,
@@ -383,6 +437,8 @@ function exportInboundCalls(fromIso, toIso) {
   // (a later import, or a force re-import that DO-UPDATE'd the date)
   // would otherwise be skipped forever.
   var endIso = toIso || ic_isoToday_();
+  exportAddDays_(endIso, 0);   // CTL-1: refuse a malformed date (string order below assumes ISO)
+  if (endIso > ic_isoToday_()) endIso = ic_isoToday_();   // no calls after today, so no pieces either
   var startIso;
   if (fromIso) {
     startIso = fromIso;
@@ -402,6 +458,7 @@ function exportInboundCalls(fromIso, toIso) {
   } else {
     startIso = ic_isoDaysAgo_(INBOUND_EXPORT_SEED_DAYS);
   }
+  exportAddDays_(startIso, 0);
   if (startIso > endIso) {
     Logger.log('exportInboundCalls: nothing to refresh (start %s > end %s).', startIso, endIso);
     return { written: 0, replaced: 0 };
@@ -425,14 +482,16 @@ function exportInboundCalls(fromIso, toIso) {
   var written = 0, replaced = 0, changedDone = [], changedLater = [];
   var appended = false, runErr = null, result = null;
   try {
-    var rows = ic_fetchRows_(conn, startIso, endIso);
-    if (rows.length) {
-      // Only AFTER a non-empty fetch: an unexpectedly empty Neon result must
+    exportReadInPieces_('exportInboundCalls', startIso, endIso, function (a, b) {
+      return ic_fetchRows_(conn, a, b);
+    }, function (rows, a, b) {
+      // Only for a non-empty piece: an unexpectedly empty Neon result must
       // never blank the fallback copy (dates Neon no longer has keep theirs).
       appended = true;
-      var r0 = ic_writeWindow_(sheet, rows, startIso, endIso);
+      var r0 = ic_writeWindow_(sheet, rows, a, b);
       written += r0.written; replaced += r0.replaced;
-    } else {
+    });
+    if (!appended) {
       Logger.log('exportInboundCalls: no inbound_calls rows for %s..%s — window left untouched.', startIso, endIso);
     }
     if (!fromIso) {

@@ -83,7 +83,5 @@ function onOpen() {
     .addSeparator()
     .addSubMenu(cellsSubMenu)
     .addSubMenu(diagSubMenu)
-    //.addItem('Run Historical Transfer', 'transferDailyReportsData')
-    //.addItem('Benchmark Calc Speed', 'measureCalculationSpeed')
     .addToUi();
 }
