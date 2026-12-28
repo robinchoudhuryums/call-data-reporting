@@ -30,7 +30,7 @@ Open the entry before you rely on it — a summary cannot carry the exceptions.
 drift apart, and caps this file's size.
 
 - [`docs/invariants.md`](docs/invariants.md) — the **Invariant Library** in full
-  (`INV-01`…`INV-75`). Indexed under Cycle Workflow Config → Invariant Library.
+  (`INV-01`…`INV-76`). Indexed under Cycle Workflow Config → Invariant Library.
   This is what the INVARIANT CHECK step reads.
 - [`docs/operator-state.md`](docs/operator-state.md) — the **Operator State
   Checklist** in full (Script Properties, triggers, sheets, migrations).
@@ -450,8 +450,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   which floaters are recognized while every existing test stays green. So each
   concern takes its own read: `deptQueueExtsFromSheet_` (whole sheet, cols
   C..D since CLN-1) plus the full-width span. Pinned by `dqe-span-readers.test.js`.
-  R42 folded `sheetFetchDqeRows_`'s own copy in too, so there is now exactly
-  ONE span implementation and a bug in it fails pins in BOTH suites.
+  There is exactly ONE span implementation (R42).
 - **A span bounds a dated read's WIDTH; only a per-execution MEMO bounds the
   COUNT (R40/R44).** Both DAL primitives -- `sheetFetchDqeRows_` and, since
   D-4 (Batch 6), `neonFetchDqeRows_` -- are DEPT-INDEPENDENT, so every dept
@@ -715,8 +714,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `INBOUND_WORK_WINDOW_PST.earlyStart` (Config.gs, PC-9); all are pinned, and the drill's is pinned BEHAVIOURALLY
   (`dqe-drilldown-parity.test.js`) because a constant the drill never consults
   buys nothing. **`qcdDqeDiagnostic.js` is the FIFTH mirror and takes the
-  floor from `dqeWindowStartForQueue_` itself** -- it shipped flat and read
-  INCONCLUSIVE the day after R49 deployed; cross-file-pins now fails on a bare
+  floor from `dqeWindowStartForQueue_` itself**; cross-file-pins fails on a bare
   `DQE_WINDOW_START` floor there, and `qcd-dqe-diagnostic.test.js` drives the
   REAL build against the mirror (source pins on copied text cannot see a rule
   the build GAINED). **`queueSplitSample.js` is the SIXTH** (P-5): same
@@ -1434,11 +1432,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `curl -s <URL> | openssl dgst -sha384 -binary | openssl base64 -A`.
   A mismatched hash blocks the script from loading entirely.
   **EXCEPTION (intentional):** the `chartjs-plugin-datalabels` tag
-  currently has **NO** `integrity` -- its prior bare-package-URL +
-  hash combo was failing the SRI check, so the browser silently
-  blocked the plugin and data labels didn't work on ANY chart. It's
-  now pinned to the explicit `/dist/chartjs-plugin-datalabels.min.js`
-  with SRI omitted (Option A). To restore SRI, recompute the hash for
+  currently has **NO** `integrity` (a failing hash silently blocked
+  the plugin on every chart); it is pinned to the explicit
+  `/dist/chartjs-plugin-datalabels.min.js` instead. To restore SRI, recompute the hash for
   that exact file and add `integrity` + `crossorigin` back.
 - **`TARGET_SS_ID` in CDR Import is read from Script Properties**,
   not hardcoded. `getTargetSsId_()` reads it on every call and
@@ -2184,6 +2180,7 @@ INV-72 | A REMOVED escalation copy is read-only to every per-copy write verb; th
 INV-73 | A linked escalation group holds at most ONE copy per department, enforced by the link / move verbs AND a partial unique index (which also covers removed rows) | Subsystem: Department Dashboard
 INV-74 | A linked group's thread is readable only through a copy the viewer can access -- live and in the offline snapshot | Subsystem: Department Dashboard
 INV-75 | ALL-manager dept email is opt-in; the admin copy is a separate [Copy] message, never a BCC | Subsystem: Department Dashboard + CDR Reporting Tools
+INV-76 | The `Run Ledger` tab: written only by `runLedger.js` (identical in both pipeline projects), read only by Health; counts and dates, never a number, call id or hash | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
 
 ### Policy Configuration
 Policy threshold: 6/10

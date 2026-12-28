@@ -46,7 +46,7 @@ If you're new to this codebase or chasing a bug, start with the docs:
 `CLAUDE.md` holds the rules you must follow when changing code. Six of its
 reference sections live in their own files (it got too big to read); **each is
 still LIVE TRUTH, and CLAUDE.md carries a one-line index for each entry** —
-[`docs/invariants.md`](docs/invariants.md) (`INV-01`…`INV-75`),
+[`docs/invariants.md`](docs/invariants.md) (`INV-01`…`INV-76`),
 [`docs/operator-state.md`](docs/operator-state.md) (the numbered operator
 checklist), [`docs/regression-scenarios.md`](docs/regression-scenarios.md)
 (`S1`…`S80`),
@@ -751,6 +751,8 @@ anything; Operator State #105 describes every column, #56 the re-import
 itself. **CDR Tools -> Finish what is owed…** then does what it can of that
 list by itself -- an open bulk run, its archive, the Neon copy, the mirror
 queue, the dates it can make whole -- and emails what is left for you (#106).
+Which one-time repairs were run, and how each ended, is in the `Run Ledger`
+tab of the same workbook, also read by the Health page (#107).
 
 **Extending history backwards (older pre-pipeline data).** The trend
 charts only reach as far back as `DQE Historical Data` does. To extend

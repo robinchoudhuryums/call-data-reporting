@@ -9,7 +9,7 @@ The project keeps two surfaces:
   Config. If a rule governs how you write code today, it lives in CLAUDE.md — or
   in one of the six reference files split OUT of it (F8 and its successors),
   each of which CLAUDE.md still indexes: `docs/invariants.md` (the Invariant
-  Library, `INV-01`…`INV-75`), `docs/operator-state.md` (the numbered Operator
+  Library, `INV-01`…`INV-76`), `docs/operator-state.md` (the numbered Operator
   State items), `docs/regression-scenarios.md` (`S1`…`S74`),
   `docs/client-ui-conventions.md` (the client/presentation-layer conventions),
   `docs/neon-layer.md` (the Neon mirror + read-back layer) and
@@ -42,7 +42,7 @@ rule; leave the history entry as-is (it's an archive).
 
 | Family | Meaning | Where the live rule lives |
 |---|---|---|
-| `INV-01`…`INV-75` | **Current invariants.** Not history — the live contract. | `docs/invariants.md` (CLAUDE.md → Cycle Workflow Config → Invariant Library holds the index) |
+| `INV-01`…`INV-76` | **Current invariants.** Not history — the live contract. | `docs/invariants.md` (CLAUDE.md → Cycle Workflow Config → Invariant Library holds the index) |
 | `F-2`…`F-56` (**dashed**) | Dashboard bug fixes / hardening from cycle + audit passes | CLAUDE.md Common Gotchas / INV-## |
 | `F1`,`F2`,`F4`… (**bare, no dash**) | The Neon read-back / feature-flag / router family. **A DIFFERENT family from `F-2`, `F-4`** — see the collision note below | CLAUDE.md F1 gotcha / Operator State #19 |
 | `F1`…`F13` (**Round 13**, 2026-07-27) | Broad-scan finding numbers. **A THIRD `F`-shaped family** — `F1` here is the inbound queue-recognition fix, NOT the Neon read-back flag; `F2` here is the zero-record cleanup, NOT the dup-guard self-heal | the Round-13 section below |
@@ -1636,3 +1636,4 @@ Reported from a screenshot of the Power combined view: two agents rendered as
 | `RDX-2` | Cycle 262 Batch 9 (scan F27). Help, S37 and `client-ui-conventions.md` still told people to choose a comparison in Insights; CA-2 had removed the choice. | Insights: always the preceding same-workday window (INV-28). Individual Report: its own choice. |
 | `RDX-3` | Cycle 262 Batch 9 (scan F28). README and the roadmap were behind the code; two cdr-import comments and #56 said split dates' per-call data is never written to Neon, while the bulk run's Neon copy (BM-1) writes it. | The notes say which path writes and which does not; the owner ruled on 2026-12-28 that the bulk run's copy keeps writing split dates (FO-262-58), replacing SPL-1's option (a) for that copy; the prune still writes none. |
 | `RDX-4` | Cycle 262 Batch 9 (scan F54). The Drive CSV importer was "pending Drive auth" in one file and usable from the editor in others. | Its status is stated once, in Operator State #35; everything else points there. |
+| `RDX-5` | /sync-docs after cycle 262: backstory moved out of CLAUDE.md. (a) `qcdDqeDiagnostic.js` shipped with a flat work-window floor and read INCONCLUSIVE the day after R49 deployed. (b) The datalabels plugin tag carried a bare package URL with a hash that failed the SRI check, so the browser blocked the plugin and no chart had data labels. S38 also still said a manager can open the Inbound report. | The rules stay in CLAUDE.md (work-window floor; CDN scripts). S38 now says Inbound is admin-only. |

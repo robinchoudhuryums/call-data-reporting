@@ -2378,7 +2378,10 @@ When something looks wrong, before assuming a code bug, check:
     column and the insurance block; nothing reads column U or any hyperlink on
     the sheet. (Verified across all four projects 2026-09-03 when `Sales MWC`
     took column U -- see docs/known-issues.md "Sales MWC".)
-56. **Reprocessing historical dates.** (To see WHICH dates are owed something, and what to run for each, read the `History Status` tab first -- #105.) **Start with CDR Tools -> Make a date
+56. **Reprocessing historical dates.** (To see WHICH dates are owed something, and what to run for each, read the `History Status` tab first -- #105.
+    To have the chain below run by itself for everything owed, use CDR Tools ->
+    Finish what is owed… -- #106; this item is what it does, and what is left
+    for a person.) **Start with CDR Tools -> Make a date
     whole… (G1, 2026-10-15)** when a date is MISSING something rather than
     WRONG: it reads a per-date ledger (the Call_Legs tab, the date's rows in
     the six history sheets, its row count in the six Neon tables), runs only
@@ -3883,7 +3886,8 @@ When something looks wrong, before assuming a code bug, check:
       pair; journey entries are rewritten in place by name, NEVER a
       `kind:'queue'` entry. Idempotent, so a run that stops at the
       `IC_BACKFILL_TIME_LIMIT_MS` budget (#70; `stoppedAtBudget: true` in the
-      log) is simply re-run.
+      log) is simply re-run. Each apply run is recorded in the `Run Ledger`
+      (#107), so Health can say how the last one ended.
     - **Re-run after** adding an `Agent Alias Overrides` row or fixing a
       roster spelling: capture only applies the rule going forward. The
       `Inbound Calls` / `Outbound Calls` export tabs pick up the rewritten
@@ -3912,7 +3916,7 @@ When something looks wrong, before assuming a code bug, check:
       #59), sets col L to 1 on those rows only, and upserts every in-scope
       row's `qcd_history.violations` in Neon. If it reports Neon unreachable,
       run it again later: it is idempotent, and a re-run re-mirrors without
-      rewriting the sheet.
+      rewriting the sheet. Each apply run is recorded in the `Run Ledger` (#107).
     - Cached reports pick up the change within 6 h (the freshness anchor), or
       at once after a cache bust. If the switch to 4% actually happened
       mid-August, change `QCD_VIOL_GTE_FROM_ISO_` before running -- rows
@@ -4719,6 +4723,7 @@ When something looks wrong, before assuming a code bug, check:
     (`dcNeonDirectOwed_`): the pending catch-up rebuilds it from the tab, the
     retention prune keeps the tab, and Make a date whole counts it -- so a
     Direct write that missed Neon is retried before day 15, not lost.
+    Each `rebuildDirectCallHeldDates()` run is recorded in the `Run Ledger` (#107).
 
 91. **`diagnoseDirectDialIn(dateIso)` / `diagnoseDirectDialInAllDates()` --
     did an outside caller dial the agent's OWN number? (DID-0, cdr-import,
@@ -5334,7 +5339,7 @@ When something looks wrong, before assuming a code bug, check:
     #56, restores a real line). Every applying run records itself in the
     cdr-import properties `DIALIN_REPAIR_LAST` / `DIALIN_REPAIR_LAST_RESULT`
     (`OK:` / `PARTIAL:` / `FAILED:`, counts only; `listCdrImportScriptProperties()`
-    shows them). **Not cleared by any of this:** Neon backups taken before the
+    shows them) and in the `Run Ledger` (#107), which Health reads. **Not cleared by any of this:** Neon backups taken before the
     repair (#28) and the `Inbound Calls` export tab until its next export.
     **The placer's outbound call (CNH-3):** such a call used to be dropped
     from Outbound and from the placer's Direct figures, because its hand-over
