@@ -20,6 +20,7 @@
  *   runs it as two shards (`admin`, `manager`) side by side -- each pass of the
  *   role loop boots its own pages and shares nothing with the other role.
  */
+require('./clock.js');   // STH-7: isoDaysAgo counts from the page's day
 const path = require('path');
 const { chromium } = require('playwright');
 const { launchOptions } = require('./chromium-path');
@@ -1593,7 +1594,7 @@ const ROLES = ROLE_ARG ? [ROLE_ARG] : ALL_ROLES;
       const clamp = await page.evaluate(async () => {
         const t = document.getElementById('to-date');
         const latest = t.value;                       // default == latest data
-        t.value = '2026-12-31';
+        t.value = (Number(latest.slice(0, 4)) + 1) + '-12-31';
         t.dispatchEvent(new Event('change', { bubbles: true }));
         await new Promise((r) => setTimeout(r, 1200));
         const note = document.getElementById('dept-clamp-note');

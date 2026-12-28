@@ -1,5 +1,6 @@
 'use strict';
 /** Phase-3 payload generator: Escalations (fake JDBC) + admin modal inits. */
+require('./clock.js');   // STH-7: pins today -- before loadGas
 const fs = require('fs');
 const path = require('path');
 const REPO = require('path').resolve(__dirname, '../..');

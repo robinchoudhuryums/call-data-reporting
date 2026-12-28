@@ -8,6 +8,7 @@
  *
  * Run: node build-agent.js   (then: node drive-agent.js)
  */
+const { withClock } = require('./clock.js');   // STH-7: pins today, here and in the page -- before loadGas
 const fs = require('fs');
 const path = require('path');
 const { loadGas } = require('../../tests/harness/loadGas');
@@ -83,7 +84,7 @@ const historyPayload = h.call('getAgentHistory', {});
 
 // ── 2. Assemble the page ──────────────────────────────────────────────────
 const read = (f) => fs.readFileSync(path.join(DASH, f), 'utf8');
-let html = read('agent.html');
+let html = withClock(read('agent.html'));
 html = html.replace("<?!= include_('styles') ?>", read('styles.html'));
 html = html.replace("<?!= include_('agentApp') ?>", read('agentApp.html'));
 html = html.replace('<?!= userJson ?>', JSON.stringify({

@@ -22,6 +22,16 @@ shrinking it. Raise the minimum in the commit that adds checks. It SKIPS
 cleanly with a message when playwright isn't installed, so it's safe in any
 environment. This is what `.github/workflows/ci.yml`'s `ui-harness` job runs.
 
+**The gate runs on a PINNED day (STH-7), never the real one.** `clock.js` moves
+`Date` to `HARNESS_TODAY` (2026-10-21) in the generators, the builders, any
+driver that reads the clock, and -- first in `<head>` -- every built page; the
+time of day stays real. On the real clock the gate went red each January, when
+the year to date is a day or two long. So a rule that depends on the DATE (a
+month end, a clock change, New Year) needs a unit test: this gate sees one day.
+To look at another: `UI_HARNESS_TODAY=2027-01-04 npm run ci:ui`; early in a year
+the year-to-date checks fail by nature. A new file that reads the clock must
+`require('./clock.js')` first, before `loadGas` (`deploy-tooling.test.js`).
+
 **playwright is the only dependency** — the Chart.js / datalabels /
 html2canvas-pro bundles are COMMITTED under `vendor/` and copied into the built
 site by `build-harness.js`. `tests/unit/ui-harness-vendor.test.js` pins their

@@ -5,6 +5,7 @@
  * CDN libs pointed at local copies, and a google.script.run stub that serves
  * the generated payloads. Output: ./site/index.html (+ vendor/ + payloads/).
  */
+const { withClock } = require('./clock.js');   // STH-7: pins today, here and in the page
 const fs = require('fs');
 const path = require('path');
 
@@ -36,7 +37,7 @@ const role = process.argv[2] || 'admin';   // admin | manager
 const variant = process.argv[3] || '';
 if (variant && variant !== 'paused' && variant !== 'brief') { console.error('unknown variant: ' + variant); process.exit(1); }
 
-let html = fs.readFileSync(path.join(REPO, 'dashboard.html'), 'utf8');
+let html = withClock(fs.readFileSync(path.join(REPO, 'dashboard.html'), 'utf8'));
 
 // #4 (Round-16): script.html is now an ASSEMBLER -- its body is a list of
 // nested `include_('script-N-...')` scriptlets resolved server-side by the

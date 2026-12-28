@@ -425,6 +425,51 @@ test('STH-3: every STAGES entry declares a minimum, ci.mjs judges by it, and no 
   });
 });
 
+// STH-7 (FO-262-56): the rendered-UI gate runs on a PINNED day. On the real
+// clock it went red on 1 January, when the year to date is a day long.
+test('STH-7: every harness file that reads the clock reads the pinned one, and both builders put it first in the page', function () {
+  const dir = path.join(ROOT, 'tools', 'ui-harness');
+  // ci.mjs reads the clock only to time each stage.
+  const files = fs.readdirSync(dir).filter(function (f) { return /\.js$/.test(f) && f !== 'clock.js'; });
+  const readers = files.filter(function (f) { return /new Date\(\)|Date\.now\(\)/.test(read('tools/ui-harness/' + f)); });
+  assert.ok(readers.length >= 3, 'found ' + readers.join(', '));
+  // The generators and builders run the server code, which reads the clock itself.
+  const need = readers.concat(files.filter(function (f) { return /^(gen|build)-/.test(f); }));
+  need.forEach(function (f) {
+    const src = read('tools/ui-harness/' + f);
+    const at = src.indexOf("require('./clock.js')");
+    assert.ok(at > 0, f + " must require('./clock.js') -- on the real day the gate depends on when it runs");
+    const gas = src.search(/loadGas'?\)/);
+    assert.ok(gas < 0 || at < gas, f + ' must require the clock BEFORE loadGas, which hands Date to the server code');
+  });
+  assert.match(read('tools/ui-harness/build-harness.js'), /let html = withClock\(/);
+  assert.match(read('tools/ui-harness/build-agent.js'), /let html = withClock\(/);
+});
+
+test('STH-7: the clock gives the pinned day in Node and in the page, keeps the time running, and leaves dated values alone', function () {
+  const probe = 'const day = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].join("-");'
+    + 'const t0 = Date.now(); const s = JSON.stringify({ now: day(new Date()), stamp: day(new Date(Date.now())),'
+    + ' fixed: day(new Date(2020, 1, 29)), iso: new Date("2020-02-29T12:00:00Z").toISOString(), utc: Date.UTC(2020, 0, 1),'
+    + ' inst: new Date() instanceof Date, call: typeof Date(), runs: Date.now() >= t0 && new Date(t0).getTime() === t0 });';
+  const env = function (d) { const e = Object.assign({}, process.env); if (d) e.UI_HARNESS_TODAY = d; else delete e.UI_HARNESS_TODAY; return e; };
+  const clock = JSON.stringify(path.join(ROOT, 'tools', 'ui-harness', 'clock.js'));
+  const run = function (d, code) { return spawnSync(process.execPath, ['-e', code], { env: env(d), encoding: 'utf8' }); };
+  const want = function (day) {
+    return { now: day, stamp: day, fixed: '2020-2-29', iso: '2020-02-29T12:00:00.000Z', utc: 1577836800000, inst: true, call: 'string', runs: true };
+  };
+  const pinned = /'(\d{4})-(\d{2})-(\d{2})'/.exec(read('tools/ui-harness/clock.js')).slice(1).map(Number).join('-');
+  [[null, pinned], ['2027-01-04', '2027-1-4'], ['2028-02-29', '2028-2-29']].forEach(function (c) {
+    const node = run(c[0], 'require(' + clock + '); delete require.cache[' + clock + ']; require(' + clock + ');' + probe + 'console.log(s)');
+    assert.deepEqual(JSON.parse(node.stdout), want(c[1]), 'node, loaded twice: ' + node.stderr);
+    // The page: a fresh realm whose own clock is the real one.
+    const page = run(c[0], 'const m = require(' + clock + '); const h = m.withClock("<head><title>x</title></head>");'
+      + 'if (!/^<head>\\s*<script>/.test(h)) throw new Error("the clock is not first in <head>");'
+      + 'console.log(require("vm").runInNewContext(h.match(/<script>([\\s\\S]*?)<\\/script>/)[1] + ";" + ' + JSON.stringify(probe + 's') + '))');
+    assert.deepEqual(JSON.parse(page.stdout), want(c[1]), 'page: ' + page.stderr);
+  });
+  assert.notEqual(run('January', 'require(' + clock + ')').status, 0, 'a malformed day is refused');
+});
+
 // STH-4 (broad-scan 262, F32).
 test('STH-4: the orphan check calls an empty pull SKIPPED, never clean', { skip: process.platform === 'win32' }, function () {
   const script = path.join(ROOT, 'scripts', 'check-remote-orphans.mjs');

@@ -28,6 +28,7 @@
  *
  * Run: node drive-admin.js   (after gen-payloads + gen-phase3 + build-harness)
  */
+require('./clock.js');   // STH-7: the pinned day, as in the page
 const path = require('path');
 const { chromium } = require('playwright');
 const { launchOptions } = require('./chromium-path');

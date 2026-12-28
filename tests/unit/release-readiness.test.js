@@ -91,6 +91,9 @@ test('ST4 callback numbers: every term of #95 is checked, and the switch on befo
 
 test('ST4 wiring: the section reads the recorded verdicts, the trigger map and the log sheet, and never runs a probe', function () {
   const added = [];
+  // healthReleaseRows_ reads the REAL clock, so these ages count from it: from
+  // NOW the check went "too old" 30 days later (STH-7).
+  const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
   h.state.props = {
     NEON_HOST: 'h', OUTBOUND_VETTING_LAST: daysAgo(1), OUTBOUND_VETTING_LAST_RESULT: 'ok parity 9',
     CALLBACK_PROBE_LAST: daysAgo(1), CALLBACK_PROBE_LAST_RESULT: 'GOOD', CDR_IMPORT_SS_ID: 'x', HMAC_SECRET: 's',

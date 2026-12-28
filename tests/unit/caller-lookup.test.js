@@ -421,12 +421,14 @@ test('G4: the lookup names the journey horizon when its window reaches before it
     dash.state.props.NEON_RETENTION_ENABLED = 'true';   // default 90-day journeys
     const held = dash.call('neonJourneyHeldFromIso_', null);
     assert.match(held, /^\d{4}-\d{2}-\d{2}$/);
-    const before = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '2145550123', from: '2026-01-01', to: held })));
+    // Counted back from the horizon: a fixed date passes the lookup's range cap one day (STH-7).
+    const early = new Date(Date.parse(held + 'T12:00:00Z') - 60 * 86400000).toISOString().slice(0, 10);
+    const before = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '2145550123', from: early, to: held })));
     assert.equal(before.meta.journeyHeldFrom, held);
     const inside = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '2145550123', from: held, to: held })));
     assert.equal(inside.meta.journeyHeldFrom, undefined, 'a window inside the horizon says nothing');
     delete dash.state.props.NEON_RETENTION_ENABLED;   // no prune armed or run: nothing was cleared
-    const unarmed = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '2145550123', from: '2026-01-01', to: held })));
+    const unarmed = JSON.parse(JSON.stringify(dash.call('getCallerLookup', { phone: '2145550123', from: early, to: held })));
     assert.equal(unarmed.meta.journeyHeldFrom, undefined);
   } finally { delete dash.ctx.getDashboardNeonConn_; delete dash.state.props.NEON_RETENTION_ENABLED; }
   const client = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-10-escalations.html'), 'utf8');
