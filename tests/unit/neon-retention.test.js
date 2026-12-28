@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
 // R27: the Neon retention prune -- the storage-cap control. Pinned here:
@@ -87,7 +88,7 @@ function conn(counts, throws) {
     seen: seen,
     createStatement: function () {
       return {
-        setQueryTimeout: function () {},
+        setQueryTimeout: queryTimeout(),
         executeUpdate: function (sql) {
           seen.push(sql);
           const tk = Object.keys(throws || {}).filter(function (k) { return sql.indexOf(k) >= 0; })[0];
@@ -273,7 +274,7 @@ function storageConn(json, seen) {
   return {
     createStatement: function () {
       return {
-        setQueryTimeout: function (s) { seen.timeout = s; },
+        setQueryTimeout: queryTimeout(function (s) { seen.timeout = s; }),
         executeQuery: function (sql) {
           seen.sql.push(sql);
           let consumed = false;
@@ -318,7 +319,7 @@ test('storage: neonStorageByTable_ is ONE json round-trip over the public tables
 
 test('storage: neonStorageByTable_ lets a JDBC error propagate (the probe-failed branch, never a fake zero)', function () {
   const bad = { createStatement: function () { return {
-    setQueryTimeout: function () {}, close: function () {},
+    setQueryTimeout: queryTimeout(), close: function () {},
     executeQuery: function () { throw new Error('connection reset'); },
   }; }, close: function () {} };
   assert.throws(function () { h.call('neonStorageByTable_', bad); }, /connection reset/);

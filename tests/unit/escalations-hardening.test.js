@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -1325,7 +1326,7 @@ test('AC-5: the schema DDL runs ONCE per execution and is cached across executio
 test('ESC-D2: escOpenWriteConn_ bounds every statement and never touches the lock; escTakeWriteLock_ closes the conn when busy', function () {
   const timeouts = [];
   let closed = 0;
-  const stmt = function () { return { setQueryTimeout: function (s) { timeouts.push(s); }, execute: function () {}, close: function () {} }; };
+  const stmt = function () { return { setQueryTimeout: queryTimeout(function (s) { timeouts.push(s); }), execute: function () {}, close: function () {} }; };
   const raw = { prepareStatement: stmt, createStatement: stmt, setAutoCommit: function () {}, commit: function () {},
                 rollback: function () {}, close: function () { closed++; } };
   const saved = { conn: h.ctx.getDashboardNeonConn_, lock: h.ctx.LockService };

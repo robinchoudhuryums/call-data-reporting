@@ -18,6 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 const { rosterGrid, dqeSheet } = require('../harness/fixtures');
 
@@ -188,7 +189,7 @@ test('SIG-7: a reason that logged no-data is not counted as checked, and does no
 const TIMEOUT = 'ERROR: canceling statement due to user request';
 function badConn(msg) {
   const boom = function () { throw new Error(msg); };
-  const st = { setQueryTimeout: function () {}, setString: function () {}, executeQuery: boom, close: function () {} };
+  const st = { setQueryTimeout: queryTimeout(), setString: function () {}, executeQuery: boom, close: function () {} };
   return { createStatement: function () { return st; }, prepareStatement: function () { return st; }, close: function () {} };
 }
 const fails = function () { return JSON.parse(ob.state.props.NEON_PERCALL_READ_FAILS || '{}'); };

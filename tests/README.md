@@ -109,8 +109,8 @@ tests/
     cache-key.test.js         Data.gs: hashAgents_ (INV-36)
     qcd-violation-rule.test.js QO-2: a QCD violation is 4.00% OR MORE -- cdr-import's qcdViolationFlag_ (integers, both writers) and cdr-report's date-gated repairQcdViolationFlags (preview, apply, idempotent Neon re-mirror)
     diagnostics-tools.test.js Diagnostics.gs: CH-1 -- the editor-run tools are public (the Run dropdown hides `_` names) and each refuses a non-admin before reading
-    harness-strictness.test.js  the fakes' platform limits themselves (HT-2/3/4/5): setValues shape + display update, cache caps, formatDate tokens, triggers / lock / property limits -- loosening a fake fails here
-    deploy-tooling.test.js    scripts/: deploy.sh dir normalization + one dirtiness flag + STRICT_DEPLOY (DEP-2/3), the orphan check's placeholder shapes (DEP-4), bite.sh's EXIT trap (an earlier scan's DEP-1), CI on Node 22 (HT-6); broad-scan 2026-10-12: the sanitized build-stamp branch + copy-restoring trap (DEP-2) and the pinned playwright version everywhere (DEP-1); DEP-5: the version-limit check -- every clasp output shape, warn from 180, refuse at 200, never block on an unreadable count, and run before the gates and the push; SPEED-1..4: ci.mjs builds first then runs every asserting driver concurrently (drive-smoke as admin + manager shards, every drive-*.js on disk listed), the ci:ui skip for a sibling deploy and the harness-loads-only-dashboard warrant behind it, and the once-per-commit gate marker (run for real in a scratch repo: clean commit / zone / tools only, dirt or a new commit re-runs, records only after the gate passes)
+    harness-strictness.test.js  the fakes' platform limits themselves (HT-2/3/4/5): setValues shape + display update, cache caps, formatDate tokens, triggers / lock / property limits; STH-1: an empty range, a duplicate tab name and an unknown workbook id throw; STH-2: fakeJdbc.js's 30 s statement limit, a swallowed refusal failing the file, and the sweep for no-op timeout doubles -- loosening a fake fails here
+    deploy-tooling.test.js    scripts/: deploy.sh dir normalization + one dirtiness flag + STRICT_DEPLOY (DEP-2/3), the orphan check's placeholder shapes (DEP-4), bite.sh's EXIT trap (an earlier scan's DEP-1), CI on Node 22 (HT-6); broad-scan 2026-10-12: the sanitized build-stamp branch + copy-restoring trap (DEP-2) and the pinned playwright version everywhere (DEP-1); DEP-5: the version-limit check -- every clasp output shape, warn from 180, refuse at 200, never block on an unreadable count, and run before the gates and the push; SPEED-1..4: ci.mjs builds first then runs every asserting driver concurrently (drive-smoke as admin + manager shards, every drive-*.js on disk listed), the ci:ui skip for a sibling deploy and the harness-loads-only-dashboard warrant behind it, and the once-per-commit gate marker (run for real in a scratch repo: clean commit / zone / tools only, dirt or a new commit re-runs, records only after the gate passes); STH-3: a UI driver passes on its check count, not exit 0 (check-floor.js, a minimum on every STAGES entry, no skip recorded as a pass); STH-4: an empty clasp pull is SKIPPED, never clean, and the CI token is read-only with every job time-boxed; STH-5: the lint job runs the F38 bite test
     workbook-memo.test.js     Config.gs: DL-7 per-execution openSpreadsheet_ + roster-block memo (one open + one roster read per execution, fresh objects, the appendRosterEntry_ bust, the harness execution boundary)
     dept-config.test.js       DeptConfig.gs: INV-54 override accessors + validators; CLN-6 the modal's "default" source note; DCD-1 Save all defaults (the plan, active rows written with the in-force values, an inactive row left alone, a refused row reported, one publish, admin-only)
     compute-summary.test.js   Data.gs: computeSummary_ — INV-02/04/05/23/53, S35 parity, E5 prior-window, summary v24 idle rows (an all-zero agent gets no My Department row, from the build or the queue split),
@@ -999,7 +999,7 @@ it; `h.consts.NAME` reads a captured constant; `h.ctx` is the raw context
 drives the shim (current user email, script properties, cache, the fake
 spreadsheet). See `dept-config.test.js` for the fake-spreadsheet pattern.
 
-### Three gotchas the harness imposes
+### Five gotchas the harness imposes
 
 1. **Top-level `const`/`let` are not global properties.** Apps Script's
    flat scope means files see each other's `function` and `var`
@@ -1039,6 +1039,18 @@ spreadsheet). See `dept-config.test.js` for the fake-spreadsheet pattern.
    retried", a seeded memo being served) wraps those calls in
    `h.inExecution(function () { ... })`: one reset at the start, none between
    the calls inside.
+
+4. **`openById` answers only to an id somebody set up (STH-1).** The test's
+   main workbook (`h.state.spreadsheet`) opens by its own id (`'fake'` by
+   default) or by the configured `SPREADSHEET_ID` / `TARGET_SS_ID`. Register a
+   second workbook in `h.state.spreadsheetsById`. Anything else throws
+   "Requested entity was not found", as the platform does.
+
+5. **A JDBC double takes its `setQueryTimeout` from `fakeJdbc.js` (STH-2).**
+   `queryTimeout()` refuses anything over 30 s, and a refusal nobody claims
+   with `takeRefusedTimeouts()` turns the whole test file red, even when the
+   code under test caught the throw. A no-op double fails the sweep in
+   `harness-strictness.test.js`.
 
 ## Limitations (and the roadmap this Phase-1 harness leaves open)
 

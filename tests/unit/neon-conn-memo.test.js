@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 // Per-EXECUTION Neon-unreachable memo (NeonRead.gs::getDashboardNeonConn_).
 // ~54 dashboard callsites open their own connection through this builder; a
@@ -90,7 +91,7 @@ test('memo: success never trips it; unset NEON_HOST never trips it', function ()
 // fallback. The factory now hands back a wrapper that bounds every statement.
 test('DL-3: every statement from getDashboardNeonConn_ carries setQueryTimeout (default 30 s, the platform maximum since NTQ-2; a larger override is clamped)', function () {
   const timeouts = [];
-  const stmt = function () { return { setQueryTimeout: function (s) { timeouts.push(s); } }; };
+  const stmt = function () { return { setQueryTimeout: queryTimeout(function (s) { timeouts.push(s); }) }; };
   const raw = { prepareStatement: stmt, createStatement: stmt, setAutoCommit: function () {},
                 commit: function () {}, rollback: function () {}, close: function () { raw.closed = true; } };
   h.state.props = { NEON_HOST: 'h', NEON_DB: 'd', NEON_USER: 'u', NEON_PASS: 'p' };

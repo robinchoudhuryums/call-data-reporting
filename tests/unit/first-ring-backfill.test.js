@@ -20,6 +20,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 const { rosterGrid } = require('../harness/fixtures');
 
@@ -68,7 +69,7 @@ test('BF-1 matcher: anything it cannot decide stays unknown (null), never 0', fu
 function backfillConn(log, span, rowsByChunk) {
   const stmt = function () {
     return {
-      setQueryTimeout: function (s) { log.timeouts.push(s); },
+      setQueryTimeout: queryTimeout(function (s) { log.timeouts.push(s); }),
       execute: function (q) { log.ddl.push(q); return true; },
       executeQuery: function (q) {
         log.queries.push(q);

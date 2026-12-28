@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 // buildInboundCallRecords_ is pure (no Apps Script globals), so we load just
 // the one cdr-import file. The scenarios below are the real Raw Data shapes
@@ -570,7 +571,7 @@ const DC_HEADERS_N = ['Department', 'QCD Queues', 'Overview Parent', 'Team Avg E
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
 function installDeptConfigN(aliasCell, active) {
-  h.ctx.getTargetSsId_ = function () { return 'fake-target'; };
+  h.ctx.getTargetSsId_ = function () { return 'fake'; };   // STH-1: the fake workbook's own id
   h.state.spreadsheet = makeFakeSpreadsheet({ sheets: {
     'Dept Config': [DC_HEADERS_N,
       ['CSR', 'A_Q_CustomerSuccess', '', '', '', active === false ? 'FALSE' : 'TRUE',
@@ -1376,7 +1377,7 @@ test('WS-1 preview: before vs after per record, external check, Neon state, no c
   h.ctx.Logger = { log: function () { logged.push(Array.from(arguments).join(' ')); } };
   h.ctx.getReachableNeonConn_ = function () {
     return { createStatement: function () { return {
-      setQueryTimeout: function () {},
+      setQueryTimeout: queryTimeout(),
       executeQuery: function () { let n = 0; return { next: () => n++ === 0,
         getString: () => JSON.stringify([['2026-08-21', '890001', 750], ['2026-08-21', '892001', 44]]), close: () => {} }; },
       close: function () {} }; }, close: function () {} };

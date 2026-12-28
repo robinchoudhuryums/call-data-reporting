@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const imp = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'directCallMetrics.js'] });
 const dash = loadGas({ files: ['Config.gs', 'Util.gs', 'OutboundReport.gs', 'AgentDay.gs'] });
@@ -209,7 +210,7 @@ function pccConn(h, a, e, opts) {
     prepareStatement: function (sql) {
       assert.match(sql, /FROM direct_call_history WHERE call_date = \?::date\) AS h/);
       assert.match(sql, /FROM direct_calls WHERE call_date = \?::date\) AS e/);
-      return { setQueryTimeout: function () {}, setString: function () {},
+      return { setQueryTimeout: queryTimeout(), setString: function () {},
         executeQuery: function () {
           if (opts.throws) throw new Error('relation "direct_calls" does not exist');
           let first = true;

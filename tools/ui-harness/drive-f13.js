@@ -180,7 +180,7 @@ function record(name, pass, detail) {
   record('Space on a row opens the panel too', spaceOpened);
   if (spaceOpened) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
 
-  // ---- 4. QCD carousel dots (only when the dept has >1 queue page) --------
+  // ---- 4. QCD carousel dots (the fixture dept has >1 queue page) ----------
   const dots = await page.locator('.dept-qcd-dot').count();
   if (dots > 1) {
     const dot = page.locator('.dept-qcd-dot').nth(1);
@@ -200,7 +200,7 @@ function record(name, pass, detail) {
     });
     record('QCD dot Enter changes the carousel page', active === 1, 'activeIdx=' + active);
   } else {
-    record('QCD carousel dots present (fixture has ' + dots + ')', true, 'skipped -- single-queue dept');
+    record('QCD carousel dots present (fixture has ' + dots + ')', false, 'the fixture dept must hold two queues');   // STH-3: never a skip that counts as a pass
   }
 
   // ---- 5. Expandable QCD queue rows (BOTH surfaces) ------------------------

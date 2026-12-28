@@ -14,7 +14,6 @@ function install(sheets) {
   h.state.props = { SPREADSHEET_ID: 'fake' };   // a FRESH property store: HR_BACKUP_SS_ID must not leak between tests
   h.state.spreadsheetsById = {};
   h.state.createdSpreadsheets = [];
-  h.state.strictOpenById = true;                // an unknown id THROWS, like the real API
   h.state.spreadsheet = makeFakeSpreadsheet({ id: 'fake', sheets: sheets });
   return h.state.spreadsheet;
 }

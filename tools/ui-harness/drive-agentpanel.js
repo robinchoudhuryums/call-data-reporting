@@ -464,7 +464,7 @@ function record(name, pass, detail) {
     record('a second agent replaces the first (one panel)', st.panels === 1 && st.under === second,
       JSON.stringify({ under: st.under, panels: st.panels }));
   } else {
-    record('a second agent replaces the first (one panel)', true, 'skipped -- one-agent fixture');
+    record('a second agent replaces the first (one panel)', false, 'the fixture must hold two agents');   // STH-3: never a skip that counts as a pass
   }
 
   // ---- 7. the panel never leaks into the export ---------------------------

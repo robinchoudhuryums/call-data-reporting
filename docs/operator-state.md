@@ -995,7 +995,8 @@ When something looks wrong, before assuming a code bug, check:
     before every push, which pulls the project into a throwaway temp dir and
     names any remote file with no local counterpart (matching `.gs` against the
     `.js` clasp pull writes). It warns by default and skips cleanly when clasp
-    isn't authenticated; `STRICT_ORPHANS=1` makes it fatal. Run it standalone
+    isn't authenticated, or when the pull brings back no code (it then compared
+    nothing, STH-4); `STRICT_ORPHANS=1` makes it fatal. Run it standalone
     any time to check whether this item is still open.
 30. `QCD_READ_SOURCE` Script Property (dashboard) -- the #3 Neon read-back
     switch for QCD, read by `getQcdReadSource_()` (QCDReport.gs). Unset /

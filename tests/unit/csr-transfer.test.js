@@ -324,6 +324,7 @@ test('P-13: clearPendingArchive REFUSES while a bulk run is paused (bulkIndex se
 test('ING-7: the CSR repair keys on the MAJORITY date, drops stray legs, and writes only matched rows', function () {
   const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
   const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'autoImport.js'] });
+  hw.state.props.TARGET_SS_ID = 'fake';   // STH-1
   const raw = [['CALL ID', 'LEG', 'START'],
     ['0', '1', '03/08/2026 23:59:00'],                 // D-1 carry-over, sorts FIRST
     ['1', '1', '03/09/2026 10:00:00'], ['2', '1', '03/09/2026 11:00:00'], ['3', '1', '03/09/2026 12:00:00']];
@@ -366,6 +367,7 @@ test('ING-7: the CSR repair keys on the MAJORITY date, drops stray legs, and wri
 test('PCC-3: the CSR repair sets the CR-5 marker and aborts, writing nothing, when its rows moved', function () {
   const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
   const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'autoImport.js'] });
+  hw.state.props.TARGET_SS_ID = 'fake';   // STH-1
   const raw = [['CALL ID', 'LEG', 'START'], ['1', '1', '03/09/2026 10:00:00'], ['2', '1', '03/09/2026 11:00:00']];
   const hdr = ['Month', 'Week', 'Date', 'Agent', 'Trans %', 'Total Calls', 'Transferred',
     'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8', 'Q9', 'Q10', 'Q11'];

@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 const { rosterGrid } = require('../harness/fixtures');
 
@@ -226,7 +227,7 @@ test('RC-5: the earlier-outbound history reads pre-capture dates only and flags 
         const binds = [];
         seen.push({ sql: sql, binds: binds });
         return {
-          setString: function (i, v) { binds[i] = v; }, setQueryTimeout: function () {},
+          setString: function (i, v) { binds[i] = v; }, setQueryTimeout: queryTimeout(),
           executeQuery: function () {
             let used = false;
             return {
@@ -490,7 +491,7 @@ function covConn(o) {
       const isCov = /SELECT \(SELECT max\(call_date\)::text FROM (inbound_calls|outbound_calls)\)/.exec(sql);
       return {
         setString: function (i, v) { binds[i - 1] = v; },
-        setQueryTimeout: function () {},
+        setQueryTimeout: queryTimeout(),
         executeQuery: function () {
           let used = false;
           let cols;

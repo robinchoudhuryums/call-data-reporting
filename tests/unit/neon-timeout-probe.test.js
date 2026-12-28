@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const h = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'NeonRead.gs', 'NeonRetention.gs'] });
 const J = (x) => JSON.parse(JSON.stringify(x));
@@ -132,7 +133,7 @@ test('NTQ-2: no setQueryTimeout in the three projects asks for more than the 30 
 
 test('NTQ-2: both connection wrappers clamp a larger request to 30 s instead of dropping it', function () {
   const timeouts = [];
-  const stmt = function () { return { setQueryTimeout: function (s) { if (s > NTQ_MAX) throw new Error('Invalid argument'); timeouts.push(s); } }; };
+  const stmt = function () { return { setQueryTimeout: queryTimeout(function (s) { timeouts.push(s); }) }; };
   const raw = { prepareStatement: stmt, createStatement: stmt, close: function () {} };
   h.call('neonTimedConn_', raw, 240).createStatement();
   h.call('neonTimedConn_', raw, 10).createStatement();

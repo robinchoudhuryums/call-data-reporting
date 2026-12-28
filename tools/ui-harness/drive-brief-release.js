@@ -86,8 +86,8 @@ const briefState = (page) => page.evaluate(() => {
       JSON.stringify({ shown: s.shown, placed: s.placed, keys: s.keys, top: s.top.slice(0, 80) }));
     record('manager: the headline banner the brief replaces is hidden', s.hasBriefClass && !s.headline,
       JSON.stringify({ cls: s.hasBriefClass, headline: s.headline }));
-    record('manager: the "Default target" chip (if shown) points at an admin, not at an admin screen',
-      s.chipTitle === null || (/An admin can set one/.test(s.chipTitle) && !/Alerts/.test(s.chipTitle)), String(s.chipTitle));
+    record('manager: the "Default target" chip shows (this dept has no target of its own) and points at an admin, not at an admin screen',
+      !!s.chipTitle && /An admin can set one/.test(s.chipTitle) && !/Alerts/.test(s.chipTitle), String(s.chipTitle));
     // RG-1 (owner 2026-12-14): the Insights region's own header is gone while
     // the brief shows; its compare line sits on the brief's tools line, and
     // there is no comparison control at all (CA-2) or the old popover (CA-1).
@@ -149,8 +149,9 @@ const briefState = (page) => page.evaluate(() => {
     record('admin: View-as keeps the released brief (the preview matches what a manager now sees), headline still hidden',
       before.shown && va.viewAs === 'manager' && va.shown && va.rows >= 2 && !va.headline,
       JSON.stringify({ before: before.shown, viewAs: va.viewAs, shown: va.shown, rows: va.rows, headline: va.headline }));
-    record('admin: in View-as the "Default target" chip (if shown) uses the manager wording',
-      va.chipTitle === null || /An admin can set one/.test(va.chipTitle), String(va.chipTitle));
+    record('admin: the "Default target" chip names the Alerts setting, and in View-as uses the manager wording',
+      !!before.chipTitle && /Set one in Alerts/.test(before.chipTitle) && !!va.chipTitle && /An admin can set one/.test(va.chipTitle),
+      'admin: ' + before.chipTitle + ' | view-as: ' + va.chipTitle);
     await page.selectOption('#view-as-select', '');
     await page.waitForTimeout(2500);
     await page.evaluate(() => { document.querySelector('#admin-menu-btn').click(); document.querySelector('#system-health-btn').click(); });

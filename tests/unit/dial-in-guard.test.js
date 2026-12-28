@@ -18,6 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const DASH = path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
 const h = loadGas({ files: ['Config.gs', 'Util.gs', 'CallerLookup.gs', 'InboundReport.gs', 'OutboundReport.gs',
@@ -295,7 +296,7 @@ function healthConn(byTable, log) {
   return {
     createStatement: function () {
       return {
-        setQueryTimeout: function (s) { log.timeouts.push(s); },
+        setQueryTimeout: queryTimeout(function (s) { log.timeouts.push(s); }),
         executeQuery: function (sql) {
           log.sql.push(sql);
           const tb = /FROM (direct_calls|inbound_calls) t WHERE/.exec(sql)[1];

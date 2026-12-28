@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { loadGas, DASHBOARD_DIR } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 const { dqeSheet, rosterGrid } = require('../harness/fixtures');
 
@@ -88,7 +89,7 @@ function fakeNeon(main, direct) {
         const binds = [];
         seen.sql.push(String(sql)); seen.binds.push(binds);
         let n = 0;
-        return { setString: function (i, v) { binds[i - 1] = v; }, setQueryTimeout: function () {},
+        return { setString: function (i, v) { binds[i - 1] = v; }, setQueryTimeout: queryTimeout(),
           executeQuery: function () {
             return { next: function () { return n++ === 0; },
               getString: function () { return JSON.stringify(isDirect ? (direct || []) : main); }, close: function () {} };

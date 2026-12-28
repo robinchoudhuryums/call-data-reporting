@@ -1535,7 +1535,8 @@ test('json_agg(X) over a subquery aliased X never selects a COLUMN named X', fun
 // no manifest enables Drive. They are now allowed only where a project's
 // appsscript.json enables them. Driven against a throwaway repo copy so the
 // real projects are untouched.
-test('F38: lint-gas rejects an advanced service the project\'s manifest does not enable', { skip: !fs.existsSync(path.join(ROOT, 'node_modules', 'eslint')) || process.platform === 'win32' }, function () {
+test('F38: lint-gas rejects an advanced service the project\'s manifest does not enable', { skip: !process.env.LINT_GAS_TEST_REQUIRED
+  && (!fs.existsSync(path.join(ROOT, 'node_modules', 'eslint')) || process.platform === 'win32') }, function () {
   const os = require('os');
   const { spawnSync } = require('child_process');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lintgas-'));

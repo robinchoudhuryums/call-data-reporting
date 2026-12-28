@@ -396,3 +396,67 @@ test('HN-2: every gated ui-harness driver with a console listener filters networ
   });
   assert.deepEqual(missing, [], 'gated drivers that would fail on an unreachable font: ' + missing.join(', '));
 });
+
+// STH-3 (broad-scan 262, F63): a driver passes on its CHECK COUNT, not on exit
+// 0 alone -- a block behind an `if` that stopped being true shrank it silently.
+test('STH-3: a driver that exits 0 with too few checks, or with no count, fails the gate', function () {
+  const { judgeDriver } = require('../../tools/ui-harness/check-floor.js');
+  const j = function (code, out, floor) { const r = judgeDriver(code, out, floor); return [r.ok, r.checks]; };
+  assert.deepEqual(j(0, 'PASS a\n\n30/30 checks passed\n', 30), [true, 30]);
+  assert.deepEqual(j(0, '55/55 callbacks-fold checks passed', 50), [true, 55], 'a named report line counts');
+  assert.deepEqual(j(0, '29/29 checks passed', 30), [false, 29]);
+  assert.match(judgeDriver(0, '29/29 checks passed', 30).why, /ran 29 checks, below its minimum of 30/);
+  assert.deepEqual(j(0, '', 30), [false, null], 'never reached its report');
+  assert.deepEqual(j(0, '29/30 checks passed', 30), [false, 30], 'a failure the exit code missed');
+  assert.deepEqual(j(1, '30/30 checks passed', 30), [false, 30], 'the exit code still counts');
+  assert.deepEqual(j(0, '30/30 checks passed', undefined), [false, 30], 'a stage with no minimum is refused');
+});
+
+test('STH-3: every STAGES entry declares a minimum, ci.mjs judges by it, and no driver records a skip as a pass', function () {
+  const ci = read('tools/ui-harness/ci.mjs');
+  const stages = ci.slice(ci.indexOf('const STAGES = ['), ci.indexOf('];', ci.indexOf('const STAGES = [')));
+  const entries = stages.match(/^ {2}\['node', .*$/gm) || [];
+  assert.ok(entries.length >= 20, 'read ' + entries.length + ' stages');
+  entries.forEach(function (e) { assert.match(e, /', [1-9]\d*\],$/, 'no minimum check count: ' + e); });
+  assert.match(ci, /verdict: checkFloor\.judgeDriver\(code, out, floor\)/);
+  assert.match(ci, /const failed = results\.filter\(\(r\) => !r\.verdict\.ok\);/);
+  Array.from(new Set(stages.match(/drive-[a-z0-9-]+\.js/g))).forEach(function (f) {
+    assert.doesNotMatch(read('tools/ui-harness/' + f), /,\s*true,\s*['"`]skipped/, f + ' records a skip as a pass');
+  });
+});
+
+// STH-4 (broad-scan 262, F32).
+test('STH-4: the orphan check calls an empty pull SKIPPED, never clean', { skip: process.platform === 'win32' }, function () {
+  const script = path.join(ROOT, 'scripts', 'check-remote-orphans.mjs');
+  const run = function (writes) {
+    const dir = tmp(); const bin = tmp();
+    fs.writeFileSync(path.join(dir, '.clasp.json'), JSON.stringify({ scriptId: '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcdefghijklmnopqr' }));
+    fs.writeFileSync(path.join(dir, 'a.js'), '');
+    fs.writeFileSync(path.join(bin, 'clasp'), '#!/bin/sh\n' + writes + '\n', { mode: 0o755 });
+    const r = spawnSync(process.execPath, [script, dir], { encoding: 'utf8', env: Object.assign({}, process.env, { PATH: bin + ':' + process.env.PATH }) });
+    [dir, bin].forEach(function (d) { fs.rmSync(d, { recursive: true, force: true }); });
+    return r.stdout + r.stderr;
+  };
+  assert.match(run('exit 0'), /SKIPPED: clasp pull returned no files, so NOTHING was compared/);
+  assert.match(run('echo "{}" > appsscript.json'), /SKIPPED: clasp pull returned only the manifest/);
+  assert.match(run('echo > a.js; echo "{}" > appsscript.json'), /clean \(2 remote file\(s\)/);
+  assert.match(run('echo > a.js; echo > gone.js'), /1 ORPHANED REMOTE FILE[\s\S]*gone\.js/);
+});
+
+test('STH-4/5: the workflow token is read-only, every job is time-boxed, and the lint job runs the F38 bite test', function () {
+  const yml = read('.github/workflows/ci.yml');
+  assert.match(yml, /^permissions:\n  contents: read\n/m);
+  assert.doesNotMatch(yml, /:\s*write\b/);
+  const jobs = yml.slice(yml.indexOf('\njobs:\n')).split(/^ {2}(?=[a-z][a-z-]*:$)/m).slice(1);
+  assert.equal(jobs.length, 3, 'test, lint, ui-harness');
+  jobs.forEach(function (j) { assert.match(j, /^ {4}timeout-minutes: \d+/m, j.split('\n')[0] + ' has no job timeout'); });
+  const lint = jobs.filter(function (j) { return /^lint:/.test(j); })[0];
+  assert.match(lint, /LINT_GAS_TEST_REQUIRED: '1'/);
+  assert.ok(lint.indexOf('npm ci') < lint.indexOf('LINT_GAS_TEST_REQUIRED'), 'eslint is installed first');
+  // node --test exits 0 when the pattern matches nothing, so the pattern must name a real test.
+  const pattern = lint.match(/--test-name-pattern="([^"]+)" tests\/unit\/cross-file-pins\.test\.js/)[1];
+  const pins = read('tests/unit/cross-file-pins.test.js');
+  const titles = Array.from(pins.matchAll(/^test\('((?:[^'\\]|\\.)*)'/gm)).map(function (m) { return m[1]; });
+  assert.equal(titles.filter(function (t) { return new RegExp(pattern).test(t); }).length, 1, 'the pattern names exactly one test');
+  assert.match(pins, /skip: !process\.env\.LINT_GAS_TEST_REQUIRED\s*&&/);
+});

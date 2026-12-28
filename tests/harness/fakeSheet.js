@@ -55,6 +55,23 @@ function assertSetValuesShape(vals, numRows, numCols) {
   }
 }
 
+// STH-1 (broad-scan 262, F29): the real getRange refuses a range with no rows
+// or no columns, and a start before 1. `getRange(2, 1, lastRow - 1, n)` on a
+// header-only sheet is the usual way to ask for one, and the old fake turned
+// that 0 into 1 and read a blank row -- so the missing "is there any data"
+// guard passed every test and threw live. An absent (undefined) size is still
+// the 2- or 3-argument form.
+function assertRangeBounds(startRow, startCol, numRows, numCols) {
+  if (typeof startRow === 'string') throw new Error('fakeSheet: getRange("' + startRow + '") -- A1 notation is not modelled');
+  const least = function (v, what) {
+    if (typeof v !== 'number' || !(v >= 1)) throw new Error(what);
+  };
+  least(startRow, 'The starting row of the range is too small.');
+  least(startCol, 'The starting column of the range is too small.');
+  if (numRows !== undefined) least(numRows, 'The number of rows in the range must be at least 1.');
+  if (numCols !== undefined) least(numCols, 'The number of columns in the range must be at least 1.');
+}
+
 function sliceGrid(grid, startRow, startCol, numRows, numCols) {
   const out = [];
   for (let r = 0; r < numRows; r++) {
@@ -367,6 +384,7 @@ function makeFakeSheet(name, data) {
       // Column-only on purpose: rows DO effectively auto-grow in the code
       // paths under test (appendRow / getMaxRows floor), and the documented
       // incident class is columns.
+      assertRangeBounds(startRow, startCol, numRows, numCols);   // STH-1
       const endCol = (startCol || 1) + ((numCols || 1) - 1);
       if (endCol > this.getMaxColumns()) {
         throw new Error('The coordinates or dimensions of the range are invalid. '
@@ -486,6 +504,9 @@ function makeFakeSpreadsheet(opts) {
       delete sheetMap[name];
     },
     insertSheet: function (name) {
+      // STH-1: a duplicate name THROWS, like the real API. The old fake replaced
+      // the tab, so a create that ran twice silently emptied the first one.
+      if (sheetMap[name]) throw new Error('A sheet with the name "' + name + '" already exists. Please enter another name.');
       const s = makeFakeSheet(name, []);
       s._parent = this;
       sheetMap[name] = s;
@@ -501,4 +522,4 @@ function makeFakeSpreadsheet(opts) {
   return ss;
 }
 
-module.exports = { makeFakeSpreadsheet, makeFakeSheet, assertSetValuesShape };
+module.exports = { makeFakeSpreadsheet, makeFakeSheet, assertSetValuesShape, assertRangeBounds };

@@ -32,7 +32,6 @@ function createShim() {
     spreadsheetsById: {},             // 1b: SpreadsheetApp.create() registry, keyed by id
     createdSpreadsheets: [],          // 1b: every fake SpreadsheetApp.create() call, in order
     createdTriggers: [],              // ING-4: handler names of ScriptApp.newTrigger(...).create() calls
-    strictOpenById: false,            // 1b: true -> openById THROWS for an unknown id (real API)
     sentEmails: [],                   // MailApp.sendEmail captures
     locks: 0,                         // LockService.tryLock call count
     lockBusy: false,                  // A-6: true -> tryLock/waitLock report the lock as held
@@ -183,11 +182,15 @@ function createShim() {
 
     SpreadsheetApp: {
       openById: function (id) {
-        // 1b: a spreadsheet this run CREATED resolves by id; anything else is
-        // the test's one fake workbook (the historical behaviour), unless a
-        // suite opts into the real API's throw for an unknown id.
+        // 1b: a spreadsheet this run CREATED (or a suite registered) resolves
+        // by id. STH-1 (scan F29): the test's one main workbook answers ONLY to
+        // its own id ('fake') or to the id the code under test is configured
+        // with; any other id THROWS like the real API. It used to answer to
+        // every id, so code reading the WRONG workbook found what it wanted.
         if (id && Object.prototype.hasOwnProperty.call(state.spreadsheetsById, id)) return state.spreadsheetsById[id];
-        if (state.strictOpenById) throw new Error('Requested entity was not found. (openById: ' + id + ')');
+        const own = (state.spreadsheet && typeof state.spreadsheet.getId === 'function') ? state.spreadsheet.getId() : null;
+        const home = ['fake', own, state.props.SPREADSHEET_ID, state.props.TARGET_SS_ID];
+        if (!id || home.indexOf(id) === -1) throw new Error('Requested entity was not found. (openById: ' + id + ')');
         if (!state.spreadsheet) throw new Error('No fake spreadsheet set on shim.state.spreadsheet');
         return state.spreadsheet;
       },

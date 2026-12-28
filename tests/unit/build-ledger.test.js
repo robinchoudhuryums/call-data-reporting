@@ -185,7 +185,7 @@ test('ST3 hook: the per-call writers open the target workbook once per run (they
   const ss = makeFakeSpreadsheet({ sheets: {} });
   hp.state.spreadsheet = ss;
   const ids = [];
-  hp.ctx.getTargetSsId_ = function () { ids.push('t'); return 'target'; };
+  hp.ctx.getTargetSsId_ = function () { ids.push('t'); return 'fake'; };   // STH-1: the fake workbook's own id
   try {
     hp.inExecution(function () {
       assert.equal(hp.fn('buildLedgerTargetSs_')(), ss);

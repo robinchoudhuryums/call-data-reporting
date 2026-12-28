@@ -720,11 +720,8 @@ test('RO-1: an archived workbook that cannot be opened FAILS the run -- its hist
   inbound = days('2026-09-01', '2026-09-03');
   runAt('2026-09-26');
   h.state.props.NEON_BACKUP_SS_ARCHIVE = 'gone-archive';
-  h.state.strictOpenById = true;
-  try {
-    const r = runAt('2026-10-03');
-    assert.match(r, /^FAILED: the archived backup workbook gone-archive \(NEON_BACKUP_SS_ARCHIVE\) could not be opened/);
-  } finally { h.state.strictOpenById = false; }
+  const r = runAt('2026-10-03');
+  assert.match(r, /^FAILED: the archived backup workbook gone-archive \(NEON_BACKUP_SS_ARCHIVE\) could not be opened/);
 });
 
 test('RO-1: a write error that is NOT a full workbook never rolls over', function () {

@@ -115,6 +115,13 @@ try {
   try { rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* temp dir */ }
 }
 
+// STH-4 (scan F32): a pull that brought back no code compared nothing, so it
+// must not read as "clean". Every real project holds at least the manifest.
+if (![...remote.keys()].some((id) => id !== 'appsscript|json')) {
+  skip('clasp pull returned ' + (remote.size ? 'only the manifest' : 'no files')
+    + ', so NOTHING was compared (check the scriptId in ' + dir + '/.clasp.json)');
+}
+
 const orphans = [];
 for (const [id, file] of remote) {
   if (id === 'appsscript|json') continue;          // the manifest is always both sides

@@ -152,9 +152,9 @@ npm run lint:gas
 #   test needs a narrow sheet on purpose) and RECORDS setNumberFormat calls
 #   (sheet._numberFormats), so the widen-before-write and plain-text
 #   coercion protections are test-enforceable; never loosen the fake to
-#   make a fixture fit. Batch 11 extended it: setValues is shape-strict, the
-#   cache / property / trigger quotas throw, formatDate refuses an unmodelled
-#   token (harness-strictness.test.js pins each).
+#   make a fixture fit. setValues shape, quotas, formatDate tokens, empty
+#   ranges, duplicate tabs, unknown workbook ids and a query timeout over 30 s
+#   throw too (harness-strictness.test.js pins each).
 # - html-include-structure: styles.html / script.html are Apps Script
 #   INCLUDES whose wrapping <style>/<script> must enclose the WHOLE file --
 #   content appended to the END lands OUTSIDE the tag and renders as

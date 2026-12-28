@@ -14,7 +14,11 @@ npm run ci:ui
 `ci:ui` (→ `ci.mjs`) generates payloads → builds the admin + manager sites →
 runs the **asserting** drivers -- four at a time (SPEED-1; `UI_HARNESS_JOBS=1`
 for the old one-by-one order), each one's output printed whole when it ends --
-and exits non-zero if any of them failed, after naming every failing driver. It SKIPS
+and exits non-zero if any of them failed, after naming every failing driver.
+**A driver passes on its CHECK COUNT, not on exit 0 (STH-3):** the last value of
+its STAGES entry is the fewest checks it may run, read from its own "N/M checks
+passed" line, so a block that stopped running fails the gate instead of
+shrinking it. Raise the minimum in the commit that adds checks. It SKIPS
 cleanly with a message when playwright isn't installed, so it's safe in any
 environment. This is what `.github/workflows/ci.yml`'s `ui-harness` job runs.
 

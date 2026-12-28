@@ -1044,7 +1044,9 @@ html = html.replace('<?!= answerTargetsJson ?>', JSON.stringify({ global: 80, ba
 // seed defaults so the three-tier tints render like production.
 html = html.replace('<?!= standardsJson ?>', JSON.stringify({
   answer: { global: 80, band: 10, direct: null, inbound: null,
-            depts: { CSR: { target: 92, band: 2 } } },
+            // STH-6 (FO-261-26): in the `brief` variant CSR has no target of
+            // its own, so the brief's "Default target" chip actually renders.
+            depts: variant === 'brief' ? {} : { CSR: { target: 92, band: 2 } } },
   transfer: { deep: 25, light: 30, amber: 32 },
   abandon: 4,
 }));

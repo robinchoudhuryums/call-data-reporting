@@ -9,6 +9,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const h = loadGas({ project: 'cdr-import', files: ['directCallMetrics.js'] });
 const compute = h.fn('computeDirectCallMetrics');
@@ -1219,7 +1220,7 @@ function handOverConn_(log, distinct) {
     prepareStatement: function (q) {
       const binds = [];
       return {
-        setQueryTimeout: function (s) { log.timeouts.push(s); },
+        setQueryTimeout: queryTimeout(function (s) { log.timeouts.push(s); }),
         setString: function (i, v) { binds[i - 1] = v; },
         executeQuery: function () {
           let rows = [];

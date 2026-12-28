@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
 const h = loadGas({ project: 'cdr-import',
@@ -364,7 +365,7 @@ function neonConn(gaps) {
         const isSum = /sum\(/.test(sql);
         let asked = [];
         return {
-          setQueryTimeout: function (n) { assert.ok(n <= 30, 'NTQ-2: at most 30 s'); },
+          setQueryTimeout: queryTimeout(),
           setString: function (i, v) { asked = String(v).split(','); },
           executeQuery: function () {
             if (gaps[t] === 'throw') throw new Error('relation "' + t + '" does not exist');

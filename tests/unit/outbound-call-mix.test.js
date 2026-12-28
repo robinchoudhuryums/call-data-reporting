@@ -9,6 +9,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const h = loadGas({ files: ['Config.gs', 'Util.gs', 'InboundReport.gs', 'CallerLookup.gs', 'AgentDay.gs', 'OutboundReport.gs'] });
 const J = (x) => JSON.parse(JSON.stringify(x));
@@ -72,7 +73,7 @@ function fakeConn(rows, dialIns) {
       conn.binds.push(b);
       return {
         setString: function (i, v) { b[i] = v; },
-        setQueryTimeout: function () {},
+        setQueryTimeout: queryTimeout(),
         executeQuery: function () {
           // Apps Script's JDBC counts EVERY '?' in the text as a slot, string
           // literals included -- the live "Invalid argument" (2026-10-21).
