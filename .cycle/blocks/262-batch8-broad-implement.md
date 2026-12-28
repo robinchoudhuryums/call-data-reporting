@@ -39,7 +39,7 @@ Deploy: N/A — no Apps Script file changed
 the deploy step is confirmed.)
 
 FOLLOW-ON ITEMS:
-- FO-262-56 | tools/ui-harness: the UI gate fails from 2027-01-01, so CI's blocking job and deploy.sh's dashboard gate stop until it is fixed. Run as if on 2027-01-04, 5 drivers in 6 runs fail, 20 checks; as if on 2027-03-17, 4 drivers in 5 runs, 17 checks; as if on 2026-10-01, none. Causes seen: drive-smoke.js:1596 types the fixed date 2026-12-31 as "a date past the data"; the fixtures' per-call coverage start is the fixed 2026-07-10, so year-to-date no longer reaches back past it; and several checks need a year-to-date window longer than a few weeks (day bars, day quick view, calendar, violation dates) | → [this cycle]
+- FO-262-56 | tools/ui-harness: the UI gate fails from 2027-01-01, so CI's blocking job and deploy.sh's dashboard gate stop until it is fixed. Run as if on 2027-01-04, 5 drivers in 6 runs fail, 20 checks; as if on 2027-03-17, 4 drivers in 5 runs, 18 checks; as if on 2026-10-01, none. Causes seen: drive-smoke.js:1596 types the fixed date 2026-12-31 as "a date past the data"; the fixtures' per-call coverage start is the fixed 2026-07-10, so year-to-date no longer reaches back past it; and several checks need a year-to-date window longer than a few weeks (day bars, day quick view, calendar, violation dates) | → [this cycle]
 - FO-262-57 | .github/workflows/ci.yml: actions are pinned by tag, not by commit | → [won't do (both are GitHub's own `actions/*`, and the token is read-only now)]
 
 DOCUMENTATION UPDATES NEEDED:
