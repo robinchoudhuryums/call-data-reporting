@@ -75,7 +75,8 @@ function healthBase(opts) {
   const sheets = {};
   ['Access Control', 'Alert Config', 'Alert Log', 'Pipeline Health', 'Digest Config',
    'Agent Alias Overrides', 'Orphan Fix Log', 'Dept Config', 'Report Usage',
-   'Queue Report Subscribers', 'Company Holidays', 'Dashboard Standards']
+   'Queue Report Subscribers', 'Company Holidays', 'Dashboard Standards',
+   'Exception Days', 'Partial Days', 'Callback Number Log']   // SIG-9
     .forEach(function (n) { if ((opts.missingSheets || []).indexOf(n) === -1) sheets[n] = [['h']]; });
   if (sheets['Dashboard Standards']) {
     sheets['Dashboard Standards'] = [['Department', 'Answer Target', 'Amber Band', 'Team Avg Excludes', 'Published At', 'Published By'],

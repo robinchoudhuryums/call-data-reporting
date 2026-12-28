@@ -66,7 +66,8 @@ function installHealth(opts) {
    'Agent Alias Overrides', 'Orphan Fix Log', 'Dept Config', 'Report Usage',
    'Queue Report Subscribers',   // O-5: the tenth setup() sheet
    'Company Holidays',           // H1: the eleventh
-   'Dashboard Standards']        // H2: the twelfth
+   'Dashboard Standards',         // H2: the twelfth
+   'Exception Days', 'Partial Days', 'Callback Number Log']   // SIG-9: the other three setup() makes
     .forEach(function (n) { if (!(opts.missingSheets || []).length || (opts.missingSheets || []).indexOf(n) === -1) sheets[n] = [['h']]; });
   if (opts.holidayRows) sheets['Company Holidays'] = [['Dates', 'Label', 'Active', 'Notes']].concat(opts.holidayRows);
   // H2: with no roster in the fixture the live resolution is the lone `*`

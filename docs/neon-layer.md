@@ -187,7 +187,8 @@ Health bullet; per-call table semantics are in
   subscriber email REFUSES it (a non-zero dept count slips past the D-1 empty
   check, and an omitted dept reads as "no calls"), the day is not claimed so
   the next poll retries, and the web view carries an explicit note. A new
-  consumer of this payload must decide what `meta.partial` means for it. Three tiers
+  consumer of this payload must decide what `meta.partial` means for it (the
+  live smoke check FAILS on it, SIG-4). Three tiers
   when Neon is down: (1) **sheet-primary, no loss** -- DQE + QCD (the sheet
   IS the authority; Neon mirrors it), so the flag flip is pre-cutover
   behavior, not a degraded one; (2) **sheet FALLBACK, disclosed** -- Direct

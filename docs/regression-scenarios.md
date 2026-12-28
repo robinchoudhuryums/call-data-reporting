@@ -131,6 +131,7 @@ S20 | Alerts preview + send flow | Subsystem: Department Dashboard
   Steps:
     - Open Alerts (admin only). Pick a date with known low-answer-rate activity.
     - Click Preview; review the table; click Send alerts; confirm the prompt.
+    - SIG-1 (2026-12-28): edit a department's rule, put ONE date (yesterday's workday, `YYYY-MM-DD`) in Skip dates and Save. The table shows it as typed, and in the Alert Config sheet the cell is plain text. Type a lone date straight into another department's cell in the sheet: the modal still shows it as `YYYY-MM-DD`. The next daily run logs both departments as `skipped -- Skip date match`. Clear them afterwards.
   Expected: preview shows "Will alert" badges (red rows) and "Healthy" (green) per dept; Send disabled until preview matches the date; after Send, status flips to "Sent" and the Alert Log table refreshes with new entries.
 
 S21 | Alerts daily trigger install/uninstall | Subsystem: Department Dashboard
@@ -138,6 +139,7 @@ S21 | Alerts daily trigger install/uninstall | Subsystem: Department Dashboard
     - In the Alerts modal "Daily trigger" section, click "Install daily trigger (8 AM)".
     - Refresh via the Apps Script editor's Triggers panel.
     - Back in the modal, click "Uninstall trigger".
+    - SIG-6 / SIG-7 (2026-12-28): after a daily run in which a below-threshold department has no manager and no Extra Recipient, Health → "Daily alerts — last run" is amber and names the department ("… had NO ONE to email (PAK)"). A reason logged `no-data` shows as "not assessed", not as checked.
   Expected: status line updates to "Daily trigger is installed... runs at 8:00 CST. Weekends are skipped."; Apps Script editor shows a `runDailyAlerts_` trigger; after uninstall, status line reverts to "No daily trigger installed."
 
 S22 | setup() creates all dashboard-managed sheets idempotently | Subsystem: Department Dashboard
@@ -392,6 +394,7 @@ S45 | Admin deletes a mistaken escalation (2a) | Subsystem: Department Dashboard
     - Optional: with Neon reachable, run `SELECT count(*) FROM escalation_activity WHERE escalation_id = '<the id>'` in the Neon console -> 0 (the trail went with the row).
     - (QF-2) On a pending card the buttons sit in ONE row: Start (solid), then Edit and Move as outline buttons, then Link department and Delete… on the right. Hover each: every one names what it does (Start: "Mark this escalation as In progress"). Move and Link department carry no "…". Clicking Move or Link department opens its form right under the row, above "Resolve / comment…". In View-as-Manager only Start remains.
     - MFC-1 / MFC-3 (2026-12-24): open "Resolve / comment…" on a pending card -- there is no "Mark resolved" checkbox; hovering Save resolution says it saves what was done and closes the escalation, and Save comment only adds a note without closing. With Neon paused (or any failing action -- Start, Delete, Remove department), the error message appears on the card itself, with the resolve block still folded; it clears on the next action.
+    - SIG-2 (2026-12-28), only where the backup workbook has rolled over (`NEON_BACKUP_SS_ARCHIVE` set): after the delete, Health → Neon backup scrub reads clean, and no workbook in the chain has a tab naming the deleted id (search each for it). If Sheets refuses to delete an archived tab, the row names the tab and the workbook and stays that way on the next run.
   Expected: as described. Clicking Delete twice quickly, or on a card another admin already deleted, shows "That escalation was already gone" and reloads -- never an error.
   Fails if: a manager sees or can invoke the control; the dialog is not danger-toned or names the patient; the trail survives the row; the usage row carries an id or PHI; or an outage-snapshot read (Neon down) still shows the deleted card.
 
@@ -887,6 +890,7 @@ S79 | Caller Lookup says how far its records reach, and reads the raw call data 
     - Same state, a number with no call at all: "No calls found in what could be searched", and the hint repeats the coverage lines.
     - Temporarily without `CDR_IMPORT_SS_ID` on the dashboard project (or on a copy of it): the warning says "The raw call data could not be searched: the dashboard has no CDR_IMPORT_SS_ID property".
     - Once Neon is reachable again and the missing days have been copied (#56 / #106): the first step's quiet line returns and the calls that were under "From the raw call data" now appear as ordinary cards with their call path -- none listed twice.
+    - SIG-8 (2026-12-28): if a lookup or an outbound section falls back while Neon is up (a slow query), the note reads "Neon is taking too long to answer" / "took too long to answer", not "unreachable", and Health → "Per-call reads (timed out or failed)" names that surface with a count for the next 24 hours.
   Expected: a result never reads as complete when it is not; nothing on the screen is a phone number, a caller's name or a call id from the raw data; a day that has per-call records is never also read from its raw tab; Operator State #54.
 
 S80 | A sub-queue's quiet day reads zero in a one-day view, and a renamed queue keeps its comparison (QSV-1, QSV-2) | Subsystem: Department Dashboard

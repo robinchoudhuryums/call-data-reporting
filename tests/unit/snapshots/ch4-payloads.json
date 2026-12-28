@@ -140,6 +140,14 @@
    },
    {
     "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "muted",
+    "value": "n/a (Neon unconfigured)",
+    "hint": ""
+   },
+   {
+    "section": "neon",
     "key": "mirror-health",
     "label": "DQE→Neon mirror",
     "status": "muted",
@@ -432,7 +440,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -551,7 +559,7 @@
     "key": "setup-sheets",
     "label": "setup()-managed sheets",
     "status": "ok",
-    "value": "12 present",
+    "value": "15 present",
     "hint": ""
    },
    {
@@ -559,7 +567,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "312000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "390000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -768,6 +776,14 @@
     "status": "warn",
     "value": "3 consecutive failure(s) — last: timeout at 2026-09-24T08:00:00Z",
     "hint": "Neon DQE reads are silently falling back to the sheet — sustained outage serves aging data (Operator State #19)."
+   },
+   {
+    "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "ok",
+    "value": "no failed read on record in the last day",
+    "hint": ""
    },
    {
     "section": "neon",
@@ -1095,7 +1111,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -1238,7 +1254,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "286000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "364000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -1446,6 +1462,14 @@
     "label": "Neon read-back health",
     "status": "muted",
     "value": "n/a (reads on sheet, no failure on record)",
+    "hint": ""
+   },
+   {
+    "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "muted",
+    "value": "n/a (Neon unconfigured)",
     "hint": ""
    },
    {
@@ -1742,7 +1766,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -1869,7 +1893,7 @@
     "key": "setup-sheets",
     "label": "setup()-managed sheets",
     "status": "ok",
-    "value": "12 present",
+    "value": "15 present",
     "hint": ""
    },
    {
@@ -1877,7 +1901,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "312000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "390000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -2086,6 +2110,14 @@
     "status": "warn",
     "value": "3 consecutive failure(s) — last: timeout at 2026-09-24T08:00:00Z",
     "hint": "Neon DQE reads are silently falling back to the sheet — sustained outage serves aging data (Operator State #19)."
+   },
+   {
+    "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "ok",
+    "value": "no failed read on record in the last day",
+    "hint": ""
    },
    {
     "section": "neon",
@@ -2413,7 +2445,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -2556,7 +2588,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "286000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "364000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -2789,6 +2821,14 @@
     "status": "warn",
     "value": "3 consecutive failure(s) — last: timeout at 2026-09-24T08:00:00Z",
     "hint": "Neon DQE reads are silently falling back to the sheet — sustained outage serves aging data (Operator State #19)."
+   },
+   {
+    "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "ok",
+    "value": "no failed read on record in the last day",
+    "hint": ""
    },
    {
     "section": "triggers",
@@ -3068,7 +3108,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -3211,7 +3251,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "286000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "364000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -3502,6 +3542,14 @@
    },
    {
     "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "ok",
+    "value": "no failed read on record in the last day",
+    "hint": ""
+   },
+   {
+    "section": "neon",
     "key": "mirror-health",
     "label": "DQE→Neon mirror",
     "status": "warn",
@@ -3722,7 +3770,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -3865,7 +3913,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "286000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "364000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {

@@ -965,6 +965,16 @@ function reportPausedMessage_(key) {
     + (note || 'It will be back soon.');
 }
 
+// SIG-8: per-call reads Neon accepted a connection for and did not answer
+// (perCallReadFailed_, NeonRead.gs -> the Health page's `percall-read` row).
+var PERCALL_READ_FAILS_PROP_ = 'NEON_PERCALL_READ_FAILS';
+var PERCALL_READ_WINDOW_MS_ = 24 * 3600 * 1000;
+var PERCALL_READ_LABELS_ = {
+  'outbound': 'Outbound report / callbacks', 'dept-outbound': 'My Department outbound',
+  'direct-lines': 'Direct-line callbacks', 'direct': 'Direct Calls report', 'heatmap': 'Abandon heatmap',
+  'journey': 'Call path', 'caller-lookup': 'Caller Lookup',
+};
+
 /**
  * Answer-rate standards (admin-tunable DISPLAY thresholds).
  *
@@ -1175,7 +1185,7 @@ var PROP_REGISTRY_ = Object.freeze({
     COMPANY_HOLIDAYS_SHEET_COPY: 'engine',   // ENG-8: last-good Company Holidays ranges (sheet-read failure fallback)
     EXCEPTION_DAYS_SHEET_COPY: 'engine',     // last-good Exception Days list (sheet-read failure fallback, #81)
     DQE_SILENCE_WATCH_LAST: 'engine', DQE_SILENCE_WATCH_LAST_RESULT: 'engine',
-    DQE_SILENCE_STREAKS: 'engine',
+    DQE_SILENCE_STREAKS: 'engine', DQE_SILENCE_RECHECK: 'engine',   // SIG-5
     ESC_REVIEW_PING_WATERMARK: 'engine',
     INGEST_WATCHDOG_LAST: 'engine', INGEST_WATCHDOG_LAST_RESULT: 'engine',
     INGEST_WATCHDOG_ALERTED: 'engine',
@@ -1188,7 +1198,7 @@ var PROP_REGISTRY_ = Object.freeze({
     NEON_BACKUP_SCRUB_PENDING: 'engine',   // ESC-D8: deleted escalation ids still in the backups
     NEON_COVERAGE_LAST: 'engine', NEON_COVERAGE_LAST_RESULT: 'engine',
     SHEET_COVERAGE_LAST: 'engine', SHEET_COVERAGE_LAST_RESULT: 'engine',
-    NEON_EGRESS_MTD: 'engine', NEON_READ_LAST_ERROR: 'engine',
+    NEON_EGRESS_MTD: 'engine', NEON_READ_LAST_ERROR: 'engine', NEON_PERCALL_READ_FAILS: 'engine',
     NEON_KEEPWARM_LAST: 'engine', NEON_KEEPWARM_LAST_RESULT: 'engine',
     NEON_RETENTION_LAST: 'engine', NEON_RETENTION_LAST_RESULT: 'engine',
     PIPELINE_WATCH_LAST: 'engine', PIPELINE_WATCH_LAST_RESULT: 'engine',

@@ -1733,6 +1733,19 @@
    * usually wants to investigate.
    */
   /**
+   * SIG-8 (cycle 262, scan F57): why a payload came from a spreadsheet copy.
+   * Every such caption said "Neon is unreachable", also when Neon was up and
+   * one query had run past the 30-second limit. PURE; `past` picks the tense.
+   * The server twin is perCallFallbackWhy_ (NeonRead.gs).
+   */
+  function neonWhy_(meta, past) {
+    var r = meta && meta.fallbackReason;
+    if (r === 'timeout') return past ? 'Neon took too long to answer' : 'Neon is taking too long to answer';
+    if (r === 'error') return 'Neon could not complete the read';
+    return past ? 'Neon was unreachable' : 'Neon is unreachable';
+  }
+
+  /**
    * Company-holiday test against the server-injected ranges
    * (window.__COMPANY_HOLIDAYS__, renderDashboard_ -- the same ranges the
    * server's countWorkingDays_ excludes), plus (#81) the all-department

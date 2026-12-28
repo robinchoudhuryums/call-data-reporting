@@ -441,7 +441,7 @@ function computeDirectCallReport_(scope) {
     // typeof-guarded like every other cross-file call here).
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'direct');
     rs.close(); stmt.close();
-    if (!json) return directCallSheetFallback_(scope, empty);
+    if (!json) return directCallSheetFallback_(scope, empty, (typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('direct', null) : null);
 
     const shaped = directCallShapePayload_(scope, JSON.parse(json));
     shaped.meta.to = effTo;
@@ -453,7 +453,7 @@ function computeDirectCallReport_(scope) {
     return dcApplyCoverageMeta_(shaped, cov);
   } catch (e) {
     Logger.log('computeDirectCallReport_ failed: ' + (e && e.message ? e.message : e));
-    return directCallSheetFallback_(scope, empty);
+    return directCallSheetFallback_(scope, empty, (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('direct', e) : null);   // SIG-8
   } finally {
     try { if (conn) conn.close(); } catch (ce) {}
   }
@@ -825,14 +825,14 @@ function dcSumKpis_(rows) {
  * the Neon query returns and shapes it through directCallShapePayload_.
  * On any failure degrades to the pre-fallback behavior (available=false).
  */
-function directCallSheetFallback_(scope, empty) {
+function directCallSheetFallback_(scope, empty, why) {   // why (SIG-8): 'timeout' | 'error' when Neon was reached
   try {
     var pw0 = computePriorWindow_(scope.from, scope.to);
     var res = directCallSheetRows_(pw0.from, scope.to);   // one read covers both windows (a clamp only narrows them)
     if (!res) { empty.meta.available = false; return empty; }
     // D1: the SAME coverage rule as the Neon path, from the sheet's dates.
     var cov = dcCoverage_(scope, res.maxDate || null, res.present || {}, dcHolidayFn_(scope));
-    if (cov.noData) { var e0 = dcApplyCoverageMeta_(empty, cov); e0.meta.fallbackSource = 'sheet'; return e0; }
+    if (cov.noData) { var e0 = dcApplyCoverageMeta_(empty, cov); e0.meta.fallbackSource = 'sheet'; if (why) e0.meta.fallbackReason = why; return e0; }
     var pw = cov.pw, effTo = cov.to;
     var deptF = scope.companyView ? null : scope.dept;
     var cur = [], prior = [];
@@ -911,6 +911,7 @@ function directCallSheetFallback_(scope, empty) {
       coverageStart: res.coverageStart,
     });
     out.meta.fallbackSource = 'sheet';
+    if (why) out.meta.fallbackReason = why;
     out.meta.to = effTo;
     directCallApplyVia_(out, null);   // DID-2: the sheet has no per-call `via` -- same shape, split unavailable
     return dcApplyCoverageMeta_(out, cov);

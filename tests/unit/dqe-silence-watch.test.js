@@ -176,7 +176,8 @@ test('O-7: an inconclusive read records a prefix-coded INCONCLUSIVE outcome, not
   } finally {
     delete h.ctx.prevBusinessDayIso_; delete h.ctx.isCompanyHoliday_; delete h.ctx.dqeSilenceReadDay_;
   }
-  assert.match(h.state.props.DQE_SILENCE_WATCH_LAST_RESULT, /^INCONCLUSIVE — QCD read failed/);
+  assert.match(h.state.props.DQE_SILENCE_WATCH_LAST_RESULT, /^INCONCLUSIVE — nothing assessed, state untouched; 2026-08-31 could not be read \(QCD read failed\) and will be re-checked on the next run$/);
+  assert.equal(h.state.props.DQE_SILENCE_RECHECK, '2026-08-31', 'SIG-5: and the day is kept');
   assert.doesNotMatch(h.state.props.DQE_SILENCE_WATCH_LAST_RESULT, /^ok/i, 'the Health classifier keys on the prefix');
   assert.equal(h.state.props.DQE_SILENCE_STREAKS, '{"CSR":{"days":1}}', 'state untouched');
 });
@@ -248,4 +249,84 @@ test('F18: zero agent rows for the whole day is INCONCLUSIVE, not every dept sil
   const real = JSON.parse(JSON.stringify(f.call('dqeSilenceReadDay_', '2026-09-02')));
   assert.equal(real.inconclusive, undefined);
   assert.deepEqual(real.perDept, [{ dept: 'CSR', qcdCalls: 40, dqeRows: 1 }, { dept: 'Sales', qcdCalls: 30, dqeRows: 0 }]);
+});
+
+// ── SIG-5 (cycle 262, scan F59): an unreadable day is read again ───────────
+// The run looked at the previous business day only, so a day that read
+// INCONCLUSIVE was skipped for good while its message promised a re-check --
+// and a two-day dark spell with one unreadable day never alerted.
+const DARK = { perDept: [{ dept: 'Field Ops Power', qcdCalls: 20, dqeRows: 0 }, { dept: 'CSR', qcdCalls: 300, dqeRows: 12 }] };
+const FINE = { perDept: [{ dept: 'Field Ops Power', qcdCalls: 20, dqeRows: 4 }, { dept: 'CSR', qcdCalls: 300, dqeRows: 12 }] };
+const BAD = { inconclusive: true, reason: 'QCD read failed: timeout' };
+/** One trigger run whose target is `target`; `reads` answers per day. */
+function watchDay_(target, reads) {
+  const asked = [];
+  h.ctx.prevBusinessDayIso_ = function () { return target; };
+  h.ctx.isCompanyHoliday_ = function () { return false; };
+  h.ctx.getAdminEmails_ = function () { return ['admin@x.com']; };
+  h.ctx.dqeSilenceReadDay_ = function (iso) { asked.push(iso); return reads[iso]; };
+  try { atWeekday(function () { h.call('runDqeSilenceWatch_'); }); }
+  finally { delete h.ctx.prevBusinessDayIso_; delete h.ctx.isCompanyHoliday_; delete h.ctx.dqeSilenceReadDay_; }
+  return { asked: asked, result: h.state.props.DQE_SILENCE_WATCH_LAST_RESULT, recheck: h.state.props.DQE_SILENCE_RECHECK,
+           streaks: JSON.parse(h.state.props.DQE_SILENCE_STREAKS || '{}') };
+}
+function freshWatch_(streaks) {
+  h.state.props = { DQE_SILENCE_WATCH_ENABLED: 'true', ADMIN_EMAILS: 'admin@x.com', DQE_SILENCE_STREAKS: JSON.stringify(streaks || {}) };
+  h.state.sentEmails.length = 0;
+}
+
+test('SIG-5: the next run reads the unreadable day first, and a two-day dark spell alerts', function () {
+  freshWatch_();
+  let r = watchDay_('2026-06-01', { '2026-06-01': BAD });
+  assert.equal(r.recheck, '2026-06-01');
+  r = watchDay_('2026-06-02', { '2026-06-01': DARK, '2026-06-02': DARK });
+  assert.deepEqual(r.asked, ['2026-06-01', '2026-06-02'], 'in date order');
+  assert.match(r.result, /^SILENT 1 dept\(s\) as of 2026-06-02 — Field Ops Power \(2d, 40 queue calls\) — alert emailed$/);
+  assert.equal(h.state.sentEmails.length, 1, 'was: day two counted as day one, no alert');
+  assert.equal(r.streaks['Field Ops Power'].since, '2026-06-01');
+  assert.equal(r.recheck, undefined, 'nothing is waiting any more');
+});
+
+test('SIG-5: consecutive unreadable days all wait; a later readable day gives up on what is still unreadable, by name', function () {
+  freshWatch_({ 'Field Ops Power': { since: '2026-05-29', days: 1, calls: 20, alerted: false, lastIso: '2026-05-29' } });
+  watchDay_('2026-06-01', { '2026-06-01': BAD });
+  let r = watchDay_('2026-06-02', { '2026-06-01': BAD, '2026-06-02': BAD });
+  assert.equal(r.recheck, '2026-06-01,2026-06-02');
+  assert.match(r.result, /^INCONCLUSIVE — .*2026-06-01, 2026-06-02 could not be read/);
+  assert.equal(r.streaks['Field Ops Power'].days, 1, 'state untouched');
+  r = watchDay_('2026-06-03', { '2026-06-01': BAD, '2026-06-02': FINE, '2026-06-03': FINE });
+  assert.equal(r.recheck, undefined);
+  assert.match(r.result, /^WARN — 2026-06-02, 2026-06-03 \(2 depts checked\); 2026-06-01 could not be read on the re-check either and is NOT assessed/);
+  assert.deepEqual(r.streaks, {}, 'the readable days ended the episode');
+});
+
+test('SIG-5: an earlier day settled while today is unreadable is assessed now; today waits', function () {
+  freshWatch_();
+  watchDay_('2026-06-01', { '2026-06-01': BAD });
+  const r = watchDay_('2026-06-02', { '2026-06-01': DARK, '2026-06-02': BAD });
+  assert.equal(r.recheck, '2026-06-02');
+  assert.match(r.result, /^INCONCLUSIVE — 2026-06-01 \(2 depts checked, 1 under-threshold streak\(s\) watched\); 2026-06-02 could not be read/);
+  assert.equal(r.streaks['Field Ops Power'].days, 1);
+});
+
+test('SIG-5: a clean run is still a plain ok; the waiting list is bounded and ignores junk', function () {
+  freshWatch_();
+  const r = watchDay_('2026-06-02', { '2026-06-02': FINE });
+  assert.equal(r.result, 'ok 2026-06-02 (2 depts checked)');
+  const d = function (raw, t) { return Array.from(h.call('dqeSilenceDays_', raw, t)); };
+  assert.deepEqual(d('', '2026-06-02'), ['2026-06-02']);
+  assert.deepEqual(d('x, 2026-06-01,2026-06-01, 2026-06-02,2026-06-09,2026-05-18,2026-05-19', '2026-06-02'), ['2026-05-19', '2026-06-01', '2026-06-02'],
+    'no junk, no repeat, nothing on or after the target, nothing older than 14 days');
+  assert.deepEqual(d('2026-05-25,2026-05-26,2026-05-27,2026-05-28,2026-05-29,2026-06-01', '2026-06-02'),
+    ['2026-05-26', '2026-05-27', '2026-05-28', '2026-05-29', '2026-06-01', '2026-06-02'], 'the newest five waiting');
+});
+
+test('SIG-5: a department that went dark and came back within the days read is not an alert', function () {
+  const days = function (list) { return list.map(function (x) { return { iso: x[0], read: x[1] }; }); };
+  const run = function (list, prev) { return JSON.parse(JSON.stringify(h.call('dqeSilenceAssessDays_', days(list), prev || {}, OPTS))); };
+  assert.deepEqual(run([['2026-06-01', DARK], ['2026-06-02', DARK], ['2026-06-03', FINE]]).alerts, []);
+  assert.deepEqual(run([['2026-06-01', DARK], ['2026-06-02', DARK], ['2026-06-03', DARK]]).alerts,
+    [{ dept: 'Field Ops Power', since: '2026-06-01', days: 3, calls: 60 }], 'once, with the final figures');
+  const open = { 'Field Ops Power': { since: '2026-05-20', days: 5, calls: 99, alerted: true, lastIso: '2026-05-29' } };
+  assert.deepEqual(run([['2026-06-01', DARK], ['2026-06-02', DARK]], open).alerts, [], 'an already-alerted episode does not re-mail');
 });

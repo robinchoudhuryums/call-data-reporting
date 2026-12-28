@@ -292,7 +292,7 @@ test('AT-1: the Outbound / Both / Direct explainers are the table\'s ⓘ; a stat
   const r = extractFn(S5, 'obViewRender_');
   assert.ok(!/notes\.push\('Connected means/.test(r), 'the Connected definition is no longer a visible note');
   assert.match(r, /info = data\.meta\.offRosterAgents/, 'the off-roster count goes to the tooltip');
-  assert.match(r, /notes\.push\('Neon is unreachable/, 'the fallback note stays visible');
+  assert.match(r, /notes\.push\(neonWhy_\(data\.meta\) \+ ', so these figures/, 'the fallback note stays visible');
   assert.match(r, /notes\.push\('Outbound capture began/, 'the capture-start note stays visible');
   assert.match(r, /note\.style\.display = notes\.length \? '' : 'none'/, 'no empty note box');
   const info = extractFn(S5, 'obInfoSync_');
@@ -404,7 +404,7 @@ test('IC-1: the two Callbacks list buttons share one row; the sub-queue line mov
   const r = extractFn(S8, 'insCbRender_');
   assert.ok(!/notes\.push\('Includes the abandoned callers/.test(r), 'the scope line is not a visible note');
   assert.match(r, /scope\.textContent = subDepts\.length \?/);
-  assert.match(r, /notes\.push\('Neon was unreachable/, 'the fallback note stays visible');
+  assert.match(r, /notes\.push\(neonWhy_\(meta, true\) \+ ': these figures/, 'the fallback note stays visible');
 });
 
 test('IC-2: Direct lines reads as a disclosure -- a chevron that turns when open', function () {

@@ -695,7 +695,10 @@ test('RO-1: a full workbook rolls over -- archived months are skipped not re-fet
   st2.getFilesByName('inbound_calls-2026-08.jsonl').next().setTrashed(true);
   assert.ok(book0.getSheetByName('inbound_calls-2026-08.jsonl'), 'the archive tab could not be deleted');
   assert.equal(st2.getFilesByName('inbound_calls-2026-08.jsonl').hasNext(), false, 'yet the store no longer shows it');
-  assert.deepEqual(Array.from(st2.staleArchive()), ['inbound_calls-2026-08.jsonl']);
+  // SIG-2: found by looking in the workbooks, so any LATER store object sees it too.
+  const later = h.call('nbStore_', { noCreate: true }).folder.superseded(function (n) { return /^inbound_calls-/.test(n); });
+  assert.deepEqual(Array.from(later).map(function (x) { return [x.tab, x.workbook, x.archived]; }),
+    [['inbound_calls-2026-08.jsonl', 'fake-ss-1', true]]);
   assert.equal(h.call('nbStore_', { noCreate: true }).folder.getFilesByName('inbound_calls-2026-08.jsonl').hasNext(), false,
     'the tombstone is stored in the active workbook, so the next run sees it too');
   book0.deleteSheet = realDelete;
@@ -749,4 +752,75 @@ test('RO-1: a scrub that cannot delete an archived copy says so -- the deleted r
   const f = h.call('nbStore_', { noCreate: true }).folder.getFilesByName('escalation_activity-2026-08.jsonl').next();
   assert.equal(f.getBlob().getDataAsString(), '{"escalation_id":"E2"}', 'the store itself reads the scrubbed copy');
   assert.equal(h.state.props.NEON_BACKUP_SS_ARCHIVE, book0.getId(), 'the scrub rolled over too');
+});
+
+// SIG-2 (cycle 262, scan F6): the test above is the FIRST pass. The stale list
+// lived on the store object, and the "does any id appear" check reads each
+// name's live copy only -- so the next pass found everything clean, let the
+// ids leave the queue and Health read clean, with the text still archived.
+const FULL_ = function () { throw new Error('The document cannot be modified. Perhaps it has grown too large?'); };
+function rolledWithStaleTab_() {
+  installSheets();
+  inbound = days('2026-09-01', '2026-09-03');
+  runAt('2026-09-26');
+  const book0 = backupBook();
+  h.call('nbStore_').folder.createFile('escalation_activity-2026-08.jsonl', '{"escalation_id":"E1"}\n{"escalation_id":"E2"}');
+  const real = { insert: book0.insertSheet, del: book0.deleteSheet };
+  book0.insertSheet = FULL_; book0.deleteSheet = FULL_;
+  h.call('nbScrubIds_', ['E1'], '2026-10-17');   // rolls over; the archive's copy cannot be deleted
+  return { book0: book0, real: real };
+}
+
+test('SIG-2: an archived copy Sheets will not delete keeps its deleted id queued on EVERY pass, and says which workbook', function () {
+  const w = rolledWithStaleTab_();
+  assert.match(JSON.stringify(w.book0.getSheetByName('escalation_activity-2026-08.jsonl')._data), /E1/, 'fixture: the text is still in the archive');
+  for (let pass = 2; pass <= 4; pass++) {
+    const res = h.call('nbScrubIds_', ['E1'], '2026-10-17');
+    assert.equal(res.ok, false, 'pass ' + pass + ' (it read clean from the second pass on)');
+    assert.match(res.errors.join(' | '), /deleted rows remain in an archived workbook .*escalation_activity-2026-08\.jsonl in workbook fake-ss-1/);
+  }
+  // Through the queue: the id stays, and Health's row reads what is left.
+  h.state.props.NEON_BACKUP_SCRUB_PENDING = JSON.stringify({ ids: ['E1'], since: '2026-10-17T00:00:00Z' });
+  const r = h.call('nbScrubPending_');
+  assert.equal(r.status, 'pending');
+  const q = JSON.parse(h.state.props.NEON_BACKUP_SCRUB_PENDING);
+  assert.deepEqual(q.ids, ['E1']);
+  assert.match(q.lastError, /in workbook fake-ss-1/);
+  // An id that is NOT in the refused tab is not held up by it.
+  assert.equal(h.call('nbScrubIds_', ['E9'], '2026-10-17').ok, true);
+  // Sheets allows the delete again: the tab goes and the queue drains.
+  w.book0.deleteSheet = w.real.del;
+  const done = h.call('nbScrubPending_');
+  assert.equal(done.status, 'ok');
+  assert.equal(h.state.props.NEON_BACKUP_SCRUB_PENDING, undefined);
+  assert.equal(w.book0.getSheetByName('escalation_activity-2026-08.jsonl'), null);
+});
+
+test('SIG-2: tombstoned, half-written and unindexed copies are swept; live copies and other tables are not touched', function () {
+  const w = rolledWithStaleTab_();
+  w.book0.deleteSheet = w.real.del; w.book0.insertSheet = w.real.insert;
+  const book1 = h.state.createdSpreadsheets[1];
+  const put = function (book, name, line) { const sh = book.insertSheet(name); sh.getRange(1, 1, 1, 1).setValues([[line]]); };
+  put(w.book0, 'escalations-2026-09-19.jsonl', '{"id":"E1"}');                      // no _index names it
+  put(w.book0, 'escalations-2026-09-26.jsonl~writing', '{"id":"E1"}');              // a write stopped before its swap
+  put(book1, 'escalation_activity-2026-07.jsonl~writing', '{"escalation_id":"E1"}');
+  put(w.book0, 'inbound_calls-2026-07.jsonl~writing', '{"note":"E1"}');             // not an escalation file
+  const res = h.call('nbScrubIds_', ['E1'], '2026-10-17');
+  assert.deepEqual([res.ok, Array.from(res.errors)], [true, []]);
+  const tabs = function (b) { return Array.from(b.getSheets()).map(function (s) { return s.getName(); }); };
+  assert.ok(!tabs(w.book0).concat(tabs(book1)).some(function (n) { return /^escalation.*(~writing|2026-09-19)/.test(n); }));
+  assert.equal(w.book0.getSheetByName('escalation_activity-2026-08.jsonl'), null, 'the shadowed copy too');
+  assert.ok(w.book0.getSheetByName('inbound_calls-2026-07.jsonl~writing'), 'only escalation files are the scrub\'s');
+  const live = h.call('nbStore_', { noCreate: true }).folder;
+  assert.equal(live.getFilesByName('escalation_activity-2026-08.jsonl').next().getBlob().getDataAsString(), '{"escalation_id":"E2"}');
+  assert.ok(live.getFilesByName('escalations-2026-09-26.jsonl').hasNext(), 'the archive\'s LIVE snapshot stays');
+});
+
+test('SIG-2: a refused tab that cannot be read either is not assumed clean', function () {
+  const w = rolledWithStaleTab_();
+  const sh = w.book0.getSheetByName('escalation_activity-2026-08.jsonl');
+  sh.getRange = function () { throw new Error('Service Spreadsheets timed out'); };
+  const res = h.call('nbScrubIds_', ['E9'], '2026-10-17');
+  assert.equal(res.ok, false);
+  assert.match(res.errors.join(' | '), /escalation_activity-2026-08\.jsonl in workbook fake-ss-1/);
 });

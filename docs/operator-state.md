@@ -118,7 +118,10 @@ When something looks wrong, before assuming a code bug, check:
      hour out. At the 12:00 cutoff it assesses anyway and records `LATE …`
      (the Health `out-alerts` row warns). `ALERTS_RUN_MARKER` holds the last
      assessed date, so a retry never re-alerts. An `EMPTY …` outcome means
-     every dept had no data. A leftover `runDailyAlertsRetry_` trigger is
+     every dept had no data. `WARN … NO ONE to email (…)` (SIG-6) names each
+     dept that was below its threshold with no recipient: add a manager in
+     Access Control, an Extra Recipient on its rule, or list its ALL manager in
+     `ALL_DEPT_NOTIFY_OPT_IN` (#58). A leftover `runDailyAlertsRetry_` trigger is
      normal while a day is deferred, and uninstalling the alert trigger
      removes it too. **B2/ENG-1 (2026-10-12):** reinstalling the daily
      trigger (Alerts modal) no longer deletes a pending retry -- the install
@@ -472,6 +475,16 @@ When something looks wrong, before assuming a code bug, check:
     (it connects via `getDashboardNeonConn_({skipReadHealth:true})`), so a
     warm-ping blip can't show a sticky false "read-back FAILING" while reads
     are still on the sheet -- the warm ping cannot pollute it (F29). Since NEO-3, recording is opt-IN (`{recordReadHealth:true}`, passed only by the three DQE read-back readers) -- non-DQE Neon surfaces (Inbound report/heatmap, Caller Lookup, escalation writes, config readers) neither record nor clear it, so the line is strictly a DQE read-back signal.
+    **The per-call surfaces have their own row (SIG-8, 2026-12-28):**
+    `percall-read` ("Per-call reads (timed out or failed)", Neon section) counts,
+    per surface over the last day, the reads Neon accepted a connection for and
+    did not answer (`NEON_PERCALL_READ_FAILS`, engine-written; no error text is
+    kept). The page shows its sheet copy and now says "Neon took too long to
+    answer" instead of "Neon was unreachable". A one-off is Neon waking up; one
+    surface timing out again and again means its query is too heavy for the
+    30-second limit at that window -- a shorter range, or an index. Each such
+    load costs the viewer up to 30 s, because a fallback is never cached. A
+    DOWN connection is not counted here: `neon-conf` and the pings show that.
 21. Report cache warming (optional; `CacheWarm.gs`). Toggle from the Alerts
     modal → **Report cache warming** section (`installCacheWarmTrigger` /
     `uninstallCacheWarmTrigger`, both `assertAdmin_`-gated). When enabled it
@@ -864,8 +877,7 @@ When something looks wrong, before assuming a code bug, check:
     newer copy (or tombstone) in the active workbook shadows the archive's.
     **Keep the old workbooks** -- an archive that cannot be opened FAILS the
     run; remove its id from `NEON_BACKUP_SS_ARCHIVE` only if it was deleted on
-    purpose. A scrub (ESC-D8) that cannot delete an archive's stale tab says
-    so on the scrub's Health row. The outcome says
+    purpose. The outcome says
     which store was used (`| store sheets (Drive unavailable: ...)`), and
     the Health section links the workbook. Set `NEON_BACKUP_STORE=sheets`
     to skip the Drive attempt entirely. **Once the workbook exists it STAYS
@@ -911,7 +923,19 @@ When something looks wrong, before assuming a code bug, check:
     ids wait in `NEON_BACKUP_SCRUB_PENDING`; the next backup run finalizes
     the month from Neon and retries, and `runNeonBackupScrubNow()` (editor)
     retries at once. The Health page's `backup-scrub` row shows how many wait
-    and why; it never turns the backup row red. A restore leaves out the rows
+    and why; it never turns the backup row red. **Archived copies (SIG-2,
+    2026-12-28):** after a rollover an older copy of a file can sit in an
+    archive behind the newer one, when Sheets refused to delete its tab. The
+    scrub now looks at every such unreachable escalation tab in every workbook
+    on every run (also half-written `…~writing` tabs), deletes it, and keeps an
+    id queued while a tab that names it cannot be deleted. The row then reads
+    "deleted rows remain in an archived workbook … `<tab>` in workbook `<id>`":
+    open `https://docs.google.com/spreadsheets/d/<id>`, delete that tab by
+    hand, then run `runNeonBackupScrubNow()`. Before this fix the row said so
+    once and read clean from the next run on, and the ids left the queue -- so
+    **if you deleted an escalation after a rollover (`NEON_BACKUP_SS_ARCHIVE`
+    is set), look once in each archive workbook for an `escalation…` tab that
+    the active workbook also has, and delete it.** A restore leaves out the rows
     of any id still waiting. **What it cannot reach:** Drive keeps a file's
     earlier revisions for 30 days, and the backup workbook keeps its version
     history -- delete those by hand (File -> Version history) if a deleted
@@ -1874,7 +1898,11 @@ When something looks wrong, before assuming a code bug, check:
     cross-checked the two. The DQE read goes through the DAL
     (`getDqeReadSource_`-aware), the QCD read through `readQcdGrid_`;
     an unreadable source is INCONCLUSIVE (state untouched, never a false
-    alarm). Health page: the `trg-dqesilence` readiness row + the
+    alarm). **SIG-5 (2026-12-28): that day is read again on the next run**,
+    before the run's own day (`DQE_SILENCE_RECHECK`, engine-written, at most 5
+    days and none older than 14). It used to be skipped for good. If the day is
+    still unreadable once a later one can be read, it is given up on and named:
+    the outcome leads `WARN — …` for that one run. Health page: the `trg-dqesilence` readiness row + the
     `out-dqesilence` outcome row (`DQE_SILENCE_WATCH_LAST_RESULT`,
     prefix-coded `ok` / `SILENT n dept(s)` / `INCONCLUSIVE …` (O-7:
     needs-attention, not green) / `ERROR`; B2/ENG-2, 2026-10-12: a dept still
@@ -2917,9 +2945,12 @@ When something looks wrong, before assuming a code bug, check:
        read `MISMATCH ... do NOT un-gate` for a company window holding a CSR
        or Spanish abandon, or an exception day -- that was the tool comparing
        two different populations, not the reports disagreeing. It now compares
-       every abandon on both sides (`callback.abandonedTotalAll`), with
-       exception days included on both. Re-run it before reading anything
-       into an older MISMATCH.**
+       every abandon on both sides (`callback.abandonedTotalAll`).
+       **SIG-3 (2026-12-28): both sides now leave exception days (#81) OUT,
+       as the two reports do.** From EXC-3 (cycle 260) until this fix the tool
+       put them back on the Inbound side only, so a window holding an
+       exception day with abandons read MISMATCH again. Re-run it before
+       reading anything into an older MISMATCH.**
     3. **Read the verdict literally.** Release ONLY on `ok parity`.
        **INCONCLUSIVE is not a pass** — a window with zero abandons reports it
        by construction, so widen the window and re-run. FAILED and MISMATCH

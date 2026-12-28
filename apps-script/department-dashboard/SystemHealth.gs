@@ -632,6 +632,31 @@ function healthHistoricalSortRow_(add, ctx) {
   } catch (eHs) { add('pipeline', 'historical-sort', 'Nightly historical sort check', 'warn', 'probe failed', String(eHs && eHs.message || eHs)); }
 }
 
+/** PURE. The Health `percall-read` verdict: { status, value, hint }. Fail counts age out after a day. */
+function perCallReadVerdict_(raw, nowMs) {
+  var all = {};
+  try { all = JSON.parse(raw || '{}') || {}; } catch (e) { all = {}; }
+  var rows = Object.keys(all).filter(function (k) {
+    return all[k] && nowMs - (Number(all[k].at) || 0) <= PERCALL_READ_WINDOW_MS_;
+  }).map(function (k) {
+    return { label: PERCALL_READ_LABELS_[k] || k, at: Number(all[k].at), t: Number(all[k].timeouts) || 0, e: Number(all[k].errors) || 0 };
+  }).sort(function (a, b) { return (b.t + b.e) - (a.t + a.e) || (a.label < b.label ? -1 : 1); });
+  if (!rows.length) return { status: 'ok', value: 'no failed read on record in the last day', hint: '' };
+  var timedOut = rows.some(function (r) { return r.t > 0; });
+  return {
+    status: 'warn',
+    value: rows.map(function (r) {
+      return r.label + ': ' + [r.t ? r.t + ' timed out' : '', r.e ? r.e + ' failed' : ''].filter(Boolean).join(', ')
+        + ' (last ' + Utilities.formatDate(new Date(r.at), TZ, 'MMM d HH:mm') + ')';
+    }).join(' · '),
+    hint: 'Neon accepted the connection but did not answer these reads, so the page showed its sheet copy instead. '
+      + (timedOut ? 'A timeout is a query that ran past the 30-second limit: the viewer waits that long on '
+        + 'every load, because a fallback is never cached. A one-off is usually Neon waking up; one that repeats is a window too wide '
+        + 'or a table that needs an index (Operator State #20). ' : '')
+      + 'The error itself is in the dashboard project\'s Executions list. Ages out a day after the last failure.',
+  };
+}
+
 /** CH-4: Health section -- Neon config, read volume, mail quota, read sources (sets ctx.neonConfigured). */
 function healthNeonConfigRows_(add, ctx) {
   // ── Neon ────────────────────────────────────────────────────────────
@@ -750,6 +775,13 @@ function healthNeonConfigRows_(add, ctx) {
         'Neon DQE reads are silently falling back to the sheet — sustained outage serves aging data (Operator State #19).');
     }
   } catch (e) { add('neon', 'read-health', 'Neon read-back health', 'warn', 'probe failed', String(e && e.message || e)); }
+
+  // SIG-8: per-call reads Neon was reached for and did not answer (NeonRead.gs).
+  try {
+    var pcv = perCallReadVerdict_(props.getProperty(PERCALL_READ_FAILS_PROP_), Date.now());
+    if (!neonConfigured) add('neon', 'percall-read', 'Per-call reads (timed out or failed)', 'muted', 'n/a (Neon unconfigured)');
+    else add('neon', 'percall-read', 'Per-call reads (timed out or failed)', pcv.status, pcv.value, pcv.hint);
+  } catch (e) { add('neon', 'percall-read', 'Per-call reads (timed out or failed)', 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
 /** CH-4: Health section -- the LIVE-Neon probes on ONE shared connection (the part=neon pass, R21). */
@@ -1429,7 +1461,12 @@ function healthSetupSheetsRow_(add) {
                     'Dept Config', 'Report Usage',
                     'Queue Report Subscribers',    // O-5: the tenth setup() sheet (INV-12)
                     'Company Holidays',            // H1: the eleventh (the holiday source, Operator State #27)
-                    'Dashboard Standards'];        // H2: the twelfth (the published standards, Operator State #37)
+                    'Dashboard Standards',         // H2: the twelfth (the published standards, Operator State #37)
+                    // SIG-9 (cycle 262, scan F47): the last three were never added
+                    // here. Callback Number Log matters most -- a number is
+                    // revealed only after its row lands there (#95).
+                    // system-health.test.js compares this list to setup()'s own.
+                    'Exception Days', 'Partial Days', 'Callback Number Log'];
     var missing = expected.filter(function (n) { return !ss.getSheetByName(n); });
     add('sheets', 'setup-sheets', 'setup()-managed sheets',
       missing.length ? 'warn' : 'ok',

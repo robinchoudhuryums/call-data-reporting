@@ -1307,8 +1307,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   append marks its rows `logFailed` and the outcome `FAILED-LOG` (ENG-7,
   INV-34). Each run's
   outcome (a throw included) also lands in `ALERTS_LAST(_RESULT)` for the
-  Health page's `out-alerts` row, as each digest cadence's does in
-  `out-digest-<cadence>` (O-5).
+  Health page's `out-alerts` row (a `no-recipients` leads it `WARN`, SIG-6),
+  as each digest cadence's does in `out-digest-<cadence>` (O-5).
 - **Header freshness pill goes amber (`--stale`) past 36h.** The "Data through
   Mon May 19 · 14h ago" badge in `.header-meta` computes hours
   since end-of-day on the most recent date returned by
@@ -1579,7 +1579,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   top 5 tables (neon-retention.test.js). Every other row is described in its Operator State item
   (`build-stamp` / `deploy-currency` #2, `retention-risk` #40/#43, `workbook-cells` #62,
   `backup-scrub` #28, `fallback-inbound` / `fallback-outbound` #49/#50, `queue-unmapped` #41,
-  `percall-ledger` #35, `rule-register` #96, `history-owed` #105, `run-ledger` / `finish-owed` #107, `dialin-party` #104, the Release readiness section #63/#95, ...).
+  `percall-ledger` #35, `percall-read` #20, `rule-register` #96, `history-owed` #105, `run-ledger` / `finish-owed` #107, `dialin-party` #104, the Release readiness section #63/#95, ...).
   **Install readiness: a trigger being
   installed does NOT mean its engine runs.** Eight engines gate their handler
   BODY on an `*_ENABLED` Script Property (`NEON_KEEPWARM`, `INGEST_WATCHDOG`,

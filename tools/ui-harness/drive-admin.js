@@ -228,6 +228,9 @@ const MODALS = [
           && /Inbound/.test(d.rawRows[1]) && /not answered/.test(d.rawRows[1]) && /\(no one named\)/.test(d.rawRows[1])
           && d.rawFirst !== -1 && d.rawFirst < d.recFirst && /2 from the raw call data/.test(d.title) && !d.digits,
         JSON.stringify({ rows: d.rawRows, title: d.title, order: [d.rawFirst, d.recFirst] }));
+      const slow = await run('slow');
+      record('SIG-8: a lookup whose query timed out says Neon was slow, not unreachable',
+        /Neon is taking too long to answer, so this list comes from the Inbound Calls \/ Outbound Calls tab copies/.test(slow.cov) && !/unreachable/.test(slow.cov), slow.cov);
       const c = await run('current');
       record('CLR-1: current records carry one quiet line and no warning',
         c.results && !c.covWarn && c.covRole === 'note' && /Last contact on record: /.test(c.cov) && !/not complete/.test(c.cov)

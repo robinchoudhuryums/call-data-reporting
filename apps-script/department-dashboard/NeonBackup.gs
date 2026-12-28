@@ -750,6 +750,7 @@ function nbStore_(opts) {
 
 var NB_SHEETS_WORKBOOK_NAME_ = 'Dashboard Neon Backups';
 var NB_SHEETS_INDEX_TAB_ = '_index';
+var NB_WRITING_SUFFIX_RE_ = /~writing$/;   // nbSheetsWriteTab_'s temp tab, swapped in when complete
 var NB_CELL_CHARS_ = 45000;          // under Sheets' 50,000-char per-cell cap
 var NB_WRITE_BATCH_ROWS_ = 2000;     // bounds each setValues payload
 var NB_SHEETS_CELL_CAP_ = 10000000;  // Google's per-workbook cap (ALLOCATED cells, #62)
@@ -826,7 +827,7 @@ function nbSheetsFullError_(e) {
 
 /**
  * The layered Sheets store: the active workbook plus its read-only archives,
- * behind the same Drive-folder interface (plus rolledOver() / staleArchive()).
+ * behind the same Drive-folder interface (plus rolledOver() / superseded()).
  */
 function nbSheetsChainFor_(activeSs, archiveIds, props) {
   var archives = archiveIds.map(function (id) {
@@ -841,7 +842,6 @@ function nbSheetsChainFor_(activeSs, archiveIds, props) {
   });
   var active = { ss: activeSs, f: nbSheetsFolderFor_(activeSs, { tombstones: archives.length > 0 }) };
   var rolled = null;
-  var stale = [];
   var layers = function () { return [active.f].concat(archives.map(function (a) { return a.f; })); };
   var resolve = function (n) {
     var ls = layers();
@@ -874,8 +874,11 @@ function nbSheetsChainFor_(activeSs, archiveIds, props) {
       active.f._write(n, c);
     }
   };
+  // Best-effort: a tab Sheets refuses to delete stays behind the newer copy.
+  // superseded() finds it again on every later run -- a list kept here lived
+  // only as long as this object, which is how a scrub came to report clean.
   var dropArchived = function (layer, n) {
-    try { layer._dropTab(n); } catch (e) { if (stale.indexOf(n) < 0) stale.push(n); }
+    try { layer._dropTab(n); } catch (e) { Logger.log('[RO-1] archived tab ' + n + ' could not be deleted: ' + (e && e.message ? e.message : e)); }
   };
   var fileObj = function (n, layer) {
     return {
@@ -911,7 +914,26 @@ function nbSheetsChainFor_(activeSs, archiveIds, props) {
     },
     cellsUsedPct: function () { return active.f.cellsUsedPct(); },
     rolledOver: function () { return rolled; },
-    staleArchive: function () { return stale.slice(); },
+    // SIG-2 (cycle 262, scan F6): every tab that is PHYSICALLY in a workbook
+    // of the chain but is not the copy its name resolves to -- an archive's
+    // copy shadowed by a newer one or by a tombstone, whose delete Sheets
+    // refused; or a tab no _index names (a write stopped before its swap
+    // leaves `<name>~writing`). No reader of the store can reach these, so
+    // nothing else ever looks inside them. `match(name)` picks by file name.
+    superseded: function (match) {
+      var out = [];
+      layers().forEach(function (l) {
+        l._tabNames().forEach(function (tab) {
+          var name = tab.replace(NB_WRITING_SUFFIX_RE_, '');
+          if (tab === NB_SHEETS_INDEX_TAB_ || !match(name)) return;
+          if (tab === name && resolve(name) === l) return;   // the live copy
+          out.push({ tab: tab, workbook: l.getId(), archived: l !== active.f,
+                     read: function () { return l._readTab(tab); },
+                     drop: function () { l._dropTab(tab); } });
+        });
+      });
+      return out;
+    },
   };
 }
 
@@ -985,6 +1007,8 @@ function nbSheetsFolderFor_(ss, opts) {
     _trash: function (name) { fileObj(name).setTrashed(true); },
     _tombstone: function (name) { dropTab(name); index[name] = -1; saveIndex(); },
     _dropTab: dropTab,
+    _tabNames: function () { return ss.getSheets().map(function (sh) { return sh.getName(); }); },
+    _readTab: function (tab) { return nbSheetsReadTab_(ss, tab); },
   };
 }
 
@@ -1335,12 +1359,29 @@ function nbScrubIds_(ids, todayIso) {
         res.files++;
         res.lines += removed;
       });
-      // RO-1: the scrubbed copy shadows an archive's, but if Sheets refused to
-      // delete the archive's stale tab the deleted rows are still in it.
-      var staleTabs = (typeof s.folder.staleArchive === 'function') ? s.folder.staleArchive() : [];
-      if (staleTabs.length) {
+      // SIG-2: then the copies no name resolves to (superseded(), above). The
+      // loop reads each name's LIVE copy only, so an archived tab Sheets had
+      // refused to delete was reported once, by the pass that shadowed it;
+      // the next pass found the live copy clean, let the ids leave the queue
+      // and Health read clean, with the text still in the archive. Such a tab
+      // is deleted here whatever it holds (it is unreachable garbage the store
+      // already tried to delete); one that still cannot be deleted and names a
+      // queued id keeps that id queued, on every run.
+      var held = [];
+      if (typeof s.folder.superseded === 'function') {
+        s.folder.superseded(function (n) { return NB_SCRUB_SNAPSHOT_RE_.test(n) || NB_SCRUB_ACTIVITY_RE_.test(n); })
+          .forEach(function (x) {
+            var why = '';
+            try { x.drop(); return; } catch (de) { why = (de && de.message) ? de.message : String(de); }
+            var text = null;
+            try { text = String(x.read() || ''); } catch (re) { text = null; }   // unreadable: not known clean
+            if (text !== null && !ids.some(function (id) { return text.indexOf(id) !== -1; })) return;
+            held.push(x.tab + ' in workbook ' + x.workbook + ' (' + String(why).slice(0, 80) + ')');
+          });
+      }
+      if (held.length) {
         res.errors.push(s.label + ': deleted rows remain in an archived workbook (Sheets refused to delete its tab): '
-          + staleTabs.join(', '));
+          + held.join(', '));
       }
     } catch (e) {
       res.errors.push(s.label + ': ' + ((e && e.message) ? e.message : e));

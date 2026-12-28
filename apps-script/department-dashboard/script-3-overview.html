@@ -2855,7 +2855,7 @@
       return;
     }
     ovCbDeptState_(meta.fallbackSource === 'sheet'
-      ? 'Neon was unreachable: these figures come from the Outbound Calls tab'
+      ? neonWhy_(meta, true) + ': these figures come from the Outbound Calls tab'
         + (meta.fallbackThrough ? ' (through ' + meta.fallbackThrough + ')' : '') + '.'
       : '');
     if (content) content.style.display = '';

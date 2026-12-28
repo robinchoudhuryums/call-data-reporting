@@ -370,7 +370,7 @@ function obEmailCaveats_(data) {
       + 'Map its queue names in Dept Config (admin).');
   }
   if (meta.fallbackSource === 'sheet') {
-    out.push('Neon was unreachable: these figures come from the Outbound Calls tab'
+    out.push(((typeof perCallFallbackWhy_ === 'function') ? perCallFallbackWhy_(meta) : 'Neon was unreachable') + ': these figures come from the Outbound Calls tab'
       + (meta.fallbackThrough ? ' (through ' + meta.fallbackThrough + ')' : '') + '.');
   }
   if (cb.dataLagging && cb.dataThrough) {
@@ -679,13 +679,14 @@ function computeOutboundReport_(scope) {
     const json = rs.next() ? rs.getString('j') : null;
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'outbound');
     rs.close(); stmt.close();
-    if (!json) return outboundSheetFallback_(scope);
+    if (!json) return outboundSheetFallback_(scope, (typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('outbound', null) : null);
 
     const obj = JSON.parse(json);
     return outboundShapeReport_(scope, obj, buildDeptsByAgent_(), cbDept, pw);
   } catch (e) {
     Logger.log('computeOutboundReport_ failed: ' + (e && e.message ? e.message : e));
-    return outboundSheetFallback_(scope);
+    // SIG-8: a connection that worked and a read that did not (a timeout, mostly).
+    return outboundSheetFallback_(scope, (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('outbound', e) : null);
   } finally {
     if (conn) { try { conn.close(); } catch (ce) { /* already closed */ } }
   }
@@ -2294,7 +2295,7 @@ function obDirectSource_(scope, extraDays) {
   const deptsByAgent = buildDeptsByAgent_();
   const names = scope.companyView ? null
     : obDirectScopeNames_(scope.scopeDepts && scope.scopeDepts.length ? scope.scopeDepts : [scope.dept], deptsByAgent);
-  let conn = null;
+  let conn = null, why = null;   // SIG-8: why Neon did not serve this (null = no connection)
   try {
     conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
     if (conn) {
@@ -2311,6 +2312,7 @@ function obDirectSource_(scope, extraDays) {
     }
   } catch (e) {
     Logger.log('obDirectSource_: Neon read failed, trying the export tabs: ' + (e && e.message ? e.message : e));
+    why = (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('direct-lines', e) : null;
   }
   if (conn) { try { conn.close(); } catch (ce) { /* already closed */ } }
   const readFrom = obEpReadSpan_(scope.from, scope.to, extraDays).abFrom;   // B1/PC-1: the lookback
@@ -2333,6 +2335,7 @@ function obDirectSource_(scope, extraDays) {
     detail: function (keys) { return obDirectDetailFromGrid_(ib.grid, keys); },
     fallbackSource: 'sheet',
     fallbackThrough: through,
+    fallbackReason: why,
     fallbackCoverageStart: coverage,
     close: function () {},
   };
@@ -2537,6 +2540,7 @@ function getOutboundDirectCallbacks(req) {
       // FO-2: the export tabs answered -- disclosed, and never cached (the
       // CE-1 fallback rule), so the next request tries Neon again.
       out.meta.fallbackSource = src.fallbackSource;
+      if (src.fallbackReason) out.meta.fallbackReason = src.fallbackReason;   // SIG-8
       out.meta.fallbackThrough = src.fallbackThrough || null;
       out.meta.fallbackCoverageStart = src.fallbackCoverageStart || null;
       logReportUsage_('outbound:direct', scope.dept || '(all)', scope.user, false);
@@ -2592,6 +2596,7 @@ function getOutboundDirectRepeats(req) {
     if (d.exceptionDays) out.meta.exceptionDays = d.exceptionDays;   // EXC-3 (absent when none)
     if (src.fallbackSource) {
       out.meta.fallbackSource = src.fallbackSource;
+      if (src.fallbackReason) out.meta.fallbackReason = src.fallbackReason;   // SIG-8
       out.meta.fallbackThrough = src.fallbackThrough || null;
       out.meta.fallbackCoverageStart = src.fallbackCoverageStart || null;
     }
@@ -2722,19 +2727,15 @@ function outboundVettingCheckRun_() {
     return logStatusReturn_({ result: 'FAILED (outbound served from the ' + ob.meta.fallbackSource
       + ' copy — Neon unreachable; vetting must compare the live Neon paths, re-run when it is back) ' + label });
   }
-  // GCA-1: like for like. The callback figures still count exception days
-  // (#81 phase 2 left them out of the per-call report TOTALS only), so the
-  // Inbound side is computed with them INCLUDED for this comparison -- the
-  // admin include switch, set for this execution and restored after.
-  let ib;
-  const hadInclude = (typeof exceptionIncludeOn_ === 'function') ? exceptionIncludeOn_() : false;
-  try {
-    if (typeof EXCEPTION_INCLUDE_MEMO_ !== 'undefined') EXCEPTION_INCLUDE_MEMO_ = true;
-    ib = computeInboundReport_({ from: from, to: to, dept: dept,
-      deptQueues: deptQueues, companyView: scope.companyView });
-  } finally {
-    if (typeof EXCEPTION_INCLUDE_MEMO_ !== 'undefined') EXCEPTION_INCLUDE_MEMO_ = hadInclude;
-  }
+  // SIG-3 (cycle 262, scan F48): like for like, both sides exactly as the
+  // reports serve them. GCA-1 computed the Inbound side with exception days
+  // (#81) INCLUDED, because the callback counts then still held them. EXC-3
+  // later took them out of the callback counts (obExcSql_), so the override
+  // compared a side without the day to one with it: any window holding an
+  // exception day with abandons read MISMATCH, "do NOT un-gate". Both sides now
+  // drop the same days (same scope: obExcDept_ here, scope.dept there).
+  const ib = computeInboundReport_({ from: from, to: to, dept: dept,
+    deptQueues: deptQueues, companyView: scope.companyView });
   if (!ib || ib.meta.available === false) {
     return logStatusReturn_({ result: 'FAILED (inbound compute unavailable — Neon unreachable?) ' + label });
   }
@@ -2749,7 +2750,7 @@ function outboundVettingCheckRun_() {
     ? ob.callback.abandonedTotalAll : ob.callback.abandonedTotal) || 0;
   const ibAbandoned = Number(ib.kpis.abandoned) || 0;
   Logger.log('parity: outbound abandons (every department, before the company-view exclusion)=%s vs inbound kpis.abandoned=%s, '
-    + 'exception days included on both sides (%s)', obAbandoned, ibAbandoned, label);
+    + 'exception days left out on both sides (%s)', obAbandoned, ibAbandoned, label);
   if (obAbandoned !== ibAbandoned) {
     return logStatusReturn_({
       result: 'MISMATCH parity: outbound=' + obAbandoned + ' vs inbound=' + ibAbandoned
@@ -5940,9 +5941,10 @@ function obBuildBlobFromGrids_(scope, obGrid, ibGrid, pw, deptQueues) {
 /**
  * Sheet-sourced twin of computeOutboundReport_. Returns a shaped payload with
  * meta.fallbackSource='sheet' (+ fallbackThrough), or an unavailable payload
- * when the export tabs aren't there. Never throws to the caller.
+ * when the export tabs aren't there. Never throws to the caller. `why` (SIG-8)
+ * is set only when Neon was reached and the read failed: 'timeout' | 'error'.
  */
-function outboundSheetFallback_(scope) {
+function outboundSheetFallback_(scope, why) {
   var out = emptyOutboundReport_(scope);
   try {
     var deptQueues = scope.companyView ? [] : inboundQueuesForDept_(scope.dept);
@@ -5966,6 +5968,7 @@ function outboundSheetFallback_(scope) {
     var shaped = outboundShapeReport_(scope, blob, buildDeptsByAgent_(), cbDept, pw);
     shaped.meta.fallbackSource = 'sheet';
     shaped.meta.fallbackThrough = through;
+    if (why) shaped.meta.fallbackReason = why;
     return shaped;
   } catch (e) {
     Logger.log('outboundSheetFallback_ failed (best-effort): ' + (e && e.message ? e.message : e));
@@ -6463,7 +6466,7 @@ function deptObExceptions_(scope, deptsByAgent) {
 function computeDeptOutbound_(scope) {
   var deptsByAgent = buildDeptsByAgent_();
   var exc = deptObExceptions_(scope, deptsByAgent);   // EXC-2 (#81)
-  var conn = null, shaped = null;
+  var conn = null, shaped = null, why = null;   // SIG-8
   try {
     conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
     if (conn) {
@@ -6486,6 +6489,7 @@ function computeDeptOutbound_(scope) {
   } catch (e) {
     Logger.log('computeDeptOutbound_ Neon read failed (falling back to the sheet): '
       + (e && e.message ? e.message : e));
+    why = (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('dept-outbound', e) : null;
     shaped = null;
   } finally {
     if (conn) { try { conn.close(); } catch (ce) { /* closed */ } }
@@ -6500,6 +6504,7 @@ function computeDeptOutbound_(scope) {
           deptsByAgent, null);
         shaped.meta.fallbackSource = 'sheet';
         shaped.meta.fallbackThrough = ob.through || null;
+        if (why) shaped.meta.fallbackReason = why;
       }
     } catch (e2) {
       Logger.log('computeDeptOutbound_ sheet fallback failed: ' + (e2 && e2.message ? e2.message : e2));
@@ -6512,6 +6517,7 @@ function computeDeptOutbound_(scope) {
     excl[d] = (typeof teamAvgExcludeSet_ === 'function') ? teamAvgExcludeSet_(d) : {};
   });
   var projected = deptOutboundProject_(scope, shaped, excl);
+  if (shaped.meta.fallbackReason) projected.meta.fallbackReason = shaped.meta.fallbackReason;   // SIG-8
   // EXC-2: the days left out, named with the departments a scoped one left.
   if (exc.days.length) {
     projected.meta.exceptionDays = exc.days.map(function (d) {

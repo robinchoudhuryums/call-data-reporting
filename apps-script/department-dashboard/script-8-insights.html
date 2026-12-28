@@ -3020,7 +3020,7 @@
         + cur.scope.others.join(', ') + ' (' + fmtNumber(cur.scope.tablePlaced) + ' placed in all).');
     }
     if (cur.meta.fallbackSource === 'sheet') {
-      notes.push('Neon was unreachable: these figures come from the Outbound Calls tab'
+      notes.push(neonWhy_(cur.meta, true) + ': these figures come from the Outbound Calls tab'
         + (cur.meta.fallbackThrough ? ' (through ' + cur.meta.fallbackThrough + ')' : '') + '.');
     }
     if (prior && !usable && prior.meta && prior.meta.coverageStart && meta.priorFrom < prior.meta.coverageStart) {
@@ -3269,7 +3269,7 @@
       scope.style.display = subDepts.length ? '' : 'none';
     }
     if (meta.fallbackSource === 'sheet') {
-      notes.push('Neon was unreachable: these figures come from the Outbound Calls tab'
+      notes.push(neonWhy_(meta, true) + ': these figures come from the Outbound Calls tab'
         + (meta.fallbackThrough ? ' (through ' + meta.fallbackThrough + ')' : '') + '.');
     }
     var note = $('ins-cb-note');

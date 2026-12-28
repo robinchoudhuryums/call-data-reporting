@@ -1537,7 +1537,7 @@
         body.insertBefore(fbNote, body.firstChild);
       }
       if (fbNote) {
-        fbNote.textContent = 'Served from the Direct Call History sheet (live database unavailable). '
+        fbNote.textContent = 'Served from the Direct Call History sheet (' + neonWhy_(meta, true) + '). '
           + 'The sheet is the primary store for this data, so these figures are complete.';
         fbNote.style.display = '';
       }
@@ -3107,7 +3107,7 @@
       const nb = [];
       if (meta.fallbackSource === 'sheet') {
         // FO-2: the spreadsheet copy answered while Neon was unreachable.
-        nb.push('Neon was unreachable: these figures come from the Inbound Calls and Outbound Calls tabs'
+        nb.push(neonWhy_(meta, true) + ': these figures come from the Inbound Calls and Outbound Calls tabs'
           + (meta.fallbackThrough ? ' (through ' + meta.fallbackThrough + ')' : '') + '.');
         if (meta.fallbackCoverageStart && meta.fallbackCoverageStart > meta.from) {
           nb.push('The copy names the line each call rang only from ' + meta.fallbackCoverageStart
@@ -3159,7 +3159,7 @@
     }
     const eps = (resp && resp.episodes) || [];
     const fbNote = (meta.fallbackSource === 'sheet'
-      ? '<div class="ds-note">From the Inbound Calls and Outbound Calls tabs (Neon was unreachable)'
+      ? '<div class="ds-note">From the Inbound Calls and Outbound Calls tabs (' + neonWhy_(meta, true) + ')'
         + (meta.fallbackThrough ? ', through ' + escapeHtml(String(meta.fallbackThrough)) : '') + '.</div>'
       : '') + excPartHtml_(meta.exceptionDays, 'This list excludes');   // EXC-3 (#81)
     const blocks = eps.map(function (ep) {

@@ -986,6 +986,12 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
   block (or with no span at all) the message goes to the card's
   `.esc-card-error` line, which every card carries outside every fold. A new
   card action reports through `escRowError_` and needs nothing else.
+- **A "this came from the sheet copy" caption takes its reason from
+  `neonWhy_(meta, past)` (script-1-core, SIG-8)**, never a typed "Neon is
+  unreachable": the payload's `fallbackReason` says whether Neon was down, took
+  too long, or failed the read. `status-signals.test.js` fails on a hard-coded
+  one in the four report fragments; the emailed copy uses the server twin
+  `perCallFallbackWhy_`.
 - **`window.__EXCEPTION_DAYS_DEPT__` (MFC-11)** is `{ dept: [iso] }` for the
   viewer's own departments: the one-department exception days, beside the
   all-department `__EXCEPTION_DAYS__`. `isCompanyHolidayIso_(iso, holidaysOnly,

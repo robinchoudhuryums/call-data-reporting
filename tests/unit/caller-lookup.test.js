@@ -459,7 +459,14 @@ function clientFn(name) {
     else if (text[i] === '}') { depth--; if (depth === 0) { end = i + 1; break; } }
   }
   // eslint-disable-next-line no-new-func
-  return new Function('return (' + text.slice(start, end) + ');')();
+  return new Function('neonWhy_', 'return (' + text.slice(start, end) + ');')(neonWhyFn_());
+}
+// SIG-8: the shared "why did this come from a copy" phrase (script-1-core).
+function neonWhyFn_() {
+  const text = fs2.readFileSync(path2.join(DASH_DIR, 'script-1-core.html'), 'utf8');
+  const start = text.indexOf('function neonWhy_(');
+  // eslint-disable-next-line no-new-func
+  return new Function('return (' + text.slice(start, text.indexOf('\n  }\n', start) + 4) + ');')();
 }
 
 // One raw leg, 26 columns wide (cdr-import's IC_COL positions).
@@ -744,6 +751,7 @@ test('CLR-1: the screen\'s coverage note -- silent only when the records are cur
   assert.equal(n.warn, true);
   assert.match(n.lines[0], /^Neon is unreachable, so this list comes from the Inbound Calls \/ Outbound Calls tab copies, which run through 2026-08-05\. The copies are made from Neon/);
   assert.equal(n.lines[1], 'Call records on file: inbound through 2026-08-05, outbound through 2026-08-07.');
+  assert.match(note({ fallbackSource: 'sheet', fallbackReason: 'timeout' }, 0).lines[0], /^Neon is taking too long to answer, so this list comes from/, 'SIG-8');
   assert.equal(n.lines[2], '2026-08-06 to 2026-08-28 are not in the call records yet, so a call on those days is missing from them.');
   assert.match(n.lines[3], /^The raw call data could not be searched: the dashboard has no CDR_IMPORT_SS_ID property/);
 

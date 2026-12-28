@@ -248,6 +248,15 @@ tests/
                               / MISMATCH / INCONCLUSIVE; validation, the page's
                               server calls and no HTML injection),
                               callback-worklist (P11: the one page a caller's phone number can be shown on -- the list carries no number and leaves out callers handled late; a number is returned for one LISTED call only, proven against the stored caller_hash (wrong hash / no secret / no stored hash show nothing), with the audit row written first and an unlogged number never returned; who may ask (admins; managers only released + switched on + own department; the switch itself admin-only); the 40-an-hour per-person cap that fails closed; the candidates rule (incoming legs' outside numbers, never a recording leg) and its PARITY with cdr-import's buildInboundCallRecords_ + IC_COL + cdrHashPhone_; the read-only feasibility check logging counts only; setup() creating the log sheet; a source sweep that the client block and the server file store, export and log no number; P11-S1: a lookup SEARCHES the id columns (two finder calls) and reads the legs in one block, falls back to the trimming scan when the search finds nothing or throws, never matches a substring, binds the call id as a parameter, and the feasibility check reads the hashes once and each day's columns once),
+                              status-signals (SIG-1/3/4/6/7/8/9, cycle 262 Batch
+                              6: a lone skip date read as a Date cell and saved
+                              as text, the same exception days on both sides of
+                              the outbound vetting parity, a PARTIAL payload
+                              failing the smoke check, no-recipients and
+                              unassessed reasons in the alerts outcome, each
+                              per-call reader's timeout recorded and captioned,
+                              the Health sheets row against setup()'s own list;
+                              SIG-2 is in neon-backup, SIG-5 in dqe-silence-watch)
                               manager-client-fixes (MFC-1..11, cycle 262 Batch 5:
                               the removed "Mark resolved" checkbox, the hidden
                               form row, the card-level escalation error line,

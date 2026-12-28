@@ -746,10 +746,9 @@ is_internal exclusion verbatim (`outboundAbandonWhere_`), so the two
 reports can never disagree on what an abandon is. In a DEPARTMENT view that
 count is `callback.abandonedTotal`; in the COMPANY view `abandonedTotal`
 leaves out the CBX-1 excluded departments' callers, and the whole population
-is `callback.abandonedTotalAll` (GCA-1). Two things the equality does NOT
-cover, which `runOutboundVettingCheck` accounts for: the callback figures
-still count exception days (#81) while the Inbound report's totals leave
-them out, so the check computes the Inbound side with them included; (2) agents attribute by
+is `callback.abandonedTotalAll` (GCA-1). Exception days (#81) are left out of
+both (EXC-2, EXC-3), so `runOutboundVettingCheck` compares each side exactly as
+its report serves it (SIG-3); (2) agents attribute by
 ROSTER dept (exact INV-04 match via `buildDeptsByAgent_`), NEVER the raw
 CDR org label in `outbound_calls.department` -- the SQL never reads that
 column. **Since CE-1 (owner 2026-10-09) the callback figures count contact

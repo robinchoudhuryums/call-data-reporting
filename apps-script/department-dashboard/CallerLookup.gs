@@ -282,6 +282,9 @@ function getCallerLookup(req) {
     return out;
   } catch (e) {
     Logger.log('getCallerLookup failed (best-effort): ' + (e && e.message ? e.message : e));
+    // SIG-8: only the kind is kept (this read's statement carries caller hashes).
+    const why = (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('caller-lookup', e) : null;
+    if (why) out.meta.fallbackReason = why;
     return callerLookupSheetFallback_(hashes, from, to, out, user, digits, rawCtx);
   } finally {
     if (conn) { try { conn.close(); } catch (ce) {} }

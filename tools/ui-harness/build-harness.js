@@ -398,6 +398,8 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
     getCallerLookup: function (req) {
       var from = (req && req.from) || '2026-07-01', to = (req && req.to) || '2026-08-19';
       var kind = window.__CL_CASE__ || 'degraded';
+      var slow = kind === 'slow';   // SIG-8: Neon was up and the query timed out
+      if (slow) kind = 'degraded';
       var meta = { from: from, to: to, available: true, configured: true, matches: 0, truncated: false,
         inboundAvailable: true, outboundAvailable: true, outboundMatches: 0, historyAvailable: true,
         dataThrough: '2026-08-19', generatedAt: '2026-08-20T12:00:00Z' };
@@ -417,6 +419,7 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
         return { meta: meta, calls: [], outboundCalls: [], outboundHistory: [], rawCalls: [] };
       }
       meta.fallbackSource = 'sheet'; meta.fallbackThrough = '2026-07-28'; meta.historyAvailable = false;
+      if (slow) meta.fallbackReason = 'timeout';
       meta.raw = { available: true, dates: ['2026-08-10', '2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14',
         '2026-08-17', '2026-08-18', '2026-08-19'], unreached: [], reason: '' };
       meta.matches = 1;

@@ -1775,10 +1775,10 @@
     const raw = meta.raw || null;
     if (meta.recordsUnavailable) {
       warn = true;
-      lines.push('The call records could not be read at all: Neon is unreachable and there is no tab copy.');
+      lines.push('The call records could not be read at all: ' + neonWhy_(meta) + ' and there is no tab copy.');
     } else if (meta.fallbackSource === 'sheet') {
       warn = true;
-      lines.push('Neon is unreachable, so this list comes from the Inbound Calls / Outbound Calls tab copies'
+      lines.push(neonWhy_(meta) + ', so this list comes from the Inbound Calls / Outbound Calls tab copies'
         + (meta.fallbackThrough ? ', which run through ' + meta.fallbackThrough : '')
         + '. The copies are made from Neon, so they stop where Neon stopped.');
     }
@@ -1896,7 +1896,7 @@
     // F34: on the sheet fallback the Inbound Calls tab can be missing -- then
     // "no inbound calls" is not known, and must not be said.
     const inboundUnknown = meta.inboundAvailable === false;
-    const inboundUnknownNote = 'Inbound calls could not be read (Neon is unreachable and the Inbound Calls '
+    const inboundUnknownNote = 'Inbound calls could not be read (' + neonWhy_(meta) + ' and the Inbound Calls '
       + 'tab is missing), so this is not the caller’s full history.';
     if (!calls.length && !outCalls.length && !history.length && !rawCalls.length) {
       const hint = $('cl-empty-hint');
@@ -1957,7 +1957,7 @@
     const recordsGone = !!meta.recordsUnavailable;   // one note covers both tables
     if (inboundUnknown && !recordsGone) html += '<div class="ds-note">' + escapeHtml(inboundUnknownNote) + '</div>';   // F34
     if (meta.outboundAvailable === false && !recordsGone && meta.fallbackSource === 'sheet') {
-      html += '<div class="ds-note">Outbound calls could not be read (Neon is unreachable and the Outbound Calls tab is missing), '
+      html += '<div class="ds-note">Outbound calls could not be read (' + neonWhy_(meta) + ' and the Outbound Calls tab is missing), '
         + 'so this is not the full history of calls to this number.</div>';
     } else if (meta.outboundAvailable === false && !recordsGone) {
       html += '<div class="ds-note">Per-call outbound capture isn’t live yet '

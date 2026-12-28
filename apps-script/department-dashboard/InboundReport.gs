@@ -545,7 +545,7 @@ function getOutboundCallJourney_(callId, date, dept, user) {
                          journeyPrunedMeta_(ocall, date));   // OD-5
   } catch (e) {
     Logger.log('getOutboundCallJourney_ failed: ' + (e && e.message ? e.message : e));
-    return outboundCallJourneySheetFallback_(callId, date, dept, user);
+    return journeyFallbackWhy_(outboundCallJourneySheetFallback_(callId, date, dept, user), e);
   } finally {
     try { conn.close(); } catch (ce) {}
   }
@@ -780,7 +780,7 @@ function getCallJourneyImpl_(req) {
     // way as no-conn: try the sheet copy before reporting unavailable.
     Logger.log('getCallJourney failed (trying sheet fallback): '
       + (e && e.message ? e.message : e));
-    return inboundCallJourneySheetFallback_(callId, date, dept, user);
+    return journeyFallbackWhy_(inboundCallJourneySheetFallback_(callId, date, dept, user), e);
   } finally {
     try { conn.close(); } catch (ce) {}
   }
@@ -908,6 +908,13 @@ function callIdInDeptMissedReport_(dept, date, callId) {
 //     serving the row. Same disclosure + reason vocabulary as this one.
 // Pinned by tests/unit/journey-fallback.test.js.
 var INBOUND_JOURNEY_FALLBACK_TAIL_ROWS_ = 4000;   // F-20 widening tail, heatmap discipline
+
+/** SIG-8: Neon was reached and the call-path read failed -- counted, and named on a tab-copy reply. */
+function journeyFallbackWhy_(res, e) {
+  var why = (typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('journey', e) : null;
+  if (why && res && res.fallbackSource) res.fallbackReason = why;
+  return res;
+}
 
 /**
  * SHEET FALLBACK for the call-path drill's OUTBOUND arm (kind:'outbound').
@@ -2800,7 +2807,7 @@ function getInboundHeatmap(req) {
     // typeof-guarded like every other cross-file call here).
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'heatmap');
     rs.close(); stmt.close();
-    if (json == null) return inboundHeatmapSheetFallback_(scope, out);
+    if (json == null) return inboundHeatmapSheetFallback_(scope, out, (typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('heatmap', null) : null);
 
     const arr = JSON.parse(json);
     out.cells = Array.isArray(arr) ? arr.map(function (c) {
@@ -2814,7 +2821,7 @@ function getInboundHeatmap(req) {
     return out;
   } catch (e) {
     Logger.log('getInboundHeatmap failed (best-effort): ' + (e && e.message ? e.message : e));
-    return inboundHeatmapSheetFallback_(scope, out);
+    return inboundHeatmapSheetFallback_(scope, out, (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('heatmap', e) : null);   // SIG-8
   } finally {
     if (conn) { try { conn.close(); } catch (ce) {} }
   }
@@ -2967,7 +2974,7 @@ function ihSheetHeatmapCells_(scope) {
  * behavior (available=false, panel hides). Never caches (see the block
  * comment above).
  */
-function inboundHeatmapSheetFallback_(scope, out) {
+function inboundHeatmapSheetFallback_(scope, out, why) {
   try {
     var res = ihSheetHeatmapCells_(scope);
     if (!res) { out.meta.available = false; return out; }
@@ -2975,6 +2982,7 @@ function inboundHeatmapSheetFallback_(scope, out) {
     out.meta.rows = res.cells.reduce(function (s, c) { return s + c.calls; }, 0);
     out.meta.fallbackSource = 'sheet';
     out.meta.fallbackThrough = res.through || null;
+    if (why) out.meta.fallbackReason = why;   // SIG-8
     return out;
   } catch (e) {
     Logger.log('inboundHeatmapSheetFallback_ failed (best-effort): '
