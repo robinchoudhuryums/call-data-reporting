@@ -909,3 +909,12 @@ S80 | A sub-queue's quiet day reads zero in a one-day view, and a renamed queue 
     - `auditQueueSplitAttribution()` for that date (Operator State #41): "Every queue is claimed by exactly one dept". If it lists a queue CLAIMED BY NO DEPT that appears on this department's rows, the day legitimately still shows all-queue figures -- map the queue, wait for the cache to turn over, and look again.
     - Renamed queue (only when a real rename exists; otherwise skip and say so): with only the NEW raw name in the department's "Inbound queue aliases", open a day after the rename -- the day is narrowed, the prior-period chips compare against the earlier day's all-queue figures rather than against zero, and a note above the table says "The earlier period (…) counts calls from all queues for <department> … not like for like" (an admin also sees where to fix it; a manager does not). The Individual Report and Insights for the same window carry the same note, with the trend months named. Add the OLD name beside the new one: both days narrow and the note is gone.
   Expected: a sub-queue never shows another department's calls because its own queue was silent; a day reads the same alone and inside a longer window; a department whose mapping never matches, or whose rows carry an unmapped queue name, still shows all-queue figures (never zero); Operator State #41.
+
+S81 | RingCentral exports are described and kept without entering the dashboard (R1) | Subsystem: CDR Import
+  Steps:
+    - In the CDR Import workbook, File -> Import a RingCentral Call Records export as a new sheet. Stay on that tab.
+    - CDR Tools -> RingCentral -> Describe this export: a list of call shapes with counts; your queues appear under "recognized"; no phone number, call id or caller's name anywhere in the text.
+    - Keep this export (raw)…: the dialog lists each finished day with its call count and first / last time, and says today is left out if the export holds today. Cancel: no tab appears. Run again, OK: one `RC_Calls_<date>` tab per day, times and durations shown exactly as in the export.
+    - Run it a third time: each day reads "already exists with data" and is unchanged.
+    - Check API access (read-only)… for the same day (needs Operator State #108's set-up): the VERDICT line, and a call count close to the export's for that day.
+  Expected: no new row on the Pipeline Health sheet, no `Call_Legs_` tab created, and the dashboard's "Data through" date does not move.

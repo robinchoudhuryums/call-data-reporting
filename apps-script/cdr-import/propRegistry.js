@@ -24,12 +24,13 @@
  */
 
 var CDR_IMPORT_PROP_REGISTRY_ = Object.freeze({
-  secret: Object.freeze({ NEON_PASS: true, HMAC_SECRET: true }),
+  secret: Object.freeze({ NEON_PASS: true, HMAC_SECRET: true, RC_CLIENT_SECRET: true, RC_JWT: true }),
   exact: Object.freeze({
     // operator -- identity + secrets (Operator State #15-#17)
     TARGET_SS_ID: 'operator',
     NEON_HOST: 'operator', NEON_DB: 'operator', NEON_USER: 'operator', NEON_PASS: 'operator',
     HMAC_SECRET: 'operator',
+    RC_CLIENT_ID: 'operator', RC_CLIENT_SECRET: 'operator', RC_JWT: 'operator',   // #108: RingCentral API sign-in
     // operator -- switches + tunables
     NEON_MIRROR_MODE: 'operator',           // #22: inline (default) | deferred
     NEON_MIRROR_TAIL_ROWS: 'operator',      // #22: the F-20 tail window

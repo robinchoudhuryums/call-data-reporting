@@ -5568,3 +5568,59 @@ When something looks wrong, before assuming a code bug, check:
       them is worth the run.
     Pinned by `tests/unit/run-ledger.test.js` and
     `tests/unit/history-probes.test.js`; Regression Scenario S78.
+
+108. **RingCentral: receiving an export, and the API check (cutover batch R1,
+    2026-12-28).** CDR Tools -> RingCentral, in cdr-import. Nothing here imports
+    into the dashboard; the converter comes later
+    (`.cycle/blocks/262-cutover-plan.md`).
+    - **"Describe this export (read-only)"** (`diagnoseRingCentralExport`): File ->
+      Import the Call Records export as a new sheet, stay on that tab, run it.
+      It prints each kind of call with a count and the seconds of one example,
+      the queue names recognized, and the company-side names it does not know.
+      No number, call id or caller's name is printed; look over the "matching
+      neither" list before sharing the text.
+    - **"Keep this export (raw)…"** (`keepRingCentralExport`): files the same tab
+      as one `RC_Calls_<date>` tab per finished day, as plain text. It refuses an
+      export set to a zone ahead of Central when that puts a call in the future,
+      and cells it cannot read; it cannot see every wrong zone, so check the
+      report's time zone (Central Time, not a fixed UTC offset) and that each day
+      is whole. It never overwrites a kept day. The prune (#43) leaves
+      these tabs alone, so they count toward the workbook's cells (#62) until a
+      later batch retires them. **From the first RingCentral day until the
+      converter is live, do this for every day** -- it is what makes a late
+      converter cost nothing.
+    - **"Check API access (read-only)…"** (`probeRingCentralApi`): signs in, then
+      reports names and extensions that differ from the roster, one day's call
+      shapes, how many queue calls ended with no user on any leg, and whether
+      RingCentral's totals are readable. It writes nothing and signs out.
+    **Set-up for the API check, once** (labels re-checked 2026-12-28 against
+    RingCentral's guides through search; the live console was not seen):
+    1. Sign in at developers.ringcentral.com with your own RingCentral admin
+       login. If the console refuses you, your role lacks "Developer Portal
+       Access": turn it on for the role in the Admin Portal.
+    2. Console / Apps -> Create App -> REST API App. Auth: "JWT auth flow".
+       Security: "This app is private and will only be callable using
+       credentials from the same RingCentral account".
+    3. App permissions: Read Accounts, Read Call Log, Analytics, and nothing
+       else. Pick all three now: forum answers say a production app's
+       permissions could not be added to later. If Analytics is refused or asks
+       for a reason, go on without it: only the totals check (R4) uses it.
+    4. Copy the PRODUCTION Client ID and Client Secret. The probe talks to
+       platform.ringcentral.com only; sandbox values fail to sign in. If the app
+       shows sandbox values only, it has to be moved ("graduated") to production
+       first, which issues a NEW id and secret.
+    5. Your name (top right) -> Credentials -> Create JWT: Production, "Only
+       specific apps of my choice", add the Client ID from step 4. Copy the JWT
+       at once; it may not be shown again.
+    6. CDR Import workbook -> Extensions -> Apps Script -> Project Settings ->
+       Script Properties: `RC_CLIENT_ID`, `RC_CLIENT_SECRET`, `RC_JWT`. Paste
+       them nowhere else: the JWT signs in as you.
+    7. Reload the workbook, then CDR Tools -> RingCentral -> Check API access.
+    The app permission alone is not enough: the user behind the JWT also needs
+    the matching role permissions (company call log, read extensions), which
+    Super Admin should have. To cut access off, delete the JWT in the console.
+    **Reading a failure:** SIGN-IN FAILED: sandbox values, values from two
+    different apps, or a JWT not allowed for this app. "not readable -- HTTP 403
+    CMN-401": the app lacks the permission it names. A 403 on the call log with
+    the app permission present: the user's role.
+    Pinned by `tests/unit/ringcentral-export.test.js`; Regression Scenario S81.
