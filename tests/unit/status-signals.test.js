@@ -50,6 +50,9 @@ test('SIG-1: a skip date Sheets turned into a Date still skips that day -- in th
   assert.deepEqual(cfg[0].skipDates, [{ from: '2026-12-25', to: '2026-12-25' }]);
   assert.equal(al.call('isDateInSkipRanges_', '2026-12-25', cfg[0].skipDates), true);
   assert.equal(cfg[1].skipDatesRaw, '2026-12-24..2026-12-26, 2027-01-01', 'text is passed through as typed');
+  // The spreadsheet's zone decides the day, not the script's (Chicago): midnight in Tokyo is the day before here.
+  installAlerts([['CSR', 90, '', 'TRUE', '', new Date('2026-12-24T15:00:00Z')]], 'Asia/Tokyo');
+  assert.equal(J(al.call('readAlertConfig_'))[0].skipDatesRaw, '2026-12-25');
   // A date typed by hand in another format is the same Date cell; a raw serial reads too.
   assert.equal(al.call('alertSkipDatesCell_', 46381, 'America/Mexico_City'), '2026-12-25');
   assert.equal(al.call('alertSkipDatesCell_', '', null), '');
@@ -87,9 +90,13 @@ test('SIG-1: saving pins the one cell to plain text BEFORE the value lands; no o
   assert.equal(sh.getLastRow(), 3);
   // A full grid grows by the row it needs.
   installAlerts([['Sales', 90, '', 'TRUE', '', '']]);
-  al.state.spreadsheet.getSheetByName('Alert Config')._maxRows = 2;
+  const full = al.state.spreadsheet.getSheetByName('Alert Config');
+  const grown = [];
+  full.getMaxRows = function () { return 2; };
+  full.insertRowsAfter = function (at, n) { grown.push([at, n]); };
   al.call('saveAlertConfigRow', { department: 'CSR', threshold: 92, active: true, skipDates: '' });
-  assert.equal(al.state.spreadsheet.getSheetByName('Alert Config').getLastRow(), 3);
+  assert.deepEqual(grown, [[2, 1]], 'a getRange past the grid throws in Sheets');
+  assert.equal(full.getLastRow(), 3);
   // setup() pins the column when it creates the sheet.
   assert.match(src('Setup.gs'), /\[SHEETS\.ALERT_CONFIG,\s+ALERT_CONFIG_HEADERS, \[6\]\]/);
 });
