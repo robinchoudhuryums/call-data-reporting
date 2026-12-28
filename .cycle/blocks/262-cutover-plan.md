@@ -71,6 +71,37 @@ means nothing yet. 192 calls, 41 shapes (30 printed).
   #30) is one record holding both sides; it must not count twice.
 - OPEN: `FindMe` legs connected to a full number (#6, #13: 9 calls). Whose number?
 
+## Second API report (day 2026-12-22; all three permissions now read)
+
+The account ALSO carries a sister company's calls: the owner says 2026-12-23 is
+sister-company data and 2026-12-22 is ours. So the first report's findings hold
+for how RingCentral records a call, not for our volumes.
+- NEW RULE for R2: drop sister-company calls BEFORE conversion, by queue / user /
+  Site (`UDC_*` = Universal Dialysis Center; OrphanFix's sister queue list), and
+  COUNT what was dropped. The owner has to name its queues, users and numbers. A
+  call matching neither side is kept and named, never dropped silently.
+- MEASURED: 12 enabled users, 11 not on the roster; 272 roster names with no
+  user. The agents are not set up as ENABLED users. GAP in the check: extensions
+  that are NotActivated / Disabled / Unassigned are skipped without a count.
+  Print a count per status (first item of R2).
+- MEASURED: 88 of 138 are "Fax Receipt Error" (82 with only the main leg, ~47s).
+- MEASURED: 11 of 11 inbound calls a person answered were answered on a `FindMe`
+  leg to an outside number; the RingCentral phones were offline. Credit goes to
+  the leg's `extension` user, not to the outside number.
+- MEASURED: "Accepted" does NOT mean answered. A menu or queue leg is Accepted
+  with nobody on it (#4, #10: 8 calls ended in the menu). Answered = a USER phone
+  leg (`PstnToSip` or `FindMe`) with "Call connected".
+- MEASURED: one ring = one leg PER DEVICE, so count rings per user, not per leg;
+  the phone starts ringing 7-8s after the queue leg starts. "Stopped" can be the
+  caller hanging up (ring ends with the call) or the queue moving on (#14).
+- CORRECTION to the first report's OPEN / LIKELY lines: menu = `MENU` legs.
+  Queue legs CAN be followed by a menu and a second queue in one call.
+- The report's "NO user on any leg" line is not a count of queue hang-ups: all 14
+  were fax errors or calls that ended in a menu. Count Missed ones only (R2).
+- STILL NEEDED from staged calls: an agent answering on a RingCentral phone, a
+  hang-up in the queue before any ring, a blind and a warm transfer, hold.
+- Analytics' 24 queues include the sister company's; R4 must compare ours only.
+
 ## Blocked on the owner (R2 cannot start without the first two)
 
 - The staged calls (migration plan section 6; calls 1, 2, 3, 4 and 9 matter
