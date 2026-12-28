@@ -5621,6 +5621,6 @@ When something looks wrong, before assuming a code bug, check:
     Super Admin should have. To cut access off, delete the JWT in the console.
     **Reading a failure:** SIGN-IN FAILED: sandbox values, values from two
     different apps, or a JWT not allowed for this app. "not readable -- HTTP 403
-    CMN-401": the app lacks the permission it names. A 403 on the call log with
+    InsufficientPermissions": the app lacks the permission it names. A 403 on the call log with
     the app permission present: the user's role.
     Pinned by `tests/unit/ringcentral-export.test.js`; Regression Scenario S81.

@@ -50,6 +50,27 @@ as legs AND hang-ups before any phone rings; otherwise the export, or the export
 plus the API for the part it lacks. The export stays the fallback either way, so
 the cutover never waits on an app approval.
 
+## First API report (owner's account, day 2026-12-23; read 2026-12-28)
+
+Sign-in, call log and Analytics totals (24 queues) work. ReadAccounts is still
+missing, so every extension printed as "unlisted" and the "0 queue calls" line
+means nothing yet. 192 calls, 41 shapes (30 printed).
+- MEASURED: start times are UTC (`Z`); `telephonySessionId` and `durationMs` on
+  every call; no `transferee` / `transferTarget` that day (no transfer example).
+- MEASURED: 71 of 192 are voice-log calls ending "Fax Receipt Error" (shapes #1,
+  #3). They need a rule before any total is built.
+- MEASURED: phone rings appear as their own `PstnToSip` legs with times and an
+  outcome (No Answer 20s, Stopped 3s, Call connected). "IP Phone Offline" legs
+  last 0s: a device that is not connected, so NOT a missed ring.
+- MEASURED: hang-ups are kept, incl. calls with only the main leg (#10, 5s) and
+  calls Missed with no phone leg (#23, #24, #28).
+- LIKELY, needs the extension list: 0s Accepted legs = phone menu; back-to-back
+  legs = queue to queue; the never-rung calls in the line above = queue abandons.
+- MEASURED: a call from an internal extension to a full number that comes back
+  in (`SipToPstnMetered` leg inside an Inbound record: #5, #8, #11, #12, #15-#20,
+  #30) is one record holding both sides; it must not count twice.
+- OPEN: `FindMe` legs connected to a full number (#6, #13: 9 calls). Whose number?
+
 ## Blocked on the owner (R2 cannot start without the first two)
 
 - The staged calls (migration plan section 6; calls 1, 2, 3, 4 and 9 matter
