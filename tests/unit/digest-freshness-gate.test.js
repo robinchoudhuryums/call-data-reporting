@@ -587,6 +587,7 @@ test('EGC-3: the day is looked up only when a later one exists, on the source th
     assert.deepEqual(asked, ['neon']);
     h.ctx.neonFetchDqeRows_ = function () { return []; };
     assert.equal(landed('2026-08-28', '2026-09-03'), false, 'neither has it');
+    assert.equal(landed('2026-09-02', '2026-09-03'), true, 'Neon answered empty but the sheet has the day');
     // A lookup that throws never holds a digest back.
     h.ctx.neonFetchDqeRows_ = function () { throw new Error('boom'); };
     assert.equal(landed('2026-08-28', '2026-09-03'), true);

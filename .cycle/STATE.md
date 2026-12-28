@@ -15,7 +15,6 @@ counter starts at 0 here because no earlier count was kept.)
 ## Open follow-on items
 (One line each: ID | where -- what | -> disposition. Rule: the FOLLOW-ON IDS step of the implement commands, since the 2026-11-23 command sync. Older follow-ons are still prose inside the entries below and carry no IDs.)
 - FO-261-17 | cdr-report neonbackfill.js: `backfillDQEHistory` (DO NOTHING) and `backfillQCDHistory` still bind every value per row; the INV-68 inline switch would speed them up | -> this cycle (Batch 7)
-- FO-261-24 | NeonBackup.gs NB-1: a month written as parts (> 8 MB) still re-downloads every window each run; reuse could split parts by window too | -> this cycle (Batch 6b)
 - FO-261-26 | tools/ui-harness drive-brief-release.js: the fixture dept has its own answer target, so the "Default target" chip never renders in the harness; its manager wording is pinned by brief-release.test.js only | -> this cycle (Batch 8)
 - FO-261-18 | cdr-report backfillDQEHistoryUpsert: the resume pointer is not keyed on the DQE_UPSERT_SINCE/UNTIL window, so a window change mid-run resumes at the old index (documented only) | confirmed as F35 (Cycle 262)
 - FO-262-5 | cdr-import autoImport.js processBatchArchive: the CDR "Text" columns (FGH / NOP / UVW) come from the raw value, so a lone numeric token Sheets coerced is archived as a Number | -> next audit
@@ -56,8 +55,13 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-262-48 | NeonBackup.gs `nbScrubPending_`: the queue drains all-or-nothing, so one tab Sheets will not delete holds every queued id (cap 150); ids found nowhere could leave on their own | -> next audit
 - FO-262-49 | Alerts.gs `saveAlertConfigRow` / `parseSkipDateRanges_`: a skip date in another format (12/25/2026) saves without a word and is ignored | -> next audit
 - FO-262-50 | DqeSilenceWatch.gs `runDqeSilenceCheckNow`: an inconclusive spot check returns no date and no reason | -> next audit
+- FO-262-51 | Alerts.gs `alertsGatedAttempt_`: the same "latest date is not earlier" test the digest had (EGC-3); a missing day with a later one on file is assessed at once and reads EMPTY, unnamed; `digestDayLanded_` would fit | -> next audit
+- FO-262-52 | NeonBackup.gs step 5: the escalation scrub runs after the monthly tables, so while every weekly run ends on its budget it reads "scrub not reached" each time | -> next audit
+- FO-262-53 | NeonBackup.gs `nbRecord_` / `nbMonthlyOrder_`: a run that records no tables (Neon unreachable) overwrites the outcome the queue order is read from | -> next audit
 
 ## OPEN NOW (read this first)
+- **2026-12-28 -- Cycle 262 Batch 6b IMPLEMENTED (block `.cycle/blocks/262-batch6b-broad-implement.md`).** F15, FO-261-24, F16, F12, F45, F56, F61, F62 -> **EGC-1..8** (in that order). Dashboard only: `nbMonthlyOrder_` rotates + config tables first; `nbPriorMonthText_` reads parts; `digestDayLanded_`; `irRegisteredAgentEmail_` across departments; `applyOrphanRename` `aliasError`; no `prev_gap` for a NULL hash; case twins deleted in `digest_config` / `alert_config`; `ensureDeptConfigTableOnce_` (`dcSchema:v1`). Tests 3,749 (3,748 pass, 1 skipped); INV-16, module-deps, lint:gas, ci:ui clean; 30 of 30 bite checks bite (with controls). NOT walked: the new steps in S29, S31.
+  **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t; no PR (not asked). Owner-side: deploy the dashboard (Batches 5, 6 and 6b together). Decisions open: FO-262-8, FO-262-26, FO-262-43, FO-262-46, FO-262-47. Next in the plan: **Batch 7** (cdr-report tools).
 - **2026-12-28 -- Cycle 262 Batch 6 IMPLEMENTED (block `.cycle/blocks/262-batch6-broad-implement.md`).** F44, F6, F48, F58, F59, F17, F18, F57, F47 -> **SIG-1..9** (in that order). Dashboard only: `alertSkipDatesCell_`; the backup chain's `superseded()` swept by the scrub on every run; the vetting check's include override removed; `meta.partial` fails the smoke check; `DQE_SILENCE_RECHECK` + `dqeSilencePlan_` / `dqeSilenceAssessDays_`; the alerts outcome's `WARN ... NO ONE to email` and "not assessed"; `perCallReadFailed_` / `NEON_PERCALL_READ_FAILS` / Health `percall-read` / `meta.fallbackReason` / `neonWhy_`; all fifteen setup() sheets on Health. Tests 3,737 (3,736 pass, 1 skipped); INV-16, module-deps, lint:gas, ci:ui clean; 36 of 36 bite checks bite. NOT walked: the new steps in S20, S21, S45, S79.
   **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t; no PR (not asked). Owner-side: deploy the dashboard, run `runLiveSmoke()`; if the backup workbook has rolled over, look once in the archives for superseded `escalation...` tabs (#28). Decisions open: FO-262-8, FO-262-26, FO-262-43, FO-262-46, FO-262-47. Next in the plan: **Batch 6b**.
 - **2026-12-24 -- Cycle 262 Batch 5 IMPLEMENTED (block `.cycle/blocks/262-batch5-broad-implement.md`).** F40, F7, F41, F9, F10, F46, F43, F42, F23, F60, FO-261-4 -> **MFC-1..11** (in that order). Owner picked REMOVE for F40 (the inert "Mark resolved" checkbox). Dashboard only: `.ir-row[hidden]`; `.esc-card-error` + `escRowErrorHidden_`; `tdcOpenReport_` by viewer; `insBriefDrop_` / `insBriefHide_`; the digest link without mode/pfrom/pto; `.ins-region--brief[open]`; `healthSessionFlag_`; `alResendLoad_(keep)` + a manual send of the TARGET day records `QUEUE_REPORT_LAST(_RESULT)`; the Overview snapshot's build / 7-day / safe-paint guards; `window.__EXCEPTION_DAYS_DEPT__` (`exceptionDaysByDeptFor_`, Util.gs) for the IR preview. Tests 3,716 (3,715 pass, 1 skipped); INV-16, module-deps, lint:gas, ci:ui clean; 34 of 34 bite checks bite. NOT walked: the new steps in S11, S23, S29, S45, S57, S61, S75.
@@ -96,7 +100,7 @@ One line per batch; findings F1-F51 are described in `262-scan.md`, F52-F64 here
 - **Batch 4 -- DONE** (F49, F55, F39, F33 = PNA-1..4; FO-261-8 closed).
 - **Batch 5 -- DONE** (F40, F7, F41, F9, F10, F46, F43, F42, F23, F60, FO-261-4 = MFC-1..11; F40: owner picked remove).
 - **Batch 6 -- DONE** (F44, F6, F48, F58, F59, F17, F18, F57, F47 = SIG-1..9).
-- **Batch 6b -- engines and config** (~9-10 h): F15, FO-261-24, F16, F12, F45, F56, F61, F62.
+- **Batch 6b -- DONE** (F15, FO-261-24, F16, F12, F45, F56, F61, F62 = EGC-1..8).
 - **Batch 7 -- cdr-report tools** (~9-10 h): F13, FO-261-17, F35, F21, F36, F14, F22.
 - **Batch 8 -- harness and CI** (~9-10 h, after 1-7): F29, F30, F63, FO-261-26, F32, F31.
 - **Batch 9 -- documentation** (~6-7 h, last): F26, F27, F28, F54.
@@ -106,7 +110,7 @@ One line per batch; findings F1-F51 are described in `262-scan.md`, F52-F64 here
 - **Expansion H3 -- DONE** (G3 = RLG-1, G7 = NCK-1 + XDR-1, FO-262-4 = HPR-1, FO-262-16, FO-262-18 = HPR-2, FO-262-23 = RLG-2). Was: history correction: checks and records: G7 = zero-talk + duplicate checks inside the Neon copy's summary, export tabs drained under a time budget; G3 = run ledger for one-time repairs on Health. Also FO-262-4 (list the dates the bulk archive wrote before BRS-7), FO-262-16, FO-262-18, FO-262-23 (a "Finish what is owed" session in flight or stalled, on Health).
 - **Expansion E1** (~9-11 h; after Batch 2): ST3, ST2. **E2** (~7 h; after Batch 3): ST1, G5. **E3** (~3 h; after Batch 9): ST5.
 - **Not batched:** G1, ST4 (RingCentral cutover -> /roadmap); G4 (team-tools repo).
-- **Suggested order:** (1, 1b, H1, 2, H2, H3, 3, 4, 5, 6 done) -> Batches 6b-9 -> E1-E3.
+- **Suggested order:** (1, 1b, H1, 2, H2, H3, 3, 4, 5, 6, 6b done) -> Batches 7-9 -> E1-E3.
 
 New findings from the 2026-12-18 addendum (the only durable copy of their text):
 - **F52** (Medium) cdr-import autoImport.js processBatchArchive: CSR Transfer (and CDR / Q Path / QCD) counts are read from the DISPLAY text; Pending Archive is cleared with clearContent, which keeps old cell formats, so a count landing in a time-formatted cell reads NaN -> 0 and the row is recomputed from it. Bulk path only. Reproduced in the harness.
