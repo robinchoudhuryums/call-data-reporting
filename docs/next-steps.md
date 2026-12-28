@@ -75,8 +75,7 @@ which listed history dates are in fact complete · FO-262-26 hold a zero-talk
 date out of the Neon copy, or warn and copy · FO-262-43 the monthly digest's
 comparison window · FO-262-46 remove the unreachable Insights comparison code ·
 FO-262-47 remember a Neon timeout for a few minutes · FO-262-55 the "Run
-Diagnostics Only" menu item · FO-262-58 whether the bulk run's Neon copy should
-write per-call records for split dates · F37 (deferred).
+Diagnostics Only" menu item · F37 (deferred).
 
 **Before cycle 262:** every owner plan and scan batch in the table
 is implemented (cycle 261 included and deployed; the 2026-12-14..17 owner

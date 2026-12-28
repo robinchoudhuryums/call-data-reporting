@@ -2540,8 +2540,9 @@ When something looks wrong, before assuming a code bug, check:
     If you skip it, the nightly prune applies the same rule once the 30-day
     hold ends (FO-261-14) and NEVER runs its own per-call catch-up for a split
     tab (the bulk run's Neon copy is what writes a split date's per-call
-    records, BM-1 above; whether it should is an open owner decision,
-    FO-262-58); a split tab not yet rebuilt is kept and named on the prune's Pipeline Health row. One week at a time
+    records, BM-1 above -- kept on the owner's ruling of 2026-12-28,
+    FO-262-58); a split tab not yet rebuilt is kept and named on the prune's
+    Pipeline Health row. One week at a time
     keeps the CDR Import workbook's cell space (#62) in bounds; at most 31 days
     per split. **Optional -- see what changed before Neon is overwritten
     (FO-261-15), with `BULK_HOLD_NEON=true` set before the run:** set the

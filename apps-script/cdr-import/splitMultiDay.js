@@ -41,8 +41,8 @@
  *   tab (owner 2026-12-02, option a). The menu item just does it sooner.
  *   That is about the PRUNE only: since BM-1 (2026-12-08) the bulk run's Neon
  *   copy writes the per-call records of every date it rebuilt, split dates
- *   included (bulkNeonFinish.js). Whether split dates should be left out of
- *   that copy is an open owner decision (FO-262-58).
+ *   included (bulkNeonFinish.js) -- kept on the owner's ruling of 2026-12-28
+ *   (FO-262-58), so those days have no gap in the per-call reports.
  *
  * Cell values: a number cell is written as its number (a 13-digit call id
  * would otherwise come back as whatever the scratch sheet DISPLAYS, possibly
