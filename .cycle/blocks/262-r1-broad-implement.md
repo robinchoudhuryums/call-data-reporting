@@ -9,7 +9,7 @@ G1b | ringCentralExport.js, autoImport.js, CDR Tools.js | "Keep this export (raw
 G1c | ringCentralExport.js | "Describe this export (read-only)": call shapes with counts and one example's seconds, queue names recognized, company-side names not recognized; no number, call id or caller name
 G1m | ringCentralApi.js, propRegistry.js | "Check API access (read-only)…": JWT sign-in, names / extensions vs roster and Dept Config, one day's Detailed call log as shapes, queue calls with no user on any leg, whether Analytics totals are readable; no write; credentials masked in every message; signs out
 
-TEST RESULTS: passed -- 3,791 pass, 0 fail, 1 skipped; lint:gas clean; INV-16 guard and module-deps clean; ci:ui: see STATE.md. S81 and the live halves need the owner: no RingCentral export or account is reachable from here, so the API requests are verified against the SDK's definitions and a stub only.
+TEST RESULTS: passed -- 3,791 pass, 0 fail, 1 skipped; lint:gas clean; INV-16 guard and module-deps clean; ci:ui passed (19 asserting drivers); 10 of 10 bite checks on the new pins go red. S81 and the live halves need the owner: no RingCentral export or account is reachable from here, so the API requests are verified against the SDK's definitions and a stub only.
 REGRESSION RISKS: a non-numeric AD/AE cell that merely contains "." or "e<digit>" used to read as lost and is now kept as text; no 8x8 value has that shape. The new layout refusal keys on Call Id + Hop Id + Date-Time headers together, which no 8x8 export has.
 INVARIANTS AT RISK: None. INV-16 / the guarded sanitize copies are identical; INV-62 (no caller hash or number on a dashboard path) untouched: the new reports are in cdr-import and print none.
 NET SCORE: 0 − 0 = 0
