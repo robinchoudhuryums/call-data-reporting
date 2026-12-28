@@ -5568,3 +5568,40 @@ When something looks wrong, before assuming a code bug, check:
       them is worth the run.
     Pinned by `tests/unit/run-ledger.test.js` and
     `tests/unit/history-probes.test.js`; Regression Scenario S78.
+
+108. **RingCentral: receiving an export, and the API check (cutover batch R1,
+    2026-12-28).** CDR Tools -> RingCentral, in cdr-import. Nothing here imports
+    into the dashboard; the converter comes later
+    (`.cycle/blocks/262-cutover-plan.md`).
+    - **"Describe this export (read-only)"** (`diagnoseRingCentralExport`): File ->
+      Import the Call Records export as a new sheet, stay on that tab, run it.
+      It prints each kind of call with a count and the seconds of one example,
+      the queue names recognized, and the company-side names it does not know.
+      No number, call id or caller's name is printed; look over the "matching
+      neither" list before sharing the text.
+    - **"Keep this export (raw)…"** (`keepRingCentralExport`): files the same tab
+      as one `RC_Calls_<date>` tab per finished day, as plain text. It refuses an
+      export set to a zone ahead of Central when that puts a call in the future,
+      and cells it cannot read; it cannot see every wrong zone, so check the
+      report's time zone (Central Time, not a fixed UTC offset) and that each day
+      is whole. It never overwrites a kept day. The prune (#43) leaves
+      these tabs alone, so they count toward the workbook's cells (#62) until a
+      later batch retires them. **From the first RingCentral day until the
+      converter is live, do this for every day** -- it is what makes a late
+      converter cost nothing.
+    - **"Check API access (read-only)…"** (`probeRingCentralApi`): signs in, then
+      reports names and extensions that differ from the roster, one day's call
+      shapes, how many queue calls ended with no user on any leg, and whether
+      RingCentral's totals are readable. It writes nothing and signs out.
+    **Set-up for the API check, once:** (1) in RingCentral's Developer Console,
+    Apps -> Create App -> REST API App, private to your company, JWT sign-in,
+    with ONLY these permissions: Read Call Log, Read Accounts, Analytics. (2)
+    Under your name -> Credentials -> Create JWT, for Production, limited to that
+    app's client id. (3) In the cdr-import project's Script Properties set
+    `RC_CLIENT_ID`, `RC_CLIENT_SECRET`, `RC_JWT`. Never paste them anywhere else:
+    the JWT signs in as you. To cut access off, delete the JWT in the console.
+    Console labels were taken from search results, not checked on screen.
+    **Reading a failure:** SIGN-IN FAILED usually means a sandbox app or JWT
+    used against production, or values from two different apps; "not readable --
+    HTTP 403" names the permission the app lacks.
+    Pinned by `tests/unit/ringcentral-export.test.js`; Regression Scenario S81.

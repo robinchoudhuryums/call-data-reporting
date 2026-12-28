@@ -227,6 +227,11 @@ tests/
                               queue listed before the agent it rang in the
                               same second, a stable partition inside one
                               second only),
+                              ringcentral-export (cutover batch R1: a text call
+                              id holding "e4" is kept by all three id readers,
+                              the raw export is filed per day and never taken
+                              for a Call_Legs tab, the export and API reports
+                              print no caller and no credential),
                               ringcentral-adapter (the RingCentral cutover's
                               NOT-YET-WIRED Call Records -> 8x8 Raw Data
                               converter: its layout agrees with IC_COL /

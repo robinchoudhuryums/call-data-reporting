@@ -55,7 +55,7 @@ Planning them found three things this doc had wrong or open:
 - **Text Call Ids DO break the DQE AD/AE readers** (the last §7 checkbox): the
   sample id contains `e4`, so `classifyAbandonedCell_` and
   `sanitizeAbandonedCellForNeon_` read it as a coerced number and mark it lost.
-  Fixed in R1.
+  Fixed in R1 (2026-12-28).
 
 ## 1. The approach: convert at the front door
 
@@ -83,7 +83,8 @@ tables do not change shape.
 |---|---|---|
 | Analytics **Users** report (Performance) | One row per user per period with totals ("Total Calls", "Live Talk", ...), plus an aggregate ("Sum") row | **Unusable.** No per-call times, IDs, numbers or queues. Most of the project needs those. |
 | Analytics **Call Records** table export | One row per HOP of a call: From/To name + number, Date-Time, Length, Direction, Call Type, Call Response, Result, segment durations, Origin, Call Id, Hop Id | **Primary candidate.** A manual export, like today's 8x8 flow, and no API needed. Open questions in §4. |
-| **Call Log API**, Detailed view | Per-call records with legs (extension numbers, leg types, session IDs) | **Automation candidate.** Could remove the manual export. Needs (a) API access on our RingEX tier (ask the account rep), (b) a super-admin-authorized app with the ReadCallLog permission, and (c) a daily pull, since the API keeps ~90 days. |
+| **Call Log API**, Detailed view | Per-call records with legs (extension numbers, leg types, session IDs) | **Now a candidate for the PRIMARY source** (the owner has Super Admin since 2026-12-28). Its definitions carry what the export lacks: extensions, zone-stamped times, `Abandoned` / `Answered Elsewhere`, warm-transfer links. Still unproven on the live account: `probeRingCentralApi` (Operator State #108) decides. |
+| **Analytics API** | RingCentral's own totals per user / queue | **The independent check** for the dry run (R4). |
 
 The owner did not find a "Call Log, Detailed" view in the RingEX admin portal
 (2026-11-09). It may need a super-admin role, or the portal layout has
@@ -212,9 +213,10 @@ RingCentral offers.
 
 ## 6. Staged test calls (unblocks Step 2)
 
-Create a test call queue with 2–3 users. Note the time of each call, then
-export the Call Records table for that day (and the Detailed Call Log too,
-if it is found).
+Create a test call queue with 2–3 users. Note the time of each call. Then, for
+that day, run **Check API access** and, on the imported Call Records export,
+**Describe this export** (CDR Tools -> RingCentral, Operator State #108). Both
+reports are safe to paste into a chat; the export itself is not.
 
 1. Call the queue from a cell phone. Agent A lets it ring, agent B answers. *(A1, A2, A6)*
 2. Call the queue and hang up while the agents' phones ring. *(A6, A7)*
@@ -247,12 +249,12 @@ if it is found).
    Operator State item(s) for each.
 5. **Cutover day.** First RingCentral day imported; walk S5 / S7 / S28 / S34 /
    S38 against hand counts; the Health page clean.
-6. **Optional: API pull.** Replace the manual export with a scheduled Call
-   Log API fetch, if our tier allows it.
+6. **API pull.** A nightly Call Log fetch into `RC_Calls_<date>` in place of the
+   manual export (G1n, moved into batch R3), if the probe passes.
 
 ### Before wiring (step 3) — checklist
 - [ ] A1–A10 each confirmed or corrected by a real export
 - [ ] Tree synthesis pinned by a multi-hop fixture through the REAL DQE build
 - [ ] Queue-only abandon question answered (and a source chosen if missing)
 - [ ] Timezone setting confirmed DST-following
-- [ ] Text Call Ids checked against the DQE AD/AE readers
+- [x] Text Call Ids checked against the DQE AD/AE readers (they broke; fixed in R1)

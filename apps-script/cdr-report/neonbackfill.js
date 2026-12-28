@@ -276,7 +276,9 @@ function sanitizeAbandonedCellForNeon_(raw) {
   if (!s) return null;                                   // genuinely empty (0 abandoned)
   if (s === DQE_ABANDONED_LOST_SENTINEL) return DQE_ABANDONED_LOST_SENTINEL;  // already marked
   // Coerced + re-rendered as a float: scientific notation or a decimal point.
-  if (/[eE][+\-]?\d/.test(s) || s.indexOf('.') !== -1) return DQE_ABANDONED_LOST_SENTINEL;
+  // RC-ID: only when the WHOLE cell is number-shaped. A RingCentral call id is
+  // text ("s-a78...4e4z1a...") and can hold "e4" without ever being a number.
+  if (/^[+\-]?[\d,]*\.?\d*([eE][+\-]?\d+)?$/.test(s) && /[eE.]/.test(s)) return DQE_ABANDONED_LOST_SENTINEL;
   // Thousands-separated number: 1-3 leading digits then only 3-digit groups.
   if (/^\d{1,3}(,\d{3})+$/.test(s)) {
     var digits = s.replace(/,/g, '');

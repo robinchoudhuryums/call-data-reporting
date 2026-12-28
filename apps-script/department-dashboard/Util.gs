@@ -1669,7 +1669,9 @@ function classifyAbandonedCell_(raw) {
   var s = (raw == null ? '' : String(raw)).trim();
   if (!s) return { lost: false, value: '' };
   if (s === DQE_ABANDONED_LOST_SENTINEL) return { lost: true, value: '' };
-  if (/[eE][+\-]?\d/.test(s) || s.indexOf('.') !== -1) return { lost: true, value: '' };
+  // RC-ID: only when the WHOLE cell is number-shaped. A RingCentral call id is
+  // text ("s-a78...4e4z1a...") and can hold "e4" without ever being a number.
+  if (/^[+\-]?[\d,]*\.?\d*([eE][+\-]?\d+)?$/.test(s) && /[eE.]/.test(s)) return { lost: true, value: '' };
   if (/^\d{1,3}(,\d{3})+$/.test(s)) {
     var digits = s.replace(/,/g, '');
     return digits.length <= 15 ? { lost: false, value: digits } : { lost: true, value: '' };

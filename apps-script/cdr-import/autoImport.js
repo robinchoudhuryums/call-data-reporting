@@ -3772,6 +3772,11 @@ function assertSourceDateMatchesTab_(grid, dateObj, tabName) {
 var SOURCE_LAYOUT_MIN_ROWS_ = 20;
 var SOURCE_LAYOUT_FLAGS_MIN_ROWS_ = 200;
 function sourceLayoutProblem_(grid) {
+  // R1 (G1b): a raw RingCentral export under a Call_Legs name, however short --
+  // the row floor below would let a day of a few test calls through.
+  if (typeof rcIsCallRecordsGrid_ === 'function' && rcIsCallRecordsGrid_(grid)) {
+    return 'the rows are a raw RingCentral export, not a Call_Legs day (CDR Tools -> RingCentral -> Keep this export)';
+  }
   var rows = 0, dated = 0, dirKnown = 0, flags = 0, sample = '';
   for (var i = 1; i < (grid || []).length; i++) {
     var r = grid[i] || [];

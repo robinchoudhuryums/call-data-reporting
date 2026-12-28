@@ -31,21 +31,40 @@ It has no parent id, no hold time and no separate talk time.
 So the API answers several open questions the export cannot, and the converter's
 middle step must not depend on which of the two feeds it.
 
+## The API (owner has the Super Admin role since 2026-12-28)
+
+What it is worth to this project, judged from the SDK's definitions. Whether the
+live account behaves that way is what R1's `probeRingCentralApi` answers.
+
+| | API part | Why |
+|---|---|---|
+| **Significant** | Company call log, Detailed view (Read Call Log) | Likely the best SOURCE for R2: extensions, zone-stamped times, `Abandoned` / `Answered Elsewhere`, warm-transfer links; and it can be pulled each night, which ends the manual export (now G1n, in R3) |
+| **Significant** | Extension list (Read Accounts) | Queue names, user names and extensions checked against the roster and Dept Config BEFORE the first real day |
+| **Significant** | Analytics totals (Analytics) | The independent check R4 needs, read by the dry run instead of retyped from a report |
+| Nice to have | Call events (webhooks), presence | A live queue view or same-day figures; a new feature, nothing here needs it |
+| Nice to have | Queue membership | Could flag roster drift; the roster sheet stays the source |
+| Not needed | Recordings, SMS, any Edit permission | Out of this project's scope; do not grant them |
+
+Source rule for R2: the API if the probe shows queue calls with their agent rings
+as legs AND hang-ups before any phone rings; otherwise the export, or the export
+plus the API for the part it lacks. The export stays the fallback either way, so
+the cutover never waits on an app approval.
+
 ## Blocked on the owner (R2 cannot start without the first two)
 
-- A Call Records export holding the staged calls (migration plan section 6).
-  Calls 1, 2, 3, 4 and 9 matter most.
+- The staged calls (migration plan section 6; calls 1, 2, 3, 4 and 9 matter
+  most), then both R1 reports for that day: "Check API access" and "Describe
+  this export". Neither prints a caller's number.
 - The queue names and user names as set up in RingCentral. Same spelling as 8x8
   and the roster means no remapping.
 - Before the 8x8 account closes: download every 8x8 call-detail export that may
   still be needed. A date whose tab is pruned can only be rebuilt from its 8x8
   export (Operator State #56).
-- Whether RingCentral API access is possible on this plan (decides R2's source
-  only if the export omits callers who hang up before a phone rings).
+- The API app and its three values (Operator State #108).
 
 ## Batches, in order
 
-### R1 -- Safe to receive RingCentral data | needs nothing | do first
+### R1 -- Safe to receive RingCentral data | DONE 2026-12-28 | do first
 - G1a | Read a number-shaped cell only when the WHOLE cell is a number, in all
   three copies (Util.gs, NeonMirror.js, neonbackfill.js); pins with real-shaped
   ids, alone and comma-joined, beside the existing 8x8 cases | S
@@ -56,6 +75,8 @@ middle step must not depend on which of the two feeds it.
   count (hops, types, responses, results, segments used), plus queue names not
   recognized and user names not on the roster. No caller name, number or call id
   is printed, so its log can be pasted into a chat | M
+- G1m | `probeRingCentralApi` (read-only, added 2026-12-28): sign in, check names
+  and extensions, describe a day's call log, test the Analytics permission | M
 - Deploy: cdr-import + cdr-report together (paired files), then the dashboard.
 
 ### E2a -- Figures that agree across the cutover | needs nothing | while calls are staged
@@ -83,6 +104,8 @@ middle step must not depend on which of the two feeds it.
 - G1h | `RC_Calls_<date>` -> `Call_Legs_<date>` -> the normal import, behind a
   registered Script Property (default off). Any converter problem refuses the day
   before anything is deleted or written | M
+- G1n | Nightly API pull into `RC_Calls_<date>`, if the probe passes: same tab, same
+  converter, export by hand as the fallback | M
 - G1i | The switch-over day: RingCentral rows are added to that date's 8x8 rows,
   so one date can hold both systems | S
 - G1j | Build-rules version + its Health entry, so converted dates are
@@ -95,8 +118,8 @@ middle step must not depend on which of the two feeds it.
 ### R4 -- Prove a day before managers see it (ST4) | needs R3; before the switch is left on
 - ST4 | `runRingCentralDryRun(date)`: converts a day and runs every engine WITHOUT
   writing, then compares per agent (answered, missed, talk time) and per queue
-  (offered, abandoned) with RingCentral's own Users / Queues reports for that
-  day. The verdict is `ok parity` / MISMATCH / INCONCLUSIVE, kept in the Run
+  (offered, abandoned) with RingCentral's own totals for that day (Analytics API;
+  the Users / Queues reports by hand if it is not readable). The verdict is `ok parity` / MISMATCH / INCONCLUSIVE, kept in the Run
   Ledger | L
 - Changed from the scan's wording: the same call never exists in both systems, so
   an 8x8-vs-RingCentral diff is impossible. RingCentral's own totals are the

@@ -98,6 +98,12 @@ function onOpen() {
   const reportsSubMenu = ui.createMenu('📊 Reports')
     .addItem('Direct-line calls: add a month…', 'buildDirectDialMonth');
 
+  // R1: the RingCentral cutover (Operator State #108). Nothing here imports.
+  const ringCentralSubMenu = ui.createMenu('📞 RingCentral')
+    .addItem('Describe this export (read-only)', 'diagnoseRingCentralExport')
+    .addItem('Keep this export (raw)…',          'keepRingCentralExport')
+    .addItem('Check API access (read-only)…',    'probeRingCentralApi');
+
   ui.createMenu("CDR Tools")
     .addItem("Manual Export", "runManualExport")
     .addItem("Make a date whole…", "makeDateWhole")   // G1: only what the date is missing, never deletes
@@ -105,6 +111,7 @@ function onOpen() {
     .addItem("Finish what is owed…", "finishWhatIsOwed")         // FWO-1: works through that list by itself (#106)
     .addSubMenu(bulkSubMenu)
     .addSubMenu(filterSubMenu)
+    .addSubMenu(ringCentralSubMenu)
     .addSeparator()
     .addSubMenu(neonSubMenu)
     .addSubMenu(pruneSubMenu)
