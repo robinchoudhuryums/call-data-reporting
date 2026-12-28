@@ -1259,6 +1259,15 @@ function irLooksLikePng_(bytes) {
  * (the sheet is small and this runs on an explicit user action); returns ''
  * when the agent has no row. Independent of AGENT_ROLE_ENABLED: a row is a
  * recorded address whether or not the agent app is switched on.
+ *
+ * EGC-4 (cycle 262, scan F12): an agent on two rosters has ONE row, under one
+ * of them. Looked up by (dept, agent) only, the other department's manager was
+ * told no address was on file and asked to type one the server already held --
+ * and a typed one was then accepted in its place. The department's own row
+ * still wins; otherwise the row under another department is used, when the
+ * agent IS on this department's roster (names are the identity here, INV-04 --
+ * a floater's address is not handed to a team they are not on) and every such
+ * row agrees on one address. Two different addresses are not guessed between.
  */
 function irRegisteredAgentEmail_(dept, agentName) {
   try {
@@ -1267,14 +1276,17 @@ function irRegisteredAgentEmail_(dept, agentName) {
     const width = Math.min(Math.max(sheet.getLastColumn(), 2), ACCESS_CONTROL_HEADERS.length);
     if (width < 5) return '';   // pre-migration sheet has no Agent Name column
     const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
+    const elsewhere = [];
     for (let i = 0; i < rows.length; i++) {
       const role = String(rows[i][3] || '').toLowerCase().trim();
       if (role !== 'agent') continue;
       if (String(rows[i][4] || '').trim() !== agentName) continue;
-      if (String(rows[i][1] || '').trim() !== dept) continue;
       const addr = String(rows[i][0] || '').toLowerCase().trim();
-      if (addr) return addr;
+      if (!addr) continue;
+      if (String(rows[i][1] || '').trim() === dept) return addr;
+      if (elsewhere.indexOf(addr) === -1) elsewhere.push(addr);
     }
+    if (elsewhere.length === 1 && (getRosterForDepartment_(dept).names || []).indexOf(agentName) !== -1) return elsewhere[0];
   } catch (e) {
     // A-5: a registered address WINS over a typed one, so a read that fails
     // must not read as "no address on file" -- that would let a typed

@@ -355,6 +355,7 @@ const EXCEPTION_DAYS_FN_ALLOWED = {
   'CompanyOverview.gs::probeOverviewChartDates': 'editor-run probe: shows what the data holds',
   'Data.gs::qsMappingLive_': 'QSV-1: reads queue NAMES only, to tell a quiet window from a mapping fault -- a name on an outage day is still a name; no figure comes from it',
   'Diagnostics.gs::probeBriefThresholds': 'editor-run probe: shows what the data holds',
+  'Digest.gs::digestDayLanded_': 'EGC-3: asks only whether the day has rows at all -- an outage day that landed has landed; no figure comes from it',
   'DqeSilenceWatch.gs::dqeSilenceReadDay_': 'a watchdog sees what happened',
   'NeonRead.gs::sheetFetchDqeRowsUncached_': 'the DAL primitive itself -- every caller applies the step',
   'NeonRead.gs::compareDqeSources_': 'the parity gate compares the two sources row for row',

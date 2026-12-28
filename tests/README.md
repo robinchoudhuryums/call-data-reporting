@@ -430,7 +430,7 @@ tests/
                               (BRS-8: the Call_Legs horizon is read from the
                               CDR Import workbook; unset / unopened are
                               said, never an empty list),
-                              digest-freshness-gate (R31/R32: every cadence
+                              digest-freshness-gate (EGC-3: a missing day with later days on file defers, then sends naming the hole; R31/R32: every cadence
                               sends only once its window's last day exists
                               on the DQE source -- DEFERRED + one-shot retry
                               until the noon cutoff, which sends with the
@@ -464,7 +464,9 @@ tests/
                               per-call steps HELD -- PARTIAL, not ok --
                               without a clean backup in 15 days, unless
                               NEON_RETENTION_WITHOUT_BACKUP=true),
-                              neon-backup (RO-1: a full Sheets workbook rolls
+                              neon-backup (EGC-1: the table queue rotates over
+                              simulated runs, config tables first; EGC-2: a month
+                              in parts reuses its unchanged windows; RO-1: a full Sheets workbook rolls
                               over to a new one and stays readable as an
                               archive; BO-1: a table the previous run
                               did not reach goes first; ENG-1: the closed-month rule,
@@ -764,7 +766,7 @@ tests/
                               deliberate exemptions),
                               login-notify (P14 store-after-confirmed-send),
                               orphan-rename-race (the F-22 re-verify),
-                              orphan-rename-neon (S2B-3/S2B-4: the audit row
+                              orphan-rename-neon (EGC-5: a failed alias write after the rename is audited and mirrored; S2B-3/S2B-4: the audit row
                               lands BEFORE the Neon mirror, the Neon outcome
                               as its own neon-rename row, and the Neon-only
                               retry of a failed mirror),

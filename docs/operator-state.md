@@ -238,6 +238,11 @@ When something looks wrong, before assuming a code bug, check:
     did not; the run marker is claimed and who received it is not known, so
     the plain re-send refuses -- `resendDigests({ cadence: '<cadence>', force:
     true })` sends everyone a copy again.
+    **EGC-3 (2026-12-28): `DEFERRED <iso>: there is no DQE data for <day>,
+    although later days have landed`** means one import failed or was skipped
+    and a later one worked. Waiting will not fix it: re-import that day (#56).
+    Past noon the digest goes out saying "No data on file for <day>". Before,
+    it went out with zeros, blamed the roster and recorded `ok`.
     **SF-1 (broad-scan 2026-11-24): the recovery is one editor run.**
     `resendDailyDigests()` / `resendWeeklyDigests()` / `resendMonthlyDigests()`
     (admin, no arguments, re-send-safe) send the cadence's latest window: the
@@ -712,6 +717,13 @@ When something looks wrong, before assuming a code bug, check:
     dept, or copy the row across by hand. Edits made DIRECTLY in Neon (outside
     the modal) are still not mirrored. Alert + Digest Config (C3, below) have
     no cross-project reader and are not mirrored.
+    EGC-7 (2026-12-28): `digest_config` keeps one row per lower-cased address
+    and department, and `alert_config` one per department whatever its case --
+    a save or a backfill removes an older twin that differs only in case (the
+    twin could stay the live one, so a deactivation did not take). Re-run
+    `backfillDigestConfigToNeon()` before a flip if it last ran on older code.
+    EGC-8: the `dept_config` CREATE / ALTER statements run at most every 6 h
+    from the reader, not on every request.
     `dept_config` is created lazily (`CREATE TABLE IF NOT EXISTS`, no setup()
     change). Parity pinned by `tests/unit/dept-config-neon.test.js`. Needs the
     dashboard `NEON_*` props + `script.external_request` scope. (First of the
@@ -907,7 +919,14 @@ When something looks wrong, before assuming a code bug, check:
     writes the NEWEST months first; a run that stops on the budget records
     `PARTIAL` (Health warns) naming the months not reached, and the next run
     picks them up; it starts with the tables the previous run did not reach
-    or left partial (BO-1), so the last table in the list is never starved.
+    or left partial (BO-1). **EGC-1 (2026-12-28): the queue ROTATES** -- the
+    tables a run did not reach go first next time, in the order they were
+    waiting, and the one it left partial goes behind them, so a table big
+    enough to use a whole run by itself can no longer keep the others waiting
+    for ever (it could, until this fix). The three small config tables
+    (`CONFIG_SOURCE=neon`) are written before all of them. A run that keeps
+    reading `PARTIAL` week after week still means the backup needs more room:
+    run `runNeonBackupNow()` by hand until it reads `ok`.
     Every backup statement has a 30 s query timeout (NTQ-2). (3)
     BU-2: a run whose only problem is a warning (e.g. the workbook past 80%
     of the cell cap) records `WARN`. Both `PARTIAL` and `WARN` hold the
@@ -2237,7 +2256,9 @@ When something looks wrong, before assuming a code bug, check:
 51. **`AGENT_EMAIL_DOMAINS` (optional) — widens where an Individual Report may
     be emailed.** The IR Export menu's "Email to agent…" resolves the
     recipient server-side: an agent's registered `Access Control` address is
-    always preferred, and a TYPED address (only possible for an agent with no
+    always preferred (EGC-4, 2026-12-28: also when the row is under ANOTHER
+    department, for an agent on both rosters -- unless their rows name two
+    different addresses), and a TYPED address (only possible for an agent with no
     row) must be on the SENDER's own email domain. Set this property to a
     comma/space-separated list of extra domains (`@other.com, third.com` —
     the `@` is optional) if staff work under more than one company domain.

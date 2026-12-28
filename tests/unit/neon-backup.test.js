@@ -594,10 +594,12 @@ test('NB-1: a month written as parts, or a stale/edited file, is never reused bl
   assert.deepEqual(rowsIn('inbound_calls-2026-12.jsonl'), days('2026-12-01', '2026-12-04'),
     'the MD5 mismatch forces the window to be fetched');
 
-  // The parts layout is left to OFB-3: no prior text is read for it.
+  // EGC-2: a month in parts is its parts, joined in order (it used to be left out).
   files = {};
+  assert.equal(h.call('nbPriorMonthText_', folder, SPEC, '2026-12'), null, 'no file yet');
   files['inbound_calls-2026-12.part1.jsonl'] = { content: lines(['2026-12-01']), updated: 0 };
-  assert.equal(h.call('nbPriorMonthText_', folder, SPEC, '2026-12'), null);
+  files['inbound_calls-2026-12.part2.jsonl'] = { content: lines(['2026-12-10']), updated: 0 };
+  assert.equal(h.call('nbPriorMonthText_', folder, SPEC, '2026-12'), lines(['2026-12-01', '2026-12-10']));
   // escalation_activity (timestamptz) is never compared.
   files['escalation_activity-2026-12.jsonl'] = { content: '{"at":"2026-12-01T10:00:00+00:00"}', updated: 0 };
   assert.equal(h.call('nbPriorMonthText_', folder, { table: 'escalation_activity', dateCol: 'at', cast: 'timestamptz' }, '2026-12'), null);
@@ -616,14 +618,16 @@ test('BO-1: a table the previous run did not reach is backed up FIRST on the nex
   assert.deepEqual(order('PARTIAL | store sheets | escalations ok (6KB) | outbound_calls ok (4 month file(s) written, 5 closed skipped) '
     + '| direct_calls not reached (run budget) | 351195ms'),
     ['direct_calls', 'escalation_activity', 'inbound_calls', 'outbound_calls']);
-  assert.deepEqual(order('PARTIAL | inbound_calls partial (3 month file(s) written, 0 closed skipped, 2 older month(s) not reached -- run budget) '
+  assert.deepEqual(order('PARTIAL | escalation_activity ok (1 month file(s) written, 0 closed skipped) '
+    + '| inbound_calls partial (3 month file(s) written, 0 closed skipped, 2 older month(s) not reached -- run budget) '
     + '| outbound_calls not reached (run budget) | direct_calls not reached (run budget)'),
-    ['inbound_calls', 'outbound_calls', 'direct_calls', 'escalation_activity']);
+    ['outbound_calls', 'direct_calls', 'inbound_calls', 'escalation_activity'], 'EGC-1: the partial table goes BEHIND the ones it kept waiting');
 
   // End to end: the run that follows a starved one writes direct_calls before the others.
   install();
   inbound = days('2026-09-01', '2026-09-25');
-  h.state.props.NEON_BACKUP_LAST_RESULT = 'PARTIAL | inbound_calls ok (1 month file(s) written) | direct_calls not reached (run budget) | 1ms';
+  h.state.props.NEON_BACKUP_LAST_RESULT = 'PARTIAL | escalation_activity empty | inbound_calls ok (1 month file(s) written) '
+    + '| outbound_calls empty | direct_calls not reached (run budget) | 1ms';
   const seen = [];
   const realMin = h.ctx.nbMinMonth_;
   h.ctx.nbMinMonth_ = function (conn, table) { seen.push(table); return realMin.apply(null, arguments); };
@@ -823,4 +827,89 @@ test('SIG-2: a refused tab that cannot be read either is not assumed clean', fun
   const res = h.call('nbScrubIds_', ['E9'], '2026-10-17');
   assert.equal(res.ok, false);
   assert.match(res.errors.join(' | '), /escalation_activity-2026-08\.jsonl in workbook fake-ss-1/);
+});
+
+// EGC-1 (cycle 262, scan F15): BO-1 put every table the last run left behind
+// first, but back in the USUAL order -- so one table that spends the whole
+// budget every run came first again each time.
+test('EGC-1: one table that uses the whole budget every run cannot starve the others -- the queue rotates', function () {
+  const T = ['escalation_activity', 'inbound_calls', 'outbound_calls', 'direct_calls'];
+  const specs = T.map(function (t) { return { table: t }; });
+  // `heavy` tables use up a run by themselves; a light one costs nothing.
+  const simulate = function (heavy, runs) {
+    let last = '';
+    const first = {};
+    for (let r = 1; r <= runs; r++) {
+      const order = Array.from(h.call('nbMonthlyOrder_', specs, last)).map(function (s) { return s.table; });
+      let spent = false;
+      const segs = order.map(function (t) {
+        if (spent) return t + ' not reached (run budget)';
+        first[t] = first[t] || r;
+        if (heavy.indexOf(t) !== -1) { spent = true; return t + ' partial (1 month file(s) written, 0 closed skipped, 9 older month(s) not reached -- run budget)'; }
+        return t + ' ok (1 month file(s) written, 3 closed skipped)';
+      });
+      last = (spent ? 'PARTIAL' : 'ok') + ' | store sheets | escalations ok (6KB) | ' + segs.join(' | ') + ' | 351195ms';
+    }
+    return first;
+  };
+  assert.deepEqual(simulate(['inbound_calls'], 2), { escalation_activity: 1, inbound_calls: 1, outbound_calls: 2, direct_calls: 2 });
+  assert.deepEqual(simulate(T, 4), { escalation_activity: 1, inbound_calls: 2, outbound_calls: 3, direct_calls: 4 },
+    'even when every table is that big, each is reached within four runs');
+  // A record cut at its length cap: the unnamed tables were at the end of the queue.
+  const order = function (r) { return Array.from(h.call('nbMonthlyOrder_', specs, r)).map(function (s) { return s.table; }); };
+  assert.deepEqual(order('PARTIAL | inbound_calls partial (1 month'), ['escalation_activity', 'outbound_calls', 'direct_calls', 'inbound_calls']);
+  assert.deepEqual(order('FAILED: Service error'), T, 'a run that recorded no table keeps the usual order');
+  assert.deepEqual(order('ok | outbound_calls skipped (table not created yet)'), T);
+});
+
+test('EGC-1: the config tables are backed up before the monthly tables, so a spent budget never costs them', function () {
+  install();
+  h.ctx.getConfigSource_ = function () { return 'neon'; };
+  const realOver = h.ctx.NB_RUN_BUDGET_MS_;
+  const realMin = h.ctx.nbMinMonth_;
+  let configFilesAtFirstMonthly = null;
+  h.ctx.nbMinMonth_ = function () {
+    if (!configFilesAtFirstMonthly) configFilesAtFirstMonthly = Object.keys(files).filter(function (n) { return /_config-latest/.test(n); }).sort();
+    h.ctx.NB_RUN_BUDGET_MS_ = -1;                      // the first monthly table uses the budget up
+    return null;
+  };
+  let r;
+  try { r = runAt('2026-09-26'); } finally { h.ctx.nbMinMonth_ = realMin; h.ctx.NB_RUN_BUDGET_MS_ = realOver; }
+  assert.deepEqual(configFilesAtFirstMonthly, ['alert_config-latest.jsonl', 'dept_config-latest.jsonl', 'digest_config-latest.jsonl']);
+  assert.match(r, /^PARTIAL \| .*dept_config ok \| alert_config ok \| digest_config ok \| .*direct_calls not reached \(run budget\)/);
+});
+
+// EGC-2 (FO-261-24): the heaviest months are the ones written as parts, and
+// they were downloaded whole every run.
+test('EGC-2: a month in parts is not downloaded again when its windows are unchanged, and is still written part1 last', function () {
+  install(); hashing = true;
+  const realBudget = h.ctx.NB_FILE_BUDGET_CHARS, realCreate = folder.createFile;
+  h.ctx.NB_FILE_BUDGET_CHARS = 200;
+  const partNames = function () { return Object.keys(files).filter(function (n) { return /^inbound_calls-2026-12\.part/.test(n); }).sort(); };
+  try {
+    inbound = days('2026-12-01', '2026-12-18');
+    runAt('2026-12-19');
+    assert.equal(partNames().length, 3, 'three non-empty weeks');
+    fetches = [];
+    let r = runAt('2026-12-26');
+    assert.equal(fetches.length, 0, 'was: all four windows, every run');
+    assert.match(r, /4 of 4 week window\(s\) unchanged, not re-read/);
+    // One week changes: only it is fetched, and the parts still add up.
+    inbound.push('2026-12-10', '2026-12-29');
+    fetches = [];
+    const order = [];
+    const realWrite = h.ctx.nbWriteFile_;
+    h.ctx.nbWriteFile_ = function (f, n, c) { if (/part\d/.test(n)) order.push(/part(\d)/.exec(n)[1]); return realWrite(f, n, c); };
+    try { r = runAt('2027-01-02'); } finally { h.ctx.nbWriteFile_ = realWrite; }
+    assert.deepEqual(fetches.filter(function (f) { return f[0] < '2027'; }).map(function (f) { return f[0]; }), ['2026-12-09', '2026-12-25']);
+    assert.deepEqual(order, ['4', '3', '2', '1'], 'OFB-3: part1 is still the last write');
+    const got = [];
+    partNames().forEach(function (n) { rowsIn(n).forEach(function (d) { got.push(d); }); });
+    assert.deepEqual(got, inbound.slice().sort());
+    // Parts left mixed by a run that stopped midway: the MD5 decides, never the file.
+    files['inbound_calls-2026-12.part2.jsonl'].content = lines(['2026-12-09']);
+    fetches = [];
+    runAt('2027-01-03');
+    assert.ok(fetches.some(function (f) { return f[0] === '2026-12-09'; }));
+  } finally { h.ctx.NB_FILE_BUDGET_CHARS = realBudget; folder.createFile = realCreate; }
 });

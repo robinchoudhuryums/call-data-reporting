@@ -1577,6 +1577,15 @@ function neonUpsertAlertConfigRow_(rec) {
     st.setString(6, rec.skipDatesRaw || '');
     st.executeUpdate();
     st.close();
+    // EGC-7 (cycle 262, scan F61): the primary key is exact-case, the readers
+    // are not. A hand-typed `csr` backfilled from the sheet and `CSR` saved in
+    // the editor were two rows, either of which could be the live one. After
+    // the upsert, so a failure here leaves a spare row, never none.
+    const old = conn.prepareStatement('DELETE FROM alert_config WHERE lower(department)=lower(?) AND department<>?');
+    old.setString(1, rec.department);
+    old.setString(2, rec.department);
+    old.executeUpdate();
+    old.close();
   } finally {
     try { conn.close(); } catch (e) {}
   }
@@ -1589,9 +1598,11 @@ function backfillAlertConfigToNeon() {
   // SIG-1: through the one sheet reader, so a coerced single skip date is
   // copied as its ISO text rather than as "Fri Dec 25 2026 ...".
   let n = 0;
+  const seen = {};   // EGC-7: FIRST row wins on a duplicated department, as parseAlertConfigValues_ reads the sheet
   sheetAlertConfigRawValues_().forEach(function (r) {
     const dept = String(r[0] || '').trim();
-    if (!dept) return;
+    if (!dept || seen[dept.toLowerCase()]) return;
+    seen[dept.toLowerCase()] = true;
     neonUpsertAlertConfigRow_({
       department: dept, thresholdRaw: String(r[1] == null ? '' : r[1]).trim(),
       extraRecipients: String(r[2] || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean),

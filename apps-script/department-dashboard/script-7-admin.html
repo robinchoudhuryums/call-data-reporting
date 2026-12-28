@@ -2694,6 +2694,13 @@
             + '. Merge those days deliberately with the CDR Report project’s previewDqeDuplicateMerge / '
             + 'repairDqeDuplicateMerge (Operator State #56); the alias already routes future imports.'
           : '';
+        // EGC-5: renamed, but the alias that keeps future imports right was not written.
+        const noAlias = res.ok.filter(function (o) { return o.res && o.res.aliasError; });
+        const aliasText = noAlias.length
+          ? ' ⚠ Renamed, but the alias was NOT saved for ' + noAlias.map(function (o) { return o.item.fromName; }).join(', ')
+            + ' (' + noAlias[0].res.aliasError + '). Until it is, new imports bring the old name back — apply the rename again when it reappears, '
+            + 'or add the alias in the Agent Alias Overrides sheet.'
+          : '';
         const igText = ig.changed ? 'marked ' + ig.changed + ' as not an agent'
           + (ig.skipped ? ' (' + ig.skipped + ' already on a roster)' : '') : '';
         if (res.failed.length || ig.err) {
@@ -2701,16 +2708,16 @@
             + (res.failed.length ? res.failed.length + ' failed: '
               + res.failed.map(function (f) { return f.item.fromName + ' (' + f.err + ')'; }).join('; ') : '')
             + (ig.err ? (res.failed.length ? '; ' : '') + 'marking as not an agent failed (' + ig.err + ')' : '')
-            + collisionText);
+            + collisionText + aliasText);
         } else {
           const bits = [];
           if (igText) bits.push(igText);
           if (okRenames) bits.push('renamed ' + renamedRows + ' row' + (renamedRows === 1 ? '' : 's')
             + ' across ' + okRenames + ' outlier' + (okRenames === 1 ? '' : 's'));
           if (okAdds) bits.push('added ' + okAdds + ' new assignment' + (okAdds === 1 ? '' : 's'));
-          ofSetStatus_(collided.length ? 'warn' : 'success', 'Done — ' + bits.join(' and ')
+          ofSetStatus_((collided.length || noAlias.length) ? 'warn' : 'success', 'Done — ' + bits.join(' and ')
             + '. Overview updates immediately; other views may take up to 6 hours (cache TTL; the rename is already applied -- cached views just lag).'
-            + collisionText);
+            + collisionText + aliasText);
         }
         const nDone = res.ok.length + ig.changed;
         showToast('Applied ' + nDone + ' change' + (nDone === 1 ? '' : 's'),

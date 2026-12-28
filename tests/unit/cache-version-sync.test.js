@@ -82,6 +82,7 @@ const SPECS = [
   ['orphanFix:init',    'OrphanFix.gs',           /'orphanFix:init:v(\d+)'/],
   ['deptConfig:init',   'DeptConfig.gs',          /'deptConfig:init:v(\d+)'/],
   ['escSchema',         'Escalations.gs',         /'escSchema:v(\d+):'/],   // AC-5 (broad-scan 2026-10-01)
+  ['dcSchema',          'DeptConfig.gs',          /'dcSchema:v(\d+):/],   // EGC-8
   ['excDays',           'Util.gs',                /'excDays:v(\d+)'/],   // #81 exception-day list
   ['partialDays',       'Util.gs',                /'partialDays:v(\d+)'/],   // P7 (#94) partial-day list
   ['qsLive',            'Data.gs',                /'qsLive:v(\d+):'/],        // QSV-1: is a dept's queue mapping live (the quiet-window lookback)
@@ -231,6 +232,7 @@ const ANCHOR_SPECS = {
   'orphanFix:init':    'exception: busted on every write (bustOrphanFixCache_)',
   'deptConfig:init':   'exception: busted on every write (dcBustCaches_)',
   escSchema:           'exception: AC-5 "schema DDL already ran" flag (1 h TTL, key carries ESC_REQUIRED_COLUMNS_) -- not a report cache',
+  dcSchema:            'exception: EGC-8 "dept_config DDL already ran" flag (6 h, removed on a failed read) -- not a report cache',
   excDays:             'exception: the #81 exception-day LIST (5-min tier), busted by every editor save (bustExceptionDaysCache_) -- not a report cache; its hash joins reportFreshnessTag_ instead',
   partialDays:         'exception: the P7 (#94) partial-day LIST (5-min tier), busted by every editor save (bustPartialDaysCache_) -- not a report cache; its hash joins reportFreshnessTag_ instead',
 };

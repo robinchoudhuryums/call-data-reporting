@@ -308,3 +308,32 @@ test('AC-2: the client sends the report\'s agent list and window with every agen
   const body = src.slice(start, src.indexOf('\n  }\n', start));
   assert.match(body, /agents: agents\.slice\(\), from: meta\.from \|\| '', to: meta\.to \|\| ''/);
 });
+
+// ── EGC-4 (cycle 262, scan F12): registered under ANOTHER department's row ───
+test('EGC-4: an agent on two rosters is reached at the address registered under the other one', function () {
+  const cara = ['cara@co.com', 'Sales', '', 'agent', 'Cara Lee'];
+  const roster = function (names) { h.ctx.getRosterForDepartment_ = function () { return { names: names, byAgent: {}, allExtensions: {} }; }; };
+  install({ acRows: AC_ROWS.concat([cara]) });
+  roster(['Anna Smith', 'Cara Lee']);                 // Cara is on CSR's roster too
+  const res = send({ sendToAgent: true, department: 'CSR', agentName: 'Cara Lee' });
+  assert.equal(res.to, 'cara@co.com', 'was: "No address is on file for Cara Lee. Enter their work email"');
+  assert.throws(function () { send({ sendToAgent: true, department: 'CSR', agentName: 'Cara Lee', toEmail: 'c.lee@co.com' }); },
+    /registered address on file/, 'and a typed one is no longer accepted in its place');
+  const addr = function (dept, name) { return h.call('irRegisteredAgentEmail_', dept, name); };
+  // This department's own row wins, wherever it stands in the sheet.
+  install({ acRows: [cara, ['cara.csr@co.com', 'CSR', '', 'agent', 'Cara Lee']] });
+  roster(['Cara Lee']);
+  assert.equal(addr('CSR', 'Cara Lee'), 'cara.csr@co.com');
+  // Two different addresses elsewhere: not guessed between.
+  install({ acRows: [cara, ['cara2@co.com', 'PAP', '', 'agent', 'Cara Lee']] });
+  roster(['Cara Lee']);
+  assert.equal(addr('CSR', 'Cara Lee'), '');
+  // Not on this roster (a floater on screen): their address is not handed over.
+  install({ acRows: [cara] });
+  roster(['Anna Smith']);
+  assert.equal(addr('CSR', 'Cara Lee'), '');
+  // A manager's row that happens to carry the name is not an agent's address.
+  install({ acRows: [['boss@co.com', 'Sales', '', 'manager', 'Cara Lee']] });
+  roster(['Cara Lee']);
+  assert.equal(addr('CSR', 'Cara Lee'), '');
+});

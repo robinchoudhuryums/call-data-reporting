@@ -5493,8 +5493,11 @@ function probeOutboundCallMix() {
         + 'AND agent_name IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT ' + OB_MIX_TOP_N_ + ')';
     var sql = 'WITH o AS (SELECT call_date, call_id, call_start, trim(agent_name) AS agent, callee_hash, connected, '
       + 'ring_seconds, talk_seconds, COALESCE(attempts, 1) AS attempts, journey, '
-      + 'extract(epoch FROM (' + tm('call_start') + ' - lag(' + tm('call_start') + ') OVER '
-      +   '(PARTITION BY call_date, trim(agent_name), callee_hash ORDER BY call_start)))::int AS prev_gap '
+      // EGC-6 (cycle 262, scan F56): no gap for a call with no stored hash.
+      // PARTITION BY puts every NULL in ONE group, so two unrelated numbers
+      // dialled minutes apart read as a redial of the same one.
+      + 'CASE WHEN callee_hash IS NOT NULL THEN extract(epoch FROM (' + tm('call_start') + ' - lag(' + tm('call_start') + ') OVER '
+      +   '(PARTITION BY call_date, trim(agent_name), callee_hash ORDER BY call_start)))::int END AS prev_gap '
       + 'FROM outbound_calls WHERE call_date BETWEEN ?::date AND ?::date AND ' + who + ' '
       + 'ORDER BY call_date, call_start LIMIT ' + (OB_MIX_ROW_CAP_ + 1) + ') '
       + "SELECT COALESCE(json_agg(json_build_object('call_date', o.call_date::text, 'call_id', o.call_id, "

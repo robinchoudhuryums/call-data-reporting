@@ -131,7 +131,30 @@ function runNeonBackup_() {
       outcomes.push('escalations FAILED: ' + (e1 && e1.message ? e1.message : e1));
     }
 
-    // 2 + 3. Monthly partitions (closed months skipped once written).
+    // 2. EGC-1: BEFORE the monthly tables (it was after them, so a run that
+    // spent its budget there never reached these three tiny tables).
+    // OPS-5: once CONFIG_SOURCE=neon, the config tables are
+    // Neon-authoritative (the sheet stops receiving edits) -- back them up
+    // too. Tiny tables: one overwritten <table>-latest.jsonl snapshot per
+    // run. Skipped entirely while config is sheet-backed (the sheet IS the
+    // backup then).
+    if (typeof getConfigSource_ === 'function' && getConfigSource_() === 'neon') {
+      var cfgTables = ['dept_config', 'alert_config', 'digest_config'];
+      for (var ct = 0; ct < cfgTables.length; ct++) {
+        if (overBudget()) { outcomes.push(cfgTables[ct] + ' not reached (run budget)'); continue; }   // BU-3
+        try {
+          var cfgBody = nbFetchAgg_(conn,
+            "SELECT COALESCE(string_agg(row_to_json(t)::text, E'\\n'), '') AS j "
+            + 'FROM (SELECT * FROM ' + cfgTables[ct] + ') t', []);
+          nbWriteFile_(folder, cfgTables[ct] + '-latest.jsonl', cfgBody);
+          outcomes.push(cfgTables[ct] + ' ok');
+        } catch (e3) {
+          outcomes.push(cfgTables[ct] + ' FAILED: ' + (e3 && e3.message ? e3.message : e3));
+        }
+      }
+    }
+
+    // 3 + 4. Monthly partitions (closed months skipped once written).
     var monthlies = [
       { table: 'escalation_activity', dateCol: 'at',        cast: 'timestamptz', orderBy: 'at, id' },
       { table: 'inbound_calls',       dateCol: 'call_date', cast: 'date',        orderBy: 'call_date, call_id' },
@@ -147,9 +170,9 @@ function runNeonBackup_() {
       // either -- the P5 lesson, applied as the capture ships.
       { table: 'direct_calls',        dateCol: 'call_date', cast: 'date',        orderBy: 'call_date, call_id, agent_name, direction' },
     ];
-    // BO-1 (owner 2026-12-16): the run budget cuts the LAST tables, so a
-    // table the previous run did not reach (or left partial) goes first --
-    // or a busy month on the earlier tables starves direct_calls every run.
+    // BO-1 (owner 2026-12-16): the run budget cuts the LAST tables, so what
+    // the previous run did not reach goes first. EGC-1: as a rotation -- see
+    // nbMonthlyOrder_.
     var lastBackup = '';
     try { lastBackup = PropertiesService.getScriptProperties().getProperty('NEON_BACKUP_LAST_RESULT') || ''; } catch (eLb) {}
     monthlies = nbMonthlyOrder_(monthlies, lastBackup);
@@ -274,27 +297,6 @@ function runNeonBackup_() {
       }
     }
 
-    // 4. OPS-5: once CONFIG_SOURCE=neon, the config tables are
-    // Neon-authoritative (the sheet stops receiving edits) -- back them up
-    // too. Tiny tables: one overwritten <table>-latest.jsonl snapshot per
-    // run. Skipped entirely while config is sheet-backed (the sheet IS the
-    // backup then).
-    if (typeof getConfigSource_ === 'function' && getConfigSource_() === 'neon') {
-      var cfgTables = ['dept_config', 'alert_config', 'digest_config'];
-      for (var ct = 0; ct < cfgTables.length; ct++) {
-        if (overBudget()) { outcomes.push(cfgTables[ct] + ' not reached (run budget)'); continue; }   // BU-3
-        try {
-          var cfgBody = nbFetchAgg_(conn,
-            "SELECT COALESCE(string_agg(row_to_json(t)::text, E'\\n'), '') AS j "
-            + 'FROM (SELECT * FROM ' + cfgTables[ct] + ') t', []);
-          nbWriteFile_(folder, cfgTables[ct] + '-latest.jsonl', cfgBody);
-          outcomes.push(cfgTables[ct] + ' ok');
-        } catch (e3) {
-          outcomes.push(cfgTables[ct] + ' FAILED: ' + (e3 && e3.message ? e3.message : e3));
-        }
-      }
-    }
-
     // 5. ESC-D8: retry the scrub of deleted escalations -- AFTER the monthly
     // files, so a closed month the scrub had to defer has just been finalized.
     // Reported in the outcome but never FAILED: a backup that is complete is
@@ -359,20 +361,34 @@ function runNeonBackup_() {
 // ── Internals ─────────────────────────────────────────────────────────
 
 /**
- * PURE. BO-1: the monthly tables in run order -- every table the previous
- * run's outcome names as `<table> not reached` or `<table> partial (` first,
- * in their usual order, then the rest. An unreadable or clean outcome keeps
- * the usual order.
+ * PURE. BO-1: the monthly tables in run order, from the previous run's
+ * outcome: the tables it did NOT REACH, then the one it left PARTIAL, then the
+ * rest in their usual order. A clean or unreadable outcome keeps the usual
+ * order.
+ *
+ * EGC-1 (cycle 262, scan F15): the unreached tables keep the order the
+ * PREVIOUS RUN had them in, and a partial table goes behind them. Both groups
+ * used to be merged and put back in the usual order, so a table big enough to
+ * spend the whole budget every run (partial) came first again next time, and
+ * the ones behind it were never backed up. This way the queue rotates: each
+ * run starts with the table that has waited longest.
  */
 function nbMonthlyOrder_(specs, lastResult) {
-  var res = String(lastResult || '');
-  var behind = function (t) {
-    // Anchored on the ' | ' separator, so one table's name inside another's never matches.
-    var at = function (tail) { return res.indexOf('| ' + t + tail) >= 0 || res.indexOf(t + tail) === 0; };
-    return at(' not reached') || at(' partial (');
+  var segs = String(lastResult || '').split(' | ').map(function (x) { return x.trim(); });
+  var cut = /^PARTIAL\b/.test(segs[0]);
+  var rank = function (spec, i) {
+    for (var k = 0; k < segs.length; k++) {
+      if (segs[k].indexOf(spec.table + ' not reached') === 0) return [0, k];
+      if (segs[k].indexOf(spec.table + ' partial (') === 0) return [1, k];
+      if (segs[k].indexOf(spec.table + ' ') === 0) return [2, i];
+    }
+    // Not named by a run that was cut short (the record is capped): it was at
+    // the end of the queue, so it was not reached either.
+    return cut ? [0, segs.length + i] : [2, i];
   };
-  return specs.filter(function (s) { return behind(s.table); })
-    .concat(specs.filter(function (s) { return !behind(s.table); }));
+  return specs.map(function (s, i) { return { s: s, r: rank(s, i) }; })
+    .sort(function (a, b) { return a.r[0] - b.r[0] || a.r[1] - b.r[1]; })
+    .map(function (x) { return x.s; });
 }
 
 // OPS-4: per-file size budget. Drive setContent has historically
@@ -434,24 +450,40 @@ function nbFetchMonthChunks_(conn, spec, ym, priorText, stats) {
 }
 
 /**
- * NB-1 (Neon usage, 2026-12-11). The text of the month's existing SINGLE
- * file, or null when there is nothing safe to compare against. The weekly
+ * NB-1 (Neon usage, 2026-12-11). The text of the month's existing file --
+ * its single file, or (EGC-2, FO-261-24) its part files joined in order, which
+ * is the same text: a part is one non-empty week window. Null when there is
+ * nothing safe to compare against. The weekly
  * run used to download the whole current month (and the just-closed month,
  * during its grace days) every Saturday, although most of its week windows
  * had not changed since the last run -- the largest Neon read of the month.
  *
  * Null (= fetch every window, the old behaviour) for: a timestamptz table
  * (escalation_activity is small, and its window edges fall on the session's
- * midnight, which a date string cannot locate), a month written as parts
- * (OFB-3 owns that layout), no file yet, or any read failure.
+ * midnight, which a date string cannot locate), no file yet, or any read
+ * failure. A month above the file budget used to be left out too, so the
+ * heaviest months -- the ones this was written for -- were downloaded whole
+ * every run. Only the READ is reused: OFB-3's write order (every part again,
+ * part1 last) is untouched, and a mixed set of parts (a run that stopped
+ * midway) cannot do harm, since a window is reused only when its MD5 matches.
  */
 function nbPriorMonthText_(folder, spec, ym) {
   if (!spec || spec.cast !== 'date') return null;
   try {
     var f = nbFirstFile_(folder, spec.table + '-' + ym + '.jsonl');
-    if (!f) return null;
-    var text = f.getBlob().getDataAsString();
-    return typeof text === 'string' ? text : null;
+    if (f) {
+      var text = f.getBlob().getDataAsString();
+      return typeof text === 'string' ? text : null;
+    }
+    var parts = [];
+    for (var p = 1; ; p++) {
+      var pf = nbFirstFile_(folder, spec.table + '-' + ym + '.part' + p + '.jsonl');
+      if (!pf) break;
+      var body = pf.getBlob().getDataAsString();
+      if (typeof body !== 'string') return null;
+      if (body) parts.push(body);
+    }
+    return parts.length ? parts.join('\n') : null;
   } catch (e) {
     return null;
   }

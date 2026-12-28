@@ -190,3 +190,73 @@ test('F42: a clean verdict counts what it compared', function () {
   assert.deepEqual(Array.from(a.duplicates), []);
   assert.equal(h.call('compareDigestConfigSources').compared, 2);
 });
+
+// ── EGC-7 (cycle 262, scan F61): one row per address / department in Neon ────
+// The primary keys are exact-case; the editor lower-cases an address, the
+// backfill kept the sheet's case. The first edit of a backfilled "Bob@x.com"
+// made a second row, and the old one could stay the live one.
+/** A table that keeps rows like Postgres: exact-case primary key, both statements. */
+function tableConn(rows, table) {
+  const isDigest = table === 'digest_config';
+  return function () {
+    return {
+      createStatement: function () { return { execute: function () { return true; }, close: function () {} }; },
+      prepareStatement: function (sql) {
+        const p = {};
+        return {
+          setString: function (i, v) { p[i] = v; }, setBoolean: function (i, v) { p[i] = v; }, close: function () {},
+          executeUpdate: function () {
+            if (sql.indexOf('INSERT INTO ' + table) === 0) {
+              const rec = isDigest ? { email: p[1], department: p[2], active: p[4] } : { department: p[1], threshold: p[2], active: p[4] };
+              const at = rows.findIndex(function (r) { return r.department === rec.department && (!isDigest || r.email === rec.email); });
+              if (at === -1) rows.push(rec); else rows[at] = rec;
+              return 1;
+            }
+            const gone = isDigest
+              ? (assert.match(sql, /^DELETE FROM digest_config WHERE lower\(email\)=\? AND department=\? AND email<>\?$/),
+                 function (r) { return r.email.toLowerCase() === p[1] && r.department === p[2] && r.email !== p[3]; })
+              : (assert.match(sql, /^DELETE FROM alert_config WHERE lower\(department\)=lower\(\?\) AND department<>\?$/),
+                 function (r) { return r.department.toLowerCase() === p[1].toLowerCase() && r.department !== p[2]; });
+            for (let i = rows.length - 1; i >= 0; i--) if (gone(rows[i])) rows.splice(i, 1);
+            return 0;
+          },
+        };
+      },
+      close: function () {},
+    };
+  };
+}
+
+test('EGC-7: a digest address is stored lower-case by every writer, and an edit retires the mixed-case row', function () {
+  const rows = [{ email: 'Bob@X.com', department: 'CSR', active: true }, { email: 'bob@x.com', department: 'Sales', active: true }];
+  h.ctx.getDashboardNeonConn_ = tableConn(rows, 'digest_config');
+  h.call('neonUpsertDigestConfigRow_', { email: 'bob@x.com', department: 'CSR', cadence: 'daily', active: false });
+  assert.deepEqual(rows, [{ email: 'bob@x.com', department: 'Sales', active: true }, { email: 'bob@x.com', department: 'CSR', active: false }],
+    'the deactivation is the only CSR row; the Sales one is untouched');
+  // The backfill: lower-case keys, FIRST row of a duplicated one (what the live reader honours).
+  rows.length = 0;
+  installSheet();
+  h.state.userEmail = 'admin@x.com'; h.state.props.ADMIN_EMAILS = 'admin@x.com';
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Digest Config': [['Email', 'Department', 'Cadence', 'Active', 'Notes', 'Format'],
+    ['Ann@X.com', 'CSR', 'daily', 'TRUE', '', ''], ['ann@x.com', 'CSR', 'daily', 'FALSE', '', ''], ['Ann@X.com', 'Sales', 'daily', 'TRUE', '', '']] } });
+  h.ctx.getDashboardNeonConn_ = tableConn(rows, 'digest_config');
+  assert.equal(h.call('backfillDigestConfigToNeon').upserted, 2);
+  assert.deepEqual(rows, [{ email: 'ann@x.com', department: 'CSR', active: true }, { email: 'ann@x.com', department: 'Sales', active: true }]);
+});
+
+test('EGC-7: a pair already in the table reads its lower-case row first; the alert rules get the same one-row rule', function () {
+  const fs = require('node:fs'), path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'Digest.gs'), 'utf8');
+  assert.match(src, /json_agg\(t ORDER BY lower\(t\.email\), t\.department, \(t\.email = lower\(t\.email\)\) DESC\)/);
+  const rows = [{ department: 'csr', threshold: '50', active: true }, { department: 'Sales', threshold: '90', active: true }];
+  h.ctx.getDashboardNeonConn_ = tableConn(rows, 'alert_config');
+  h.call('neonUpsertAlertConfigRow_', { department: 'CSR', thresholdRaw: '92', active: true });
+  assert.deepEqual(rows.map(function (r) { return r.department + ' ' + r.threshold; }), ['Sales 90', 'CSR 92']);
+  rows.length = 0;
+  installSheet();
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'Alert Config': [['Department', 'Threshold %', 'Extra Recipients', 'Active', 'Notes', 'Skip Dates'],
+    ['CSR', '92', '', 'TRUE', '', ''], ['csr', '50', '', 'TRUE', '', '']] } });
+  h.ctx.getDashboardNeonConn_ = tableConn(rows, 'alert_config');
+  assert.equal(h.call('backfillAlertConfigToNeon').upserted, 1);
+  assert.deepEqual(rows.map(function (r) { return r.department + ' ' + r.threshold; }), ['CSR 92'], 'the first row, as the alert run reads it');
+});
