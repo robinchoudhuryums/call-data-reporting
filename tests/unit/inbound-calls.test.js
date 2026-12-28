@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 // buildInboundCallRecords_ is pure (no Apps Script globals), so we load just
 // the one cdr-import file. The scenarios below are the real Raw Data shapes
@@ -570,7 +571,7 @@ const DC_HEADERS_N = ['Department', 'QCD Queues', 'Overview Parent', 'Team Avg E
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
 function installDeptConfigN(aliasCell, active) {
-  h.ctx.getTargetSsId_ = function () { return 'fake-target'; };
+  h.ctx.getTargetSsId_ = function () { return 'fake'; };   // STH-1: the fake workbook's own id
   h.state.spreadsheet = makeFakeSpreadsheet({ sheets: {
     'Dept Config': [DC_HEADERS_N,
       ['CSR', 'A_Q_CustomerSuccess', '', '', '', active === false ? 'FALSE' : 'TRUE',
@@ -1376,7 +1377,7 @@ test('WS-1 preview: before vs after per record, external check, Neon state, no c
   h.ctx.Logger = { log: function () { logged.push(Array.from(arguments).join(' ')); } };
   h.ctx.getReachableNeonConn_ = function () {
     return { createStatement: function () { return {
-      setQueryTimeout: function () {},
+      setQueryTimeout: queryTimeout(),
       executeQuery: function () { let n = 0; return { next: () => n++ === 0,
         getString: () => JSON.stringify([['2026-08-21', '890001', 750], ['2026-08-21', '892001', 44]]), close: () => {} }; },
       close: function () {} }; }, close: function () {} };
@@ -2022,4 +2023,27 @@ test('DID-5: a hand-over leg whose col Q is the outside party\'s OWN number neve
     leg({ callId: '880020', legId: 1, start: '06/04/2026 12:00:00', stop: '06/04/2026 12:02:00', direction: 'Incoming', caller: '12145550000', callee: '209', calleeName: 'Bob Smith', talk: '0:01:50', answered: 'Answered', dialIn: '19722281820', dept: 'Sales' }),
   ]), '880020');
   assert.equal(ok.dialIn, '19722281820');
+});
+
+// ── CNH-5 (cycle 262 Batch 2, scan F53): the chain preview prints no caller ──
+test('CNH-5: the chain preview shows a caller cell\'s SHAPE -- never a short number or a name', function () {
+  const info = function (cell) { return JSON.parse(JSON.stringify(h.call('icChainCallerInfo_', cell))); };
+  assert.deepEqual(info('+12145550123'), { kind: 'external', ext: '', show: '(external caller)' });
+  assert.deepEqual(info('CallQueue (103)'), { kind: 'queue', ext: '103', show: 'CallQueue (103)' });
+  assert.deepEqual(info('209'), { kind: 'ext', ext: '209', show: 'ext 209' });
+  // The fall-through used to print the cell's first 24 characters.
+  assert.deepEqual(info('5551234'), { kind: 'other', ext: '', show: '(7-digit number)' });
+  assert.deepEqual(info('214555012'), { kind: 'other', ext: '', show: '(9-digit number)' });
+  assert.deepEqual(info('SMITH JOHN'), { kind: 'other', ext: '', show: '(text, 10 chars)' });
+  assert.deepEqual(info('Anonymous'), { kind: 'other', ext: '', show: '(anonymous)' });
+  assert.deepEqual(info(''), { kind: 'other', ext: '', show: '(blank)' });
+  assert.deepEqual(info(null), { kind: 'other', ext: '', show: '(blank)' });
+  ['5551234', '214555012', 'SMITH JOHN'].forEach(function (cell) {
+    assert.ok(!info(cell).show.includes(cell), 'the cell is not in what is printed: ' + cell);
+  });
+  // The preview uses this function and nothing else for a caller cell.
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'inboundCalls.js'), 'utf8');
+  const body = src.slice(src.indexOf('function previewInternalTransferChains('), src.indexOf('function previewInternalTransferChainsForDate('));
+  assert.match(body, /var callerInfo = icChainCallerInfo_;/);
+  assert.ok(!/raw\.slice\(0, 24\)/.test(src), 'the 24-character print is gone');
 });

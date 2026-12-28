@@ -5,6 +5,7 @@
  * CDN libs pointed at local copies, and a google.script.run stub that serves
  * the generated payloads. Output: ./site/index.html (+ vendor/ + payloads/).
  */
+const { withClock } = require('./clock.js');   // STH-7: pins today, here and in the page
 const fs = require('fs');
 const path = require('path');
 
@@ -36,7 +37,7 @@ const role = process.argv[2] || 'admin';   // admin | manager
 const variant = process.argv[3] || '';
 if (variant && variant !== 'paused' && variant !== 'brief') { console.error('unknown variant: ' + variant); process.exit(1); }
 
-let html = fs.readFileSync(path.join(REPO, 'dashboard.html'), 'utf8');
+let html = withClock(fs.readFileSync(path.join(REPO, 'dashboard.html'), 'utf8'));
 
 // #4 (Round-16): script.html is now an ASSEMBLER -- its body is a list of
 // nested `include_('script-N-...')` scriptlets resolved server-side by the
@@ -100,6 +101,20 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
   // drifts from the fixture silently). Harness-only: the real client has no
   // such global.
   window.__HARNESS_PAYLOADS__ = P;
+  // QSV-5: the fixtures never mix bases (one queue mapping, no rename), so a
+  // driver sets window.__QS_MIXED__ to have the three reports carry the
+  // server's mixed-basis signal on otherwise real payloads.
+  function qsMixed(out, kind) {
+    if (!window.__QS_MIXED__ || !out || !out.meta) return out;
+    out = JSON.parse(JSON.stringify(out));
+    if (kind === 'summary') {
+      out.meta.queueSplitPriorFellOpen = true;
+      if (window.__QS_MIXED__ === 'two') out.meta.queueSplitPriorFellOpenDepts = ['CSR', 'Spanish'];
+    } else {
+      out.meta.queueSplitAllQueue = { prior: !!(out.meta.priorFrom && out.meta.priorTo), months: ['2026-04', '2026-05', '2026-06'] };
+    }
+    return out;
+  }
   function spanDays(req) {
     if (!req || !req.from || !req.to) return 1;
     return Math.round((new Date(req.to) - new Date(req.from)) / 864e5) + 1;
@@ -376,6 +391,45 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       st.reviewed = st.reviewed || [];
       st.reviewed.unshift({ date: req.date, agent: req.agent, addedBy: 'admin@ums.com', addedAt: '2026-11-16T00:00:00Z' });
       return st;
+    },
+    // CLR-1 / CLR-2: Caller Lookup. Three replies the driver picks with
+    // window.__CL_CASE__: the owner's case (Neon unreachable, tab copies frozen
+    // weeks back, two calls found in the raw call data), current records, and
+    // nothing found while the records are behind. No reply carries a number.
+    getCallerLookup: function (req) {
+      var from = (req && req.from) || '2026-07-01', to = (req && req.to) || '2026-08-19';
+      var kind = window.__CL_CASE__ || 'degraded';
+      var slow = kind === 'slow';   // SIG-8: Neon was up and the query timed out
+      if (slow) kind = 'degraded';
+      var meta = { from: from, to: to, available: true, configured: true, matches: 0, truncated: false,
+        inboundAvailable: true, outboundAvailable: true, outboundMatches: 0, historyAvailable: true,
+        dataThrough: '2026-08-19', generatedAt: '2026-08-20T12:00:00Z' };
+      if (kind === 'current') {
+        meta.recordsThrough = { inbound: '2026-08-19', outbound: '2026-08-19' };
+        meta.recordsBehind = null;
+        meta.raw = { available: true, dates: [], unreached: [], reason: '' };
+        meta.matches = 1;
+        return { meta: meta, rawCalls: [], outboundCalls: [], outboundHistory: [],
+          calls: [{ callDate: '2026-08-18', callStart: '07:10:00', callId: 'c1', disposition: 'answered', entryQueue: 'A_Q_CSR',
+            finalQueue: 'A_Q_CSR', firstAgent: 'Anna Agent', waitSeconds: 20, holdSeconds: 0, journey: null }] };
+      }
+      meta.recordsThrough = { inbound: '2026-07-28', outbound: '2026-07-30' };
+      meta.recordsBehind = { from: '2026-07-29', to: '2026-08-19' };
+      if (kind === 'empty') {
+        meta.raw = { available: false, dates: [], unreached: [], reason: 'not-configured' };
+        return { meta: meta, calls: [], outboundCalls: [], outboundHistory: [], rawCalls: [] };
+      }
+      meta.fallbackSource = 'sheet'; meta.fallbackThrough = '2026-07-28'; meta.historyAvailable = false;
+      if (slow) meta.fallbackReason = 'timeout';
+      meta.raw = { available: true, dates: ['2026-08-10', '2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14',
+        '2026-08-17', '2026-08-18', '2026-08-19'], unreached: [], reason: '' };
+      meta.matches = 1;
+      return { meta: meta, outboundCalls: [], outboundHistory: [],
+        calls: [{ callDate: '2026-07-27', callStart: '08:05:00', callId: 'c0', disposition: 'answered', entryQueue: 'A_Q_CSR',
+          finalQueue: 'A_Q_CSR', firstAgent: 'Anna Agent', waitSeconds: 12, holdSeconds: 0, journey: null }],
+        rawCalls: [
+          { callDate: '2026-08-18', callStart: '09:30:00', dir: 'out', answered: true, talkSeconds: 185, people: ['Bob Agent'], legs: 1 },
+          { callDate: '2026-08-17', callStart: '07:45:10', dir: 'in', answered: false, talkSeconds: 0, people: [], legs: 1 }] };
     },
     // P11: the callback worklist. The list is the REAL getCallbackWorklist
     // payload (no number in it); a lookup answers one call at a time: the
@@ -867,6 +921,11 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
     // role; fire-and-forget on the client, so the ack shape is all it needs.
     recordPresence: function () { return { ok: true }; },
   };
+  // QSV-5 (see qsMixed above).
+  [['getDepartmentSummary', 'summary'], ['getInsightsReport', 'report'], ['getIndividualReport', 'report']].forEach(function (pair) {
+    var real = handlers[pair[0]];
+    handlers[pair[0]] = function () { return qsMixed(real.apply(this, arguments), pair[1]); };
+  });
   function makeRunner() {
     var ok = null, fail = null;
     var proxy;
@@ -969,6 +1028,12 @@ html = html.replace('<?!= workWindowJson ?>', JSON.stringify({ pst: '6:30 AM - 3
 html = html.replace('<?!= companyHolidaysJson ?>', JSON.stringify([]));
 // #81: the fixture's all-department exception days, as renderDashboard_ injects them.
 html = html.replace('<?!= exceptionDaysJson ?>', JSON.stringify(((P['exception-init'] || {}).days || []).filter(function (d) { return d.active !== false && !(d.depts || []).length; }).map(function (d) { return d.date; })));
+// MFC-11: the fixture's ONE-department exception days, { dept: [iso] }.
+html = html.replace('<?!= exceptionDaysDeptJson ?>', JSON.stringify(((P['exception-init'] || {}).days || []).reduce(function (m, d) {
+  if (d.active === false) return m;
+  (d.depts || []).forEach(function (x) { (m[x] = m[x] || []).push(d.date); });
+  return m;
+}, {})));
 html = html.replace('<?!= uiFlagsJson ?>', JSON.stringify([]));
 // RP-1 (#99): nothing paused, except in the `paused` variant.
 html = html.replace('<?!= reportPausesJson ?>', JSON.stringify(variant === 'paused'
@@ -980,7 +1045,9 @@ html = html.replace('<?!= answerTargetsJson ?>', JSON.stringify({ global: 80, ba
 // seed defaults so the three-tier tints render like production.
 html = html.replace('<?!= standardsJson ?>', JSON.stringify({
   answer: { global: 80, band: 10, direct: null, inbound: null,
-            depts: { CSR: { target: 92, band: 2 } } },
+            // STH-6 (FO-261-26): in the `brief` variant CSR has no target of
+            // its own, so the brief's "Default target" chip actually renders.
+            depts: variant === 'brief' ? {} : { CSR: { target: 92, band: 2 } } },
   transfer: { deep: 25, light: 30, amber: 32 },
   abandon: 4,
 }));

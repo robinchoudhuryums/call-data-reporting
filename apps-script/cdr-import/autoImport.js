@@ -17,6 +17,10 @@ function getTargetSsId_() {
   if (!id) id = '15KgGg4ol_uSRGlUwLmUIRJ8fDlDqUcy2iQdnY9IbuE0';
   return id;
 }
+/** RLG-1: where runLedger.js writes from THIS project -- the CDR Report workbook, reached by id. */
+function runLedgerHome_() {
+  return { project: 'cdr-import', ss: SpreadsheetApp.openById(getTargetSsId_()) };
+}
 const MAX_COLS = 44;
 
 const DEPT_COLORS = {
@@ -93,6 +97,7 @@ function onChange(e) {
     // trigger either found the NEWEST sheet already processed ("ALREADY
     // PROCESSED") or lost the script lock. Each date still runs through the
     // unchanged daily path (processNewImport, force=false).
+    const importStart = Date.now();
     const outcome = processPendingImports_();
     // processNewImport already shows step toasts and a Step 7 completion toast,
     // but those show on the source SS. This confirms the trigger fired and succeeded.
@@ -105,6 +110,15 @@ function onChange(e) {
       SpreadsheetApp.getActiveSpreadsheet().toast(
         "Sheet already processed — no action taken.", "ℹ️ Auto-Export", 5
       );
+    }
+    // HST-1: the day's import is when most of what a date is owed changes, so
+    // the History Status tab is refreshed after it -- last, after the toast,
+    // never throwing, only when something was imported, and not at all when
+    // the import already used the run's time budget (the nightly prune
+    // refreshes it regardless).
+    if (outcome && String(outcome).indexOf('DONE') === 0 && typeof historyStatusPublishSafe_ === 'function'
+        && Date.now() - importStart < bulkTimeLimitMs_()) {
+      historyStatusPublishSafe_('daily import');
     }
   } finally {
     lock.releaseLock();
@@ -373,16 +387,76 @@ function bulkCompleteNote_(queueLength, tally) {
     + '; the queued rows are archived to the historical sheets.';
 }
 
+/**
+ * CDR Tools -> Bulk Export -> "Resume Bulk Processing" (and the tail of Bulk
+ * Export). The spreadsheet-UI run: every pause, every failing date and the
+ * close is an alert a person answers. FWO-1 (cycle 262, Expansion H2): the
+ * work itself is bulkQueueRun_, which "Finish what is owed" (finishOwed.js)
+ * drives from a trigger with no UI at all.
+ */
 function processBulkQueue() {
-  const ui    = SpreadsheetApp.getUi();
+  const ui = SpreadsheetApp.getUi();
+  return bulkQueueRun_({
+    alert: function (title, msg) { ui.alert(title, msg, ui.ButtonSet.OK); },
+    continueAfterError: function (dateStr, e) {
+      return ui.alert("❌ Error on " + dateStr, `${e.message}\n\nContinue?`, ui.ButtonSet.YES_NO) == ui.Button.YES;
+    },
+  });
+}
+
+// FWO-1 / FWO-6: how many dates in a row may fail before the bulk run stops,
+// with the queue open. A date that fails alone is a bad tab; three in a row is
+// a cause that will fail every date left -- and each one has its DQE rows
+// deleted first. FWO-6 (owner 2026-12-23, FO-262-24): the UI run stops too --
+// it used to continue through every "not fully rebuilt" date without a word
+// until the closing alert. Resume Bulk Processing is the person's decision to
+// go on, and the count starts again from there.
+var BULK_MAX_FAIL_STREAK_ = 3;
+var BULK_FAIL_STREAK_PROP_ = 'bulkFailStreak';   // queue state, beside bulkIndex: the count survives a pause
+
+/**
+ * FWO-1: the bulk run, with every question it asks a person passed in as `io`
+ * (all optional -- with none it runs headless):
+ *   alert(title, msg)             a pause / stop / close message;
+ *   continueAfterError(date, e)   a date THREW: true = note it and go on. With
+ *                                 no function the date is noted and skipped;
+ *   maxFailStreak                 stop after this many failing dates IN A ROW
+ *                                 (a throw or a "not fully rebuilt"). Default
+ *                                 BULK_MAX_FAIL_STREAK_, for the UI run too
+ *                                 (FWO-6); 0 = never. The count is queue state
+ *                                 (bulkFailStreak), so it carries across pauses
+ *                                 and across the UI and headless runs;
+ *   shouldPause()                 true = pause before the next date, as the
+ *                                 time limit does;
+ *   callerHoldsLock               the caller already holds the script lock.
+ * Returns { state, ... }: 'none' (no queue) | 'busy' | 'no-target' | 'paused'
+ * | 'stopped' (why: 'declined' | 'streak') | 'archive-failed' | 'complete'.
+ * Queue state lives in bulkQueue / bulkIndex / bulkReport (+ bulkFailStreak),
+ * so the UI run and the headless run can take turns on one queue.
+ */
+function bulkQueueRun_(io) {
+  io = io || {};
+  const say = function (title, msg) { if (typeof io.alert === 'function') io.alert(title, msg); };
+  // A toast needs the spreadsheet UI; a trigger run has none.
+  const toast = function (msg, title) {
+    try { SpreadsheetApp.getActiveSpreadsheet().toast(msg, title, -1); } catch (toastErr) { /* no UI */ }
+  };
+  const maxFailStreak = (io.maxFailStreak === undefined || io.maxFailStreak === null)
+    ? BULK_MAX_FAIL_STREAK_ : Math.max(0, Number(io.maxFailStreak) || 0);
   const props = PropertiesService.getScriptProperties();
   const queue  = JSON.parse(props.getProperty("bulkQueue")  || "[]");
   let   index  = parseInt(props.getProperty("bulkIndex")    || "0");
   const report = JSON.parse(props.getProperty("bulkReport") || "[]");
+  // The failing streak so far. A queue at its first date starts from zero,
+  // whatever an earlier queue left behind.
+  let failStreak = index > 0 ? Math.max(0, parseInt(props.getProperty(BULK_FAIL_STREAK_PROP_) || "0", 10) || 0) : 0;
+  const saveStreak = function (n) {
+    try { props.setProperty(BULK_FAIL_STREAK_PROP_, String(n)); } catch (streakErr) { /* the count is a guard, not data */ }
+  };
 
   if (queue.length === 0) {
-    ui.alert("No Queue", "No active queue found.", ui.ButtonSet.OK);
-    return;
+    say("No Queue", "No active queue found.");
+    return { state: 'none' };
   }
 
   // F-17: the bulk loop rewrites the shared Raw Data sheet and appends to
@@ -393,11 +467,11 @@ function processBulkQueue() {
   // per INVOCATION: it releases at every pause ("Resume Bulk Processing"),
   // so a concurrent daily import slots in cleanly BETWEEN chunks; during a
   // chunk it skips with a console log (recover via Manual Processing).
-  const bulkLock = LockService.getScriptLock();
-  if (!bulkLock.tryLock(15000)) {
-    ui.alert("⚠️ Busy", "Another import is running (daily trigger or manual export). "
-      + "Wait for it to finish, then click 'Resume Bulk Processing'.", ui.ButtonSet.OK);
-    return;
+  const bulkLock = io.callerHoldsLock ? null : LockService.getScriptLock();
+  if (bulkLock && !bulkLock.tryLock(15000)) {
+    say("⚠️ Busy", "Another import is running (daily trigger or manual export). "
+      + "Wait for it to finish, then click 'Resume Bulk Processing'.");
+    return { state: 'busy' };
   }
   let bulkMarkerSS = null;   // CR-5: cleared in the finally below
   try {
@@ -425,8 +499,8 @@ function processBulkQueue() {
   try {
     targetSS = SpreadsheetApp.openById(getTargetSsId_());
   } catch (e) {
-    ui.alert("Critical Error", "Could not open Target Spreadsheet. Aborting.", ui.ButtonSet.OK);
-    return;
+    say("Critical Error", "Could not open Target Spreadsheet. Aborting.");
+    return { state: 'no-target', error: (e && e.message) ? e.message : String(e) };
   }
   bulkMarkerSS = targetSS;
   bulkMarkerSet_(targetSS);   // CR-5
@@ -442,21 +516,24 @@ function processBulkQueue() {
   };
 
   while (index < queue.length) {
-    if (Date.now() - batchStartTime > TIME_LIMIT) {
+    const asked = typeof io.shouldPause === 'function' && !!io.shouldPause();
+    if (asked || Date.now() - batchStartTime > TIME_LIMIT) {
       const remaining = queue.length - index;
       props.setProperty("bulkIndex",  String(index));
       saveBulkReport_(props, report);   // R8-B3: capped + non-fatal
       const gap = bulkLogGap_(targetSS, queue, index, 'paused (time limit)');   // PIPE-2
-      ui.alert("⏳ Time Limit", `Paused to avoid timeout.\n${remaining} dates remaining.\n\n`
+      say("⏳ Time Limit", `Paused to avoid timeout.\n${remaining} dates remaining.\n\n`
         + (gap ? `⚠️ Until then, ${gap}.\n\n` : '')
-        + `Click 'Resume Bulk Processing' to continue.`, ui.ButtonSet.OK);
-      return;
+        + `Click 'Resume Bulk Processing' to continue -- or CDR Tools → "Finish what is owed…" `
+        + `to let the rest run by itself.`);
+      return { state: 'paused', asked: asked, remaining: remaining, index: index, failStreak: failStreak };
     }
 
     const dateStr = queue[index];
+    let dateFailed = false;   // FWO-1: a throw or a "not fully rebuilt" -- the streak's unit
 
     try {
-      SpreadsheetApp.getActiveSpreadsheet().toast(`Processing ${dateStr} (${index + 1}/${queue.length})...`, "Bulk Progress", -1);
+      toast(`Processing ${dateStr} (${index + 1}/${queue.length})...`, "Bulk Progress");
 
       const result = processNewImport(true, dateStr, true, targetSS, histDateCache);
 
@@ -469,34 +546,62 @@ function processBulkQueue() {
         // deleted and not rebuilt.
         report.push(`❌ ${dateStr}: NOT fully rebuilt — ${result.split(" | ").slice(1).join("; ")}. `
           + `Re-run this date before trusting it.`);
+        // HST-1: kept after the closing alert, so History Status can still name it.
+        if (typeof hsBulkFailedNote_ === 'function') hsBulkFailedNote_(dateStr, 'not fully rebuilt: ' + result.split(" | ").slice(1).join("; "));
+        dateFailed = true;
         } else if (result.startsWith("DONE")) {
         const time = result.split(" | ")[0].split(": ")[1];
         const counts = result.includes(" | ") ? ` — ${result.split(" | ").slice(1).join(" | ")}` : "";
         report.push(`✅ ${dateStr}: Success (${time}${counts})`);
+        if (typeof hsBulkFailedClear_ === 'function') hsBulkFailedClear_(dateStr);   // HST-1
+        failStreak = 0;
         } else {
         report.push(`⚠️ ${dateStr}: ${result}`);
       }
 
     } catch (e) {
-      const userChoice = ui.alert("❌ Error on " + dateStr, `${e.message}\n\nContinue?`, ui.ButtonSet.YES_NO);
-      if (userChoice == ui.Button.YES) {
+      // FWO-1: with nobody to ask, a failing date is noted and skipped.
+      const goOn = typeof io.continueAfterError === 'function' ? !!io.continueAfterError(dateStr, e) : true;
+      if (goOn) {
         report.push(`❌ ${dateStr}: Failed (${e.message})`);
+        if (typeof hsBulkFailedNote_ === 'function') hsBulkFailedNote_(dateStr, 'failed: ' + e.message);   // HST-1
+        dateFailed = true;
       } else {
         props.setProperty("bulkIndex",  String(index));
         saveBulkReport_(props, report);   // R8-B3: capped + non-fatal
         const gap = bulkLogGap_(targetSS, queue, index, 'stopped after an error on ' + dateStr);   // PIPE-2
-        ui.alert("⛔ Stopped", "Bulk processing stopped."
-          + (gap ? `\n\n⚠️ ${gap}. Click 'Resume Bulk Processing' to finish the run.` : ''), ui.ButtonSet.OK);
-        return;
+        say("⛔ Stopped", "Bulk processing stopped."
+          + (gap ? `\n\n⚠️ ${gap}. Click 'Resume Bulk Processing' to finish the run.` : ''));
+        return { state: 'stopped', why: 'declined', date: dateStr, index: index, failStreak: failStreak };
       }
     }
 
     index++;
     props.setProperty("bulkIndex",  String(index));
     saveBulkReport_(props, report);   // R8-B3: capped + non-fatal
+
+    // FWO-1: several failing dates in a row is a cause, not a bad tab. Every
+    // further date would have its rows deleted and not rebuilt, so the run
+    // stops here with the queue open; the failed dates are already noted.
+    if (dateFailed) failStreak++;
+    saveStreak(failStreak);
+    if (dateFailed && maxFailStreak && failStreak >= maxFailStreak && index < queue.length) {
+      const left = queue.length - index;
+      saveStreak(0);   // going on from here is a person's decision; the count starts again
+      const gap = bulkLogGap_(targetSS, queue, index, 'stopped after ' + failStreak + ' failing dates in a row (last: ' + dateStr + ')');
+      say("⛔ Stopped", `Bulk processing stopped: ${failStreak} dates in a row failed (last: ${dateStr}), `
+        + `and ${left} date(s) are left in the queue.\n\n`
+        + `Each failed date had its rows deleted before its rebuild failed, so the cause is worth finding before `
+        + `the rest run: the Pipeline Health sheet names it, and the failed dates are marked ❌ on the History `
+        + `Status tab.`
+        + (gap ? `\n\n⚠️ ${gap}.` : '')
+        + `\n\nWhen it is fixed, click 'Resume Bulk Processing' to go on with the ${left} date(s) left.`);
+      return { state: 'stopped', why: 'streak', date: dateStr, index: index, failStreak: failStreak,
+               remaining: left };
+    }
   }
 
-  SpreadsheetApp.getActiveSpreadsheet().toast("Archiving all dates...", "Final Step", -1);
+  toast("Archiving all dates...", "Final Step");
   const tally = bulkReportTally_(report);   // RB-7: before the archive lines join the report
   try {
     // BA-2: the sort runs after the run is closed (below), not inside the archive.
@@ -525,11 +630,11 @@ function processBulkQueue() {
     // Resume (index is past the last date) goes straight back to the archive.
     props.setProperty("bulkIndex", String(queue.length));
     saveBulkReport_(props, report);
-    ui.alert("⚠️ Archive failed", `Every date was processed, but the final archive failed:\n${e.message}\n\n`
+    say("⚠️ Archive failed", `Every date was processed, but the final archive failed:\n${e.message}\n\n`
       + (gap ? `⚠️ ${gap}.\n\n` : '')
       + `The bulk run stays open so its queued rows cannot be cleared by hand. Click 'Resume Bulk `
-      + `Processing' to retry the archive (or run 'Process Batch Archive').`, ui.ButtonSet.OK);
-    return;
+      + `Processing' to retry the archive (or run 'Process Batch Archive').`);
+    return { state: 'archive-failed', error: (e && e.message) ? e.message : String(e), tally: tally };
   }
 
   // BM-1: the bulk path rebuilds DQE and Direct with the per-date Neon mirror
@@ -574,18 +679,23 @@ function processBulkQueue() {
   props.deleteProperty("bulkQueue");
   props.deleteProperty("bulkIndex");
   props.deleteProperty("bulkReport");
+  props.deleteProperty(BULK_FAIL_STREAK_PROP_);
   const sortNote = sortHistoryAfterArchive_(targetSS, batchStartTime + TIME_LIMIT);
   if (sortNote) report.push("ℹ️ " + sortNote);
+  // HST-1: the run is closed -- say on the History Status tab what it left owed
+  // (failed dates, a Neon copy queued or HELD for a person). Never throws.
+  if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk run closed', targetSS);
 
   // RB-1 / RB-7: a run with failed dates must not close under a plain "Complete".
-  ui.alert(tally.failed
+  say(tally.failed
       ? `⚠️ Bulk finished — ${tally.failed} date(s) FAILED or were not fully rebuilt (marked ❌)`
       : "Bulk Complete",
-    report.join("\n"), ui.ButtonSet.OK);
+    report.join("\n"));
+  return { state: 'complete', dates: queue.length, tally: tally, report: report, sortNote: sortNote || '' };
 
   } finally {
     bulkMarkerClear_(bulkMarkerSS);   // CR-5 -- a pause ends the marker too
-    bulkLock.releaseLock();   // F-17 -- also runs on the pause/stop returns
+    if (bulkLock) bulkLock.releaseLock();   // F-17 -- also runs on the pause/stop returns
   }
 }
 
@@ -1504,7 +1614,14 @@ function queueToPendingArchive(targetSS, results, dateObj, skipCDR, skipQPath, s
   // new ones below it, so the bottom-up delete still hits the right rows.
   if (rowsToAdd.length > 0) {
     const nextRow = pendingSheet.getLastRow() + 1;
-    pendingSheet.getRange(nextRow, 1, rowsToAdd.length, 34).setValues(rowsToAdd);
+    // BRS-7: these cells are reused run after run, and a cell keeps the number
+    // format its LAST occupant was coerced into (a QCD "H:MM:SS" wait becomes
+    // a duration cell; the next run puts a CSR queue count there). Reset the
+    // exact write range first, so every queue write lands on cells that
+    // behave like a new sheet's.
+    const queueRange = pendingSheet.getRange(nextRow, 1, rowsToAdd.length, 34);
+    queueRange.clearFormat();
+    queueRange.setValues(rowsToAdd);
   }
 
   // P-7: fresh rows replace their type's stale queued rows for this date.
@@ -1648,7 +1765,10 @@ function bulkArchiveMirrorResumed_(targetSS, type, batch, kept) {
 }
 
 function processBatchArchive(silent = false, callerHoldsLock = false, opts = null) {
-  const ui = SpreadsheetApp.getUi();
+  // FWO-1: "Finish what is owed" runs this from a trigger, where getUi()
+  // throws -- resolve it best-effort (the ING-4 rule in processNewImport).
+  let ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (uiErr) { ui = null; }
   const archiveT0 = Date.now();
   // F-17: the standalone menu path ("Process Batch Archive") writes the four
   // history sheets, so it must hold the same script lock as the import
@@ -1658,7 +1778,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   if (!callerHoldsLock) {
     archiveLock = LockService.getScriptLock();
     if (!archiveLock.tryLock(15000)) {
-      if (!silent) ui.alert("⚠️ Busy", "Another import is running. Try again in a moment.", ui.ButtonSet.OK);
+      if (!silent && ui) ui.alert("⚠️ Busy", "Another import is running. Try again in a moment.", ui.ButtonSet.OK);
       return { cdrCount: 0, qpathCount: 0, qcdCount: 0, csrCount: 0, skippedBusy: true };
     }
   }
@@ -1667,7 +1787,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   const pendingSheet = targetSS.getSheetByName("Pending Archive");
 
   if (!pendingSheet || pendingSheet.getLastRow() <= 1) {
-    if (!silent) ui.alert("No Pending Data", "Pending Archive sheet is empty.", ui.ButtonSet.OK);
+    if (!silent && ui) ui.alert("No Pending Data", "Pending Archive sheet is empty.", ui.ButtonSet.OK);
     return { cdrCount: 0, qpathCount: 0, qcdCount: 0, csrCount: 0 };
   }
 
@@ -1703,16 +1823,24 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
     const pDate   = parsePendingDate(row[0]);
     row[3] = getMonthYearStr(pDate);
     row[4] = getWeekOfMonthStr(pDate);
+    // BRS-7: every COUNT comes from the STORED value, never the display. A
+    // reused cell keeps its old number format (see queueToPendingArchive), and
+    // under a leftover duration / date / percent / thousands format the
+    // display of a plain count is "120:00:00", "1/4/1900", "500%" or "1,234"
+    // -- none of which Number() reads, so `Number(display) || 0` archived the
+    // count as 0 and a CSR agent's transfers (and Transfer %) came out short
+    // with no error anywhere. AA-1 was the same fault on the QCD wait columns.
+    const cnt = function (i) { return pendingCount_(row[i], dispRow[i], pendingTz); };
 
     if (type === "CDR") {
       cdrBatch.push([
         row[3], row[4], parsePendingDate(row[0]), row[5], row[2],
-        Number(dispRow[6])||0,  Number(dispRow[7])||0,  Number(dispRow[8])||0,  // CDE
+        cnt(6),  cnt(7),  cnt(8),                                               // CDE
         row[9],  row[10], row[11],                                              // FGH (Text)
-        Number(dispRow[12])||0, Number(dispRow[13])||0, Number(dispRow[14])||0, // IJK
-        Number(dispRow[15])||0, Number(dispRow[16])||0,                         // LM
+        cnt(12), cnt(13), cnt(14),                                              // IJK
+        cnt(15), cnt(16),                                                       // LM
         row[17], row[18], row[19],                                              // NOP (Text)
-        Number(dispRow[20])||0, Number(dispRow[21])||0,                         // QR
+        cnt(20), cnt(21),                                                       // QR
         // ST (Durations) via the DISPLAY grid (F-7 / INV-02): the queued
         // "H:MM:SS" strings coerce to duration values in Pending Archive, so
         // getValues() returns 1899-epoch Dates -- writing those back is
@@ -1724,13 +1852,13 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
     } else if (type === "QPATH") {
       qPathBatch.push([
         row[3], row[4], parsePendingDate(row[0]), row[2], row[27],
-        Number(dispRow[28])||0, Number(dispRow[29])||0, Number(dispRow[30])||0,
-        Number(dispRow[31])||0, Number(dispRow[32])||0, Number(dispRow[33])||""
+        cnt(28), cnt(29), cnt(30),
+        cnt(31), cnt(32), pendingNumber_(row[33], dispRow[33], pendingTz) || ""
       ]);
     } else if (type === "QCD") {
-      const total   = Number(dispRow[6]) || 0;
-      const ans     = Number(dispRow[7]) || 0;
-      const abnd    = Number(dispRow[8]) || 0;
+      const total   = cnt(6);
+      const ans     = cnt(7);
+      const abnd    = cnt(8);
       const abndPct = total > 0 ? (abnd / total) : 0;
       const viol    = qcdViolationFlag_(total, abnd);   // QO-2: 4.00% or more
       qcdBatch.push([
@@ -1750,11 +1878,11 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
         abndPct, viol
       ]);
     } else if (type === "CSR_TRANSFER") {
-      const totalCalls = Number(dispRow[6]) || 0;
+      const totalCalls = cnt(6);
       let transferred  = 0;
       const qCounts    = [];
       for (let i = 7; i <= 17; i++) {
-        const count = Number(dispRow[i]) || 0;
+        const count = cnt(i);
         transferred += count;
         qCounts.push(count);
       }
@@ -1911,7 +2039,9 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   // reader cope with that).
   // Clear data rows only — preserves header without needing to rewrite it
   if (pendingSheet.getLastRow() > 1) {
-    pendingSheet.getRange(2, 1, pendingSheet.getLastRow() - 1, 34).clearContent();
+    // BRS-7: formats go with the content -- clearContent alone left each
+    // cell's coerced number format behind for the next run's rows.
+    pendingSheet.getRange(2, 1, pendingSheet.getLastRow() - 1, 34).clearContent().clearFormat();
   }
 
   // F-55: report rows ACTUALLY APPENDED (post-dedup). On a recovery
@@ -1932,7 +2062,9 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   // the clearing `bulkBackfill:paused` success -- so the Health row stayed red
   // until some later bulk run completed. Log it here too, and close a bulk
   // run that had nothing left but this archive (every date processed).
-  if (!callerHoldsLock) {
+  // FWO-1: opts.standalone -- "Finish what is owed" holds the lock itself but
+  // runs this as the standalone archive, so the same closing applies.
+  if (!callerHoldsLock || (opts && opts.standalone)) {
     try {
       logPipelineHealthWithFallback_(targetSS, {
         step: 'bulkBackfill:paused', status: 'success', rows: totalPendingRows,
@@ -1948,12 +2080,14 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
           bprops.deleteProperty("bulkQueue");
           bprops.deleteProperty("bulkIndex");
           bprops.deleteProperty("bulkReport");
+          bprops.deleteProperty(BULK_FAIL_STREAK_PROP_);
           // BM-1: this archive closed a bulk run, so its dates go to the Neon
           // end-pass here (processBulkQueue's close never ran for it).
           if (typeof bulkNeonQueueDates_ === 'function') {
             const neonLines = bulkNeonQueueDates_(bQueue);
             if (neonLines && neonLines.length) console.log(neonLines.join(' '));
           }
+          if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('bulk run closed (archive)', targetSS);   // HST-1
         }
       }
     } catch (eDone) { /* best-effort: the archive itself is complete */ }
@@ -1964,7 +2098,7 @@ function processBatchArchive(silent = false, callerHoldsLock = false, opts = nul
   const sortNote = (opts && opts.skipSort) ? ''
     : sortHistoryAfterArchive_(targetSS, archiveT0 + bulkTimeLimitMs_());
 
-  if (!silent) {
+  if (!silent && ui) {
     ui.alert(
       "✅ Archive Complete",
       `CDR History: +${cdrRows.length}\n` +
@@ -3428,6 +3562,46 @@ if (!skipCDR && obcHD) {
  * @returns {Date}
  */
 /**
+ * BRS-7: a Pending Archive NUMBER cell back as the number that was queued,
+ * whatever format that reused cell carries. The stored value is the truth and
+ * the display only a rendering of it: a number is returned as is; a Date is a
+ * number sitting under a leftover date / time / duration format, handed back
+ * by Apps Script as a 1899-12-30-epoch Date built in the SPREADSHEET's TZ, so
+ * it is read back in that TZ and turned into its serial again; text (a
+ * plain-text cell) is parsed, then the display. Returns null when the cell
+ * holds no number.
+ */
+function pendingNumber_(raw, disp, tz) {
+  if (typeof raw === 'number') return isFinite(raw) ? raw : null;
+  if (raw && typeof raw.getTime === 'function') {
+    if (isNaN(raw.getTime())) return null;
+    const p = Utilities.formatDate(raw, tz, 'yyyy-MM-dd HH:mm:ss').split(/[- :]/).map(Number);
+    const serial = (Date.UTC(p[0], p[1] - 1, p[2], p[3], p[4], p[5]) - Date.UTC(1899, 11, 30)) / 86400000;
+    return isFinite(serial) ? serial : null;
+  }
+  const texts = [raw, disp];
+  for (let i = 0; i < texts.length; i++) {
+    const s = String(texts[i] == null ? '' : texts[i]).trim();
+    if (!s) continue;
+    const n = Number(s);
+    if (isFinite(n)) return n;
+  }
+  return null;
+}
+
+/**
+ * BRS-7: a Pending Archive COUNT cell. Counts are whole numbers, so a count
+ * recovered from a Date is rounded -- that absorbs the sub-hour local-mean-time
+ * offset a 1899-epoch Date can carry (the INV-02 class). No number = 0, as the
+ * archive has always written.
+ */
+function pendingCount_(raw, disp, tz) {
+  const n = pendingNumber_(raw, disp, tz);
+  if (n === null) return 0;
+  return (raw && typeof raw.getTime === 'function') ? Math.round(n) : n;
+}
+
+/**
  * AA-1: a Pending Archive wait cell back as a DAY FRACTION, whatever format
  * that reused cell carries. A number is already one; a Date (a time-formatted
  * cell) is a 1899-epoch Date built in the SPREADSHEET's TZ, so it is read back
@@ -4382,6 +4556,7 @@ function makeDateWhole_(iso, targetSS) {
     const fails = pendingImportFailsRead_();
     if (fails[iso]) { delete fails[iso]; pendingImportFailsWrite_(fails); actions.push('cleared from the failed-import ledger'); }
     if (after.source) rememberProcessedSheet_('Call_Legs_' + iso);
+    if (typeof hsBulkFailedClear_ === 'function') hsBulkFailedClear_(iso);   // HST-1
   }
   const report = dateWholeReport_(before, after, actions, owedOpts);
   console.log(report);
@@ -4445,7 +4620,14 @@ function runPendingImportCatchUp_() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) { schedulePendingImportCatchUp_(5); return; }
   try {
+    const t0 = Date.now();
     processPendingImports_();
+    // FO-262-10 (FWO-5): this path finishes dates the daily trigger left, so
+    // what History Status says they are owed changes here too -- republish,
+    // unless the catch-up already used the run's time budget. Never throws.
+    if (typeof historyStatusPublishSafe_ === 'function' && Date.now() - t0 < bulkTimeLimitMs_()) {
+      historyStatusPublishSafe_('catch-up import');
+    }
   } finally {
     lock.releaseLock();
   }
@@ -4695,6 +4877,43 @@ function previewRow34Overlap() {
   return { dates: dates.length, overlapE: totE, cOverlapMax: totC, r35E1m: tot35, r37E1m: tot37 };
 }
 
+/**
+ * PNA-1 (cycle 262, scan F49): the key a raw 8x8 name is matched to the
+ * `csr_team` / `csr_exceptions` lists under -- its ROSTER-CANONICAL form,
+ * lowercased. Both lists hold roster spellings, and 8x8 often spells a person
+ * differently (the ~90% INV-24 shape: "Roman Robin Paulose" for "Roman (Robin)
+ * Paulose"); matched raw, that agent got no row in CSR Transfer and their
+ * calls fell on the wrong side of the QCD CSR rows. The DQE build's own rule
+ * (alias overrides, exact roster name, a UNIQUE strip / flatten match --
+ * VT-1 applied it to CDR Historical). A name that is not a roster variant
+ * keeps its raw lowercased form, so nothing else moves; with the roster
+ * unreadable every name does (the pre-PNA-1 behaviour). Memoized per call.
+ * IDENTICAL in cdr-report/dataFilters.js (the Extraction Sidebar's mirror) --
+ * scripts/check-duplicated-files.sh fails on drift.
+ */
+function csrNameKeyer_(ss) {
+  var canon = null;
+  try {
+    if (ss && typeof loadRosterCanonicalNames_ === 'function' && typeof canonicalizeAgentNameWith_ === 'function') {
+      var rc = loadRosterCanonicalNames_(ss);
+      if (rc && (Object.keys(rc.canonicalSet || {}).length || Object.keys(rc.aliasMap || {}).length)) {
+        canon = function (n) { return canonicalizeAgentNameWith_(rc, n); };
+      }
+    }
+  } catch (e) { canon = null; }
+  var memo = {};
+  return function (raw) {
+    var s = String(raw == null ? '' : raw).trim();
+    if (!s) return '';
+    if (!Object.prototype.hasOwnProperty.call(memo, s)) {
+      var c = s;
+      if (canon) { try { c = canon(s) || s; } catch (e2) { c = s; } }
+      memo[s] = String(c).trim().toLowerCase();
+    }
+    return memo[s];
+  };
+}
+
 function calcQcdReport(cleanData, targetSS) {
   const rawDisplay = cleanData.slice(1);
   const testerSheet = targetSS.getSheetByName("QCDR Output");
@@ -4713,14 +4932,19 @@ function calcQcdReport(cleanData, targetSS) {
       + 'spreadsheet. Re-create it (Data -> Named ranges) over the CSR roster cells.');
   }
   const csrRange = csrTeamRange.getValues();
+  // PNA-1: the csr_team / csr_exceptions tests read the ROSTER-canonical name,
+  // on BOTH sides -- the list entry and the feed cell go through one keyer, so
+  // a list that spells someone as 8x8 does still matches. `team` and
+  // `queueName` below stay the raw lowercased cells: every queue rule reads them.
+  const csrKey = csrNameKeyer_(targetSS);
   const csrTeamSet = new Set();
-  csrRange.forEach(row => { if (row[0]) csrTeamSet.add(String(row[0]).split(",")[0].trim().toLowerCase()); });
+  csrRange.forEach(row => { if (row[0]) csrTeamSet.add(csrKey(String(row[0]).split(",")[0])); });
 
   const exceptionRange = targetSS.getRangeByName("csr_exceptions");
   const csrExceptionsSet = new Set();
   if (exceptionRange) {
     exceptionRange.getValues().forEach(row => { 
-      if (row[0]) csrExceptionsSet.add(String(row[0]).split(",")[0].trim().toLowerCase()); 
+      if (row[0]) csrExceptionsSet.add(csrKey(String(row[0]).split(",")[0]));
     });
   }
 
@@ -4778,7 +5002,7 @@ function calcQcdReport(cleanData, targetSS) {
     
     if (startDec <= time600AM || startDec === -1 || endDec === -1) return;
 
-    let isCSR = csrTeamSet.has(team);
+    let isCSR = csrTeamSet.has(csrKey(row[9]));     // PNA-1
     let isAQ = (queueName === "a_q_csr" || queueName === "a_q_intake");
     let is630to1500 = (startDec > time630AM && startDec < time300PM && endDec < time300PM);
     
@@ -4863,8 +5087,8 @@ function calcQcdReport(cleanData, targetSS) {
       }
     }
 
-    let isCsrQ = csrTeamSet.has(queueName);
-    let isExcQ = csrExceptionsSet.has(queueName);
+    let isCsrQ = csrTeamSet.has(csrKey(row[11]));           // PNA-1
+    let isExcQ = csrExceptionsSet.has(csrKey(row[11]));     // PNA-1
 
     if (isAQ && status === "3" && abandoned === "abandoned" && waitDec > time1Min) {
       if (startDec > time600AM && startDec < time300PM && endDec < time300PM) r35_C_p1++;
@@ -5120,14 +5344,18 @@ function calcCsrReport(cleanData, targetSS) {
   
   const time600AM = 6 / 24;
   const time330PM = 15.5 / 24;
+  // PNA-1: people are keyed by their ROSTER-canonical name (the csr_team list
+  // below holds roster spellings). A queue name is not a roster variant, so it
+  // keeps its raw lowercased form and still matches the N1:X1 headers.
+  const csrKey = csrNameKeyer_(targetSS);
   
   rawDisplay.forEach(row => {
     let startDec = simulateSplitCol2(row[2]); // Col C
     let stopDec  = simulateSplitCol2(row[4]); // Col E
     let talkDec  = parseDurationDecimal(row[6]);  
     
-    let callerName = String(row[9]).trim().toLowerCase(); 
-    let calleeName = String(row[11]).trim().toLowerCase(); 
+    let callerName = csrKey(row[9]);     // PNA-1
+    let calleeName = csrKey(row[11]);    // PNA-1
     
     if (startDec === -1 || stopDec === -1) return;
     
@@ -5175,7 +5403,7 @@ function calcCsrReport(cleanData, targetSS) {
   
   // FIX: Loop through the new csrNames array, not the deleted reportData
 csrNames.forEach(agentName => {
-    let lowerAgent = agentName.toLowerCase();
+    let lowerAgent = csrKey(agentName);   // PNA-1: the list entry, keyed like the feed names
     
     // NEW FIX: If the agent has no data logged in the memory bank, skip them completely!
     if (!agentMetrics[lowerAgent]) return; 

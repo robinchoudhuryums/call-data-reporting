@@ -30,7 +30,7 @@ Open the entry before you rely on it — a summary cannot carry the exceptions.
 drift apart, and caps this file's size.
 
 - [`docs/invariants.md`](docs/invariants.md) — the **Invariant Library** in full
-  (`INV-01`…`INV-75`). Indexed under Cycle Workflow Config → Invariant Library.
+  (`INV-01`…`INV-76`). Indexed under Cycle Workflow Config → Invariant Library.
   This is what the INVARIANT CHECK step reads.
 - [`docs/operator-state.md`](docs/operator-state.md) — the **Operator State
   Checklist** in full (Script Properties, triggers, sheets, migrations).
@@ -109,12 +109,12 @@ cd apps-script/dqe-report  && clasp push -f   # frozen — cleanup deploys only
 # and cdr-import/, that both copies of each pair EXIST (F-56), and
 # that the sanitizeAbandonedCellForNeon_ AND sanitizeSlotCellForNeon_
 # functions are each identical across neonbackfill.js / NeonMirror.js
-# (F-24 / F-51 -- the guard checks BOTH; earlier doc text understated
-# it as abandoned-only, R8-E6), plus simulateSplitCol2 /
+# (F-24 / F-51), plus simulateSplitCol2 /
 # parseDurationDecimal across dataFilters.js / autoImport.js (compared
 # on CODE -- one copy is nested, so indentation/blank lines are
 # normalized away), plus ST2's rawGridDay_ / rawGridDayIso_ day rule
-# across queueOverlapAudit.js / autoImport.js. Non-zero exit on drift.
+# across queueOverlapAudit.js / autoImport.js, plus PNA-1's csrNameKeyer_
+# across dataFilters.js / autoImport.js. Non-zero exit on drift.
 # Also runs automatically as a non-blocking SessionStart hook
 # (.claude/settings.json).
 bash scripts/check-duplicated-files.sh
@@ -140,7 +140,7 @@ npm run lint:gas
 # Unit tests (regression harness). Zero deps -- Node's built-in test
 # runner loads the real .gs/.js files into a vm with mocked Apps Script
 # globals (dashboard + the sibling cdr-report / cdr-import projects).
-# Non-zero exit on failure. ~180 suites pin the invariants, the report
+# Non-zero exit on failure. ~200 suites pin the invariants, the report
 # builders, the pipeline build, the Neon writers/readers, and every
 # flag-gated engine -- THE SUITE-BY-SUITE COVERAGE MAP LIVES IN
 # tests/README.md (its designated home; this block stopped enumerating
@@ -152,9 +152,9 @@ npm run lint:gas
 #   test needs a narrow sheet on purpose) and RECORDS setNumberFormat calls
 #   (sheet._numberFormats), so the widen-before-write and plain-text
 #   coercion protections are test-enforceable; never loosen the fake to
-#   make a fixture fit. Batch 11 extended it: setValues is shape-strict, the
-#   cache / property / trigger quotas throw, formatDate refuses an unmodelled
-#   token (harness-strictness.test.js pins each).
+#   make a fixture fit. setValues shape, quotas, formatDate tokens, empty
+#   ranges, duplicate tabs, unknown workbook ids and a query timeout over 30 s
+#   throw too (harness-strictness.test.js pins each).
 # - html-include-structure: styles.html / script.html are Apps Script
 #   INCLUDES whose wrapping <style>/<script> must enclose the WHOLE file --
 #   content appended to the END lands OUTSIDE the tag and renders as
@@ -450,8 +450,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   which floaters are recognized while every existing test stays green. So each
   concern takes its own read: `deptQueueExtsFromSheet_` (whole sheet, cols
   C..D since CLN-1) plus the full-width span. Pinned by `dqe-span-readers.test.js`.
-  R42 folded `sheetFetchDqeRows_`'s own copy in too, so there is now exactly
-  ONE span implementation and a bug in it fails pins in BOTH suites.
+  There is exactly ONE span implementation (R42).
 - **A span bounds a dated read's WIDTH; only a per-execution MEMO bounds the
   COUNT (R40/R44).** Both DAL primitives -- `sheetFetchDqeRows_` and, since
   D-4 (Batch 6), `neonFetchDqeRows_` -- are DEPT-INDEPENDENT, so every dept
@@ -580,15 +579,15 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   is the ~90% orphan case, and it now canonicalizes** (R8-D4).
   `canonicalizeAgentName` unions the candidates from both the
   incoming name's strip + flatten forms and rewrites ONLY on a UNIQUE
-  roster match. A no-paren roster name yields strip === flatten (one
-  key; per-key dedup stops a false >1). Ambiguous (>1 match) and unknown
-  (0 matches) names are written as-is. Soft coupling: the pipeline now
-  depends on the dashboard's roster sheet schema — see
-  `loadRosterCanonicalNames_` in the pipeline. Admin-curated
+  roster match. A no-paren roster name yields strip === flatten (one key). Ambiguous (>1 match) and unknown
+  (0 matches) names are written as-is. Soft coupling: the pipeline
+  depends on the roster sheet schema (`loadRosterCanonicalNames_`). Admin-curated
   overrides in the `Agent Alias Overrides` sheet (see INV-46) take
   precedence over both the paren-strip and the exact-roster match;
   the dashboard's Orphan Fix modal writes there. Aliases with
-  `Active=FALSE` are skipped by the pipeline.
+  `Active=FALSE` are skipped by the pipeline. The SAME rule keys CDR
+  Historical (VT-1) and CSR Transfer + the QCD CSR rows (PNA-1); none is
+  retroactive (#96).
 - **ATT semantics differ between the main dashboard and the per-agent
   reports.** Main dashboard table uses the SIMPLE MEAN of stored per-row
   ATT values (INV-05); the Individual and Insights
@@ -693,10 +692,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   (CRT-2, `sheet-repairs-merge.test.js`); every authoritative per-date writer
   deletes the date first, so Neon simply matches the sheet (F10).
   **The pipeline always WRITES this column; whether any dashboard surface USES
-  it is a separate switch** -- `QUEUE_SPLIT_SCOPE`, default `off` (Operator
-  State #42). So keep deploying and backfilling the split on its own urgency
-  (the 14-day window closes regardless); the reader gate does not slow that
-  down, and turning the gate on later costs nothing extra.
+  it is a separate switch** -- `QUEUE_SPLIT_SCOPE` (code default `off`; `dept`
+  in production, Operator State #42). Backfilling the split stays on its own
+  14-day clock either way.
 - **The work-window FLOOR is per QUEUE, the ceiling is not (R49).** The CSR
   family -- `DQE_EARLY_QUEUES` = `A_Q_CSR` / `A_Q_Intake` / `Backup CSR` /
   `A_Q_Spanish` -- starts at 6:00 AM PST (8:00 CST); every other queue keeps
@@ -716,8 +714,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `INBOUND_WORK_WINDOW_PST.earlyStart` (Config.gs, PC-9); all are pinned, and the drill's is pinned BEHAVIOURALLY
   (`dqe-drilldown-parity.test.js`) because a constant the drill never consults
   buys nothing. **`qcdDqeDiagnostic.js` is the FIFTH mirror and takes the
-  floor from `dqeWindowStartForQueue_` itself** -- it shipped flat and read
-  INCONCLUSIVE the day after R49 deployed; cross-file-pins now fails on a bare
+  floor from `dqeWindowStartForQueue_` itself**; cross-file-pins fails on a bare
   `DQE_WINDOW_START` floor there, and `qcd-dqe-diagnostic.test.js` drives the
   REAL build against the mirror (source pins on copied text cannot see a rule
   the build GAINED). **`queueSplitSample.js` is the SIXTH** (P-5): same
@@ -761,7 +758,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `check-duplicated-files.sh` -- compared on CODE, since dataFilters' copies are
   nested) AND ~50 of its per-row QCD rules, which are structurally different
   code and cannot be diffed. **A pipeline rule change is a TWO-file edit here
-  too** (it has drifted once already -- R20 in fix-history). The R20 row-40
+  too** (R20 in fix-history). Both match
+  `csr_team` on the ROSTER-canonical name through a byte-identical
+  `csrNameKeyer_` (PNA-1, guarded). The R20 row-40
   threshold is pinned by
   `cross-file-pins.test.js` ("R20 row-40"), and since Batch C the row rules
   are pinned BEHAVIORALLY by `qcd-sidebar-parity.test.js` (one shared fixture
@@ -769,11 +768,10 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   cell value) -- with two honest exclusions: cols F and G (a MAX and a MEAN,
   which no row set can equal -- so the row-36/row-40 col-G STATUS gates,
   which had drifted, are pinned by cross-file-pins instead, DD-6) and
-  window-edge shapes beyond the fixed row-35 one. Row 34 was RULED (2026-08-20) the "CSR Total Calls" SUM
-  row: the sidebar now refuses it like every total row (parity-pinned), and
-  the read-only `previewRow34Overlap` (cdr-import, editor-run) measures
-  the latent 35+37 double-count -- see docs/known-issues.md "QCDR Output
-  row 34". Still diff
+  window-edge shapes beyond the fixed row-35 one. Row 34 is the "CSR Total
+  Calls" SUM row (ruled 2026-08-20): the sidebar refuses it like every total
+  row, and `previewRow34Overlap` (cdr-import) measures the latent 35+37
+  double-count -- docs/known-issues.md "QCDR Output row 34". Still diff
   both files when you touch either; the suite tells you WHICH cell drifted.
   (`DQEdrilldown.js` is a FOURTH such mirror -- next bullet.)
 - **The DQE Drill-Down sidebar is a FOURTH hand-mirrored rule set, and it has
@@ -805,7 +803,10 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `CALLBACK_NUMBERS_MANAGERS` + the #63 release), one call per request under an
   hourly cap, re-checked against the live worklist, proven against the stored
   `caller_hash`, and logged to `Callback Number Log` BEFORE it is sent.
-  ENFORCED by `callback-worklist.test.js` and `drive-admin.js`.
+  **A stored dial-in is not exempt (CNH-1):** show `dial_in` / `dial_in_number`
+  only through `Util.gs::dialInShown_` -- an unrepaired hand-over row holds the
+  CALLER's number there (#104). ENFORCED by `callback-worklist.test.js`,
+  `drive-admin.js` and `dial-in-guard.test.js` (a sweep over every reader).
 - **`buildDQEHistoricalData.js` is also duplicated** between
   `apps-script/cdr-report/` and `apps-script/cdr-import/`. Same INV-16
   byte-identical discipline as `neonWrite.js`. cdr-import calls it
@@ -974,19 +975,15 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `</script>`-in-scriptlet escape.
 - **Team-Insights volume gating on a length mismatch.**
   `Util.gs::buildTeamInsights_` takes an optional `opts.excludeVolume`;
-  Insights (`computeInsights_`) passes (and the retired Compare Ranges
-  passed) `{ excludeVolume: lengthMismatch }` so a different-length comparison
-  DROPS the raw cumulative-volume insights (answered / missed COUNTS --
-  apples-to-oranges across unequal windows) while keeping the
-  length-independent ones (answer rate %, avg talk time per-call).
-  Separately, the Insights at-a-glance HEADLINE
-  tone is neutralized (no green/orange "On track"/"Watch" banner -- falls
-  back to neutral) when the two windows differ by more than 7 days, so a
-  shaky comparison doesn't read as a false alarm (the sentences still
-  render). NOTE: these change `teamInsights` output without an INV-30 cache
-  bump -- the cache key already encodes the prior window (so the result is
-  deterministic per key); the only effect is a ≤6 h stale callout on
-  mismatched windows right after deploy.
+  Insights (`computeInsights_`) passes `{ excludeVolume: lengthMismatch }` so
+  a different-length comparison DROPS the raw cumulative-volume insights
+  (answered / missed COUNTS -- apples-to-oranges across unequal windows) while
+  keeping the length-independent ones (answer rate %, avg talk time per-call);
+  the client also neutralizes the at-a-glance HEADLINE tone when the two
+  windows differ by more than 7 days. **Since CA-2 the Insights client always
+  sends the preceding same-workday window (INV-28), so only a request with an
+  explicit `priorFrom`/`priorTo` reaches this path** -- the server logic stays,
+  pinned by `insights-report.test.js` (INV-35).
 - **Chart.js CDN-failure fallback (`safeChart_`).** Every chart is created
   through `safeChart_(target, config)` (script-1-core), NOT `new Chart(...)`
   directly. It's a transparent pass-through when `Chart` is defined (common
@@ -1221,7 +1218,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   (default landing), `allDepts`
   stays FALSE (they see only their assigned depts, not every dept). The
   security gates accept a list: `assertDeptAccess_` + `escAssertRowAccess_`
-  + the (latent, admin-only) `inbound`/`direct`/`getCallJourney` pins check
+  + the `outbound`/`direct`/`getCallJourney` pins (and Inbound's, latent) check
   `dept ∈ user.departments`; a single-dept manager's `departments` is a
   one-element list, so those are byte-equivalent to the old `!== department`
   check (least privilege preserved). `getEscalations` scopes a multi-dept
@@ -1308,8 +1305,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   append marks its rows `logFailed` and the outcome `FAILED-LOG` (ENG-7,
   INV-34). Each run's
   outcome (a throw included) also lands in `ALERTS_LAST(_RESULT)` for the
-  Health page's `out-alerts` row, as each digest cadence's does in
-  `out-digest-<cadence>` (O-5).
+  Health page's `out-alerts` row (a `no-recipients` leads it `WARN`, SIG-6),
+  as each digest cadence's does in `out-digest-<cadence>` (O-5).
 - **Header freshness pill goes amber (`--stale`) past 36h.** The "Data through
   Mon May 19 · 14h ago" badge in `.header-meta` computes hours
   since end-of-day on the most recent date returned by
@@ -1435,11 +1432,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   `curl -s <URL> | openssl dgst -sha384 -binary | openssl base64 -A`.
   A mismatched hash blocks the script from loading entirely.
   **EXCEPTION (intentional):** the `chartjs-plugin-datalabels` tag
-  currently has **NO** `integrity` -- its prior bare-package-URL +
-  hash combo was failing the SRI check, so the browser silently
-  blocked the plugin and data labels didn't work on ANY chart. It's
-  now pinned to the explicit `/dist/chartjs-plugin-datalabels.min.js`
-  with SRI omitted (Option A). To restore SRI, recompute the hash for
+  currently has **NO** `integrity` (a failing hash silently blocked
+  the plugin on every chart); it is pinned to the explicit
+  `/dist/chartjs-plugin-datalabels.min.js` instead. To restore SRI, recompute the hash for
   that exact file and add `integrity` + `crossorigin` back.
 - **`TARGET_SS_ID` in CDR Import is read from Script Properties**,
   not hardcoded. `getTargetSsId_()` reads it on every call and
@@ -1580,7 +1575,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   top 5 tables (neon-retention.test.js). Every other row is described in its Operator State item
   (`build-stamp` / `deploy-currency` #2, `retention-risk` #40/#43, `workbook-cells` #62,
   `backup-scrub` #28, `fallback-inbound` / `fallback-outbound` #49/#50, `queue-unmapped` #41,
-  `percall-ledger` #35, `rule-register` #96, the Release readiness section #63/#95, ...).
+  `percall-ledger` #35, `percall-read` #20, `rule-register` #96, `history-owed` #105, `run-ledger` / `finish-owed` #107, `dialin-party` #104, the Release readiness section #63/#95, ...).
   **Install readiness: a trigger being
   installed does NOT mean its engine runs.** Eight engines gate their handler
   BODY on an `*_ENABLED` Script Property (`NEON_KEEPWARM`, `INGEST_WATCHDOG`,
@@ -1776,29 +1771,30 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   INV-53, diagnostics and the totals inherit it unchanged. **Read the gate
   before reasoning about any dept's numbers:** the narrowing runs only when
   the `QUEUE_SPLIT_SCOPE` Script Property is `dept` (unset/anything else =
-  `off`, the default). Every DQE reader narrows through this ONE helper --
+  `off`, the code default; production runs `dept`, #42). Every DQE reader narrows through this ONE helper --
   Missed (counts + the K..AC timeline via per-queue `mt`), IR, Insights,
   Overview (tiles/trends; the company HERO stays all-queue on purpose),
-  Alerts, digests, the agent app -- so the flip is one property per
-  Operator State #42's checklist (audit first); the gate lives INSIDE the
-  function so adopters inherit it, and the scope joins every narrowed
-  surface's cache key as a suffix (the CORE-3 pattern) so a flip can't
-  serve the other mode's payload for the TTL. It **FAILS OPEN four ways**
+  Alerts, digests, the agent app, the agent picker (QSV-3) -- so the flip is
+  one property (#42's checklist, audit first); the gate lives INSIDE the
+  function, and every narrowed surface's cache key carries
+  `queueSplitCacheTag_()` (scope + rules version; bump it, not seven
+  prefixes, when the narrowing rules change). It **FAILS OPEN four ways**
   (showing a dept ZERO calls is worse than too many): no mapped queues, a
   row with no split, unparseable JSON -- and (B-1, assessed per WINDOW,
-  never per row, over the dept's ROSTER rows only so every caller reaches
-  the same verdict -- DATA-1, `queue-split.test.js`) a whole window whose
-  mapped queues match NONE of the splits' RAW queue names, which is a CONFIGURATION fault (the
-  canonical-vs-raw name bridge is the admin-populated "Inbound queue
-  aliases" column, and nothing verifies it is complete -- fix-history B-1
-  has the mechanism; a reader whose fetch spans more than it shows names
-  the verdict's span, `verdictFromIso` -- the Overview tile (NUM-4), My
-  Department, IR, Insights, the agent app (VS-1), `manager-numbers.test.js`). A PARTIAL mismatch keeps its narrowing and reports
+  never per row, over the dept's ROSTER rows only -- DATA-1) a window whose
+  mapped queues match NONE of the splits' RAW queue names AND that cannot be
+  shown QUIET (QSV-1: every name seen is claimed by some dept, and a roster
+  row matched in hand or within 28 days -- `qsQuietWindow_`); that is a
+  CONFIGURATION fault (the canonical-vs-raw bridge is the admin-populated
+  "Inbound queue aliases" column; fix-history B-1). A reader showing several
+  windows names them (`verdictWindows`, shown one first -- My Department, IR,
+  Insights, QSV-2; each judged alone, all rolled back if the shown one is) or
+  one deciding span (`verdictFromIso` -- Overview NUM-4, the agent app);
+  `queue-split.test.js`, `manager-numbers.test.js`. A PARTIAL mismatch keeps its narrowing and reports
   the dropped queue (`meta.queueSplitUnmatched`); each row carries
-  `queueScoped`. `avgAbdWait`/`csrAvgAbdWait` are NOT narrowed (the
-  pipeline stamps one per-DAY value on every row), nor are the AD-derived
-  abandoned-call counts (ids carry no queue identity; L6 drops only the
-  ambiguous AF↔AD pairings so a narrowed ring never drills a wrong call). **Phase 2 INVERTS the
+  `queueScoped`. `avgAbdWait`/`csrAvgAbdWait` are NOT narrowed (one per-DAY
+  value on every row), nor are the AD-derived abandoned-call counts (ids
+  carry no queue identity; L6 drops only the ambiguous AF↔AD pairings). **Phase 2 INVERTS the
   Phase 0 rule:** a `queueScoped` row is never de-duplicated -- two
   narrowed rows PARTITION the agent's day, so summing is correct and
   subtracting would under-count -- EXCEPT against a dept whose whole window
@@ -1840,11 +1836,6 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   a caller wanting the legacy floater-inclusive view can still
   pass `'both'`. `scope` is in every cache key, so the flip can't
   serve stale rows.
-- **DQE Report Legacy is FROZEN and the migration is COMPLETE.** All four
-  legacy reports (Individual / Performance / Compare Ranges / Missed
-  Calls) plus the Low Answer Rate Alerts engine are in the dashboard.
-  Awaiting decommission of the spreadsheet; meanwhile accepts only
-  cleanup deletions.
 - **Multi-page architecture + View-as-Manager -- the full text lives in
   [`docs/client-ui-conventions.md`](docs/client-ui-conventions.md) "Moved from
   CLAUDE.md (DX-6)".** The rules that bite from outside: `setPage(name)` owns
@@ -2020,9 +2011,9 @@ items for anything it flags or doesn't cover.)
 51. `AGENT_EMAIL_DOMAINS` (optional) -- extra domains a TYPED agent address may use for an emailed Individual Report; prefer adding the agent to Access Control
 52. Sheet coverage check -- business days with ZERO rows in a dashboard-read sheet, the interior gap every other signal misses; needs no Neon, so it works mid-outage
 53. Script Properties past the settings page's 50-row cap -- set or clear one from a TEMPORARY editor-run function; the Health inventory is the complete read view
-54. Caller Lookup's one-time Neon index (`idx_inbound_calls_caller_hash`) -- create it in the Neon console; nothing auto-creates it
+54. Caller Lookup's one-time Neon index (`idx_inbound_calls_caller_hash`), and how to read a result: how far the records reach, and the raw-tab read for days they lack (CLR-1/2)
 55. The `DO NOT EDIT!` insurance block (cols X-AG) is read by ONE fixed-column reader -- moving it means two constants, a push and a re-sync
-56. Reprocessing historical dates -- CDR Tools -> Make a date whole for a date MISSING something (G1), Manual Export per date over the bulk path, the bulk run's own Neon copy (BM-1; `BULK_HOLD_NEON` to check first), the zero-talk post-rebuild scan and the duplicate-merge repair
+56. Reprocessing historical dates -- Make a date whole for a date MISSING something (G1), Manual Export per date over the bulk path, the bulk run's own Neon copy (BM-1; `BULK_HOLD_NEON`), the zero-talk scan, the duplicate-merge repair; #106 runs the chain
 57. Neon storage cap -- the `CDR_PHONES_MIRROR` write gate, the weekly `NEON_RETENTION_ENABLED` prune, `NEON_STORAGE_CAP_MB`, and the one-time reclaim runbook
 58. `EMAIL_BCC` / `ACCESS_WELCOME_EMAIL` / `ALL_DEPT_NOTIFY_OPT_IN` -- the admin-copy rule on every dashboard email, the welcome email a brand-new Access Control grant sends, and which ALL managers get dept-manager email
 59. `HR_BACKUP_SS_ID` (cdr-report) -- the repair-backup workbook every bulk `repair*` apply snapshots into first, and the restore procedure
@@ -2039,38 +2030,41 @@ items for anything it flags or doesn't cover.)
 70. Execution ceiling + the cdr-import time budgets -- measure the ceiling ONCE with the probe, then set `BULK_TIME_LIMIT_MS` / `IC_BACKFILL_TIME_LIMIT_MS`
 71. The answer-quality review sample -- CONCLUDED 2026-09-23: no stored field tells a person from a machine; now research-only, its figures never shown in reporting; blinded worksheet, do NOT open the key until every row is labelled
 72. Per-call agent-name rewrite (PC-1) -- capture now stores the roster-canonical name; run the cdr-import preview, back up Neon, then the rewrite once after deploy, and again after a new alias override
-73. QCD violation-flag repair (QO-2) -- a violation is 4.00% or more; run `previewQcdViolationFlags` then `repairQcdViolationFlags` (cdr-report) once after deploy; dated from 2026-08-01, re-run if Neon was unreachable
+73. QCD violation-flag repair (QO-2) -- a violation is 4.00% or more; run `previewQcdViolationFlags` then `repairQcdViolationFlags` (cdr-report) once after deploy
 74. Outbound source probe (Batch C) -- `probeOutboundSourceAgreement` (dashboard) compares the CDR Historical sheet's placed counts with Neon `outbound_calls`; its verdict picks Batch D's source, never on INCONCLUSIVE/FAILED
 75. Internal-call wait, before vs after (WS-1) -- `previewInternalWaitStart` (cdr-import, read-only) logs each internal call's old and new wait; expect SUSPECT 0 and 0 external changes; first run (2026-10-14) clean with 0 changed, so nothing to re-import
 76. Brief-threshold probe (UX-2) -- `probeBriefThresholds` (dashboard, read-only) logs what normal looks like for share of answered, queue wait and the monthly answer-rate swing, before any of those brief rows gets a colour
 77. `NOTIFY_MANAGER_EDIT` / `NOTIFY_MANAGER_RULES` -- the alert + coaching manager layer (Steps 5a/5b): off by default; while off, managers see nothing and stored values do not apply; flip it from the Notifications modal only once the owner releases it
 78. `ALERT_REASON_RULES` -- the admin-trial alert reasons (Step 5c): an agent below X% on each of N workdays, callers not called back within a business day; admins-only email, `reason:` Alert Log rows
-79. `probeOutboundCallMix` / `OUTBOUND_MIX_AGENTS` -- read-only: sorts agents' outbound calls into company line / colleague / inbound twin / misdial / redial / external, with sample call ids
+79. `probeOutboundCallMix` / `OUTBOUND_MIX_AGENTS` -- read-only: sorts agents' outbound calls into company line / colleague / inbound twin / misdial / redial / external
 80. `diagnoseDirectCallCounting` (cdr-import) -- read-only: sizes what re-importing a pre-D2 date changes (D2 is not retroactive), then re-import per #56
 81. Exception days -- the `Exception Days` sheet (Admin ▾ → Exception days): a day left out of every windowed figure (counts too) and named on every report; admin-only include switch; team-tools still counts it
 82. Warm-transfer continuations are NOT outbound calls (OBX-1; not retroactive) + `diagnoseOutboundTransfers` (cdr-import, read-only); the number-live test is never a rule (OBX-2)
-83. Direct calls are credited to the person 8x8 names on the leg (DCA-1..5; not retroactive) + `diagnoseDirectCallAttribution` (cdr-import, read-only); a reassigned or unlisted extension lands on the orphan list (DCA-6, DCA-7)
-84. Transfers / consults to a PERSON on the caller's journey (IXT-1 inbound, OXT-1 outbound; journey-only, not retroactive) + `diagnosePersonTransfers` (cdr-import, read-only)
-85. `diagnoseHoldHangups` (HOH-0, cdr-import, read-only): is a "hung up on hold" flag a real hang-up (the call's last leg) or a transfer side effect (someone answered after it)?
-86. `diagnoseTransferBounces` (XB-0, cdr-import, read-only): calls sent to another department after being answered that CAME BACK, by department trio and first sender
-87. `diagnoseOutsideNumberLegs` (NX-0, cdr-import, read-only) + NX-2: a CallRecording leg 8x8 marks Incoming is not a caller, so short outbound calls stop reading as inbound (not retroactive; re-run both backfills)
-88. Escalation comments missing from their thread (ESC-C2): `previewEscalationCommentGaps` then `backfillEscalationCommentGaps` (dashboard, admin, once after deploy); resolve comments now go into the thread (ESC-C1)
-89. Transfer retries -- `diagnoseTransferRetries` (TR-0, cdr-import, read-only) and Admin ▾ → Transfer retries (TR-1, same rule, parity-pinned): an agent tried one person in another department, then another; P3's "answered, then redirected" list; P10's free / on-a-call column (`probeTransferRetryAvailability`)
-90. The per-call direct list (AC-6): Neon `direct_calls` behind the agent panel's admin-only Direct tab; run `rebuildDirectCallHeldDates()` (cdr-import) after each cdr-import push that changes direct credit -- it re-applies DCA-1..5 (#83) to the held dates
-91. `diagnoseDirectDialIn` (DID-0, cdr-import, read-only): did an outside caller dial the agent's OWN number, or a main line routed through a phone menu (or a colleague)? Per number dialed and per agent, with sample call ids
-92. Outside direct calls split by how they arrived (DID-1..3, admin-only): cdr-import stores `via` + `dial_in` on `direct_calls`; push cdr-import, run `rebuildDirectCallHeldDates()`, and keep `DIAL_IN_LABELS` listing every main line
-93. The `Other` roster column (P5): a home for people in no call-handling team (`CUSTODIAL_DEPTS`); header exactly `Other`, one blank column kept before the insurance block; off the Overview, coaching and cache warming, a department by name everywhere else
-94. Partial days -- the `Partial Days` sheet (Admin ▾ → Partial days): a marked day counts as its share in the DIVISOR of per-day figures only (My Department, IR, Insights; `creditedDays_`); counts and rates never change; the editor suggests likely days (P9); team-tools' matching change is PLANNED, not built
-95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's phone number can be shown, one call per click, logged to `Callback Number Log` first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release
-96. The build ledger (ST3) -- the `Build Ledger` tab cdr-import writes per rebuilt date + output; the Health `rule-register` row names dates still on an older import rule; re-import them (#56); a new non-retroactive rule bumps `BUILD_LEDGER_RULES_VERSION_` + `IMPORT_RULE_CHANGES_`
-97. `diagnoseQueueSplitTalk` (F41-0, cdr-import, read-only): how much of the per-queue split's talk would move if it followed the answering queue; runs the held Call_Legs tabs through the build's own probe mode -- F41 CLOSED 2026-12-02: 0 of 3,773 calls would move, the earliest-queue rule stays
-98. Direct Calls data for managers (DRL-1) -- RELEASED 2026-12-14 on a clean `ok parity` (`DIRECT_VETTING_GATE_` false, one commit with the My Department surfaces, cross-file-pins); the steps stay as the record; the Overview tile row stays admin-only
-99. Pausing outbound / direct call reporting for managers (RP-1) -- Health → "Paused for managers": managers see "under construction" where the data was and the server refuses it; admins keep the figures; unset = nothing paused
-100. Releasing the Insights brief to managers (BRF-1) -- Health → "Released to managers" sets `INSIGHTS_BRIEF_MANAGERS`; presentation only, View-as follows it; unset = admin trial
-101. `probeDirectLineNumbers` (DLN-1, dashboard, read-only): why a person shows more than one direct-line number -- labels each as shared line / someone else's / a number change / a second DID
-102. The monthly direct-line report import (DDR-1, cdr-import, CDR Tools -> Reports): one month's Direct Calls CSV -> outside calls per person into the owner's report tab; `DIRECT_DIAL_REPORT_DEST`
-103. `probeNeonQueryTimeout` (NTQ-1, dashboard, read-only): the largest `setQueryTimeout` the platform accepts, and which configured timeouts are over it -- those run unbounded, since every wrapper swallows the refusal
-104. A caller's own number stored as the dial-in (DID-5): on a call an employee placed and handed to a colleague, 8x8 puts the outside party's number in col Q; run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push
+83. Direct calls are credited to the person 8x8 names on the leg (DCA-1..5; not retroactive) + `diagnoseDirectCallAttribution` (cdr-import, read-only); a reassigned or unlisted extension lands on the orphan list
+84. Transfers / consults to a PERSON on the caller's journey (IXT-1, OXT-1; journey-only, not retroactive) + `diagnosePersonTransfers` (cdr-import, read-only)
+85. `diagnoseHoldHangups` (HOH-0, cdr-import, read-only): is a "hung up on hold" flag a real hang-up (the call's last leg) or a transfer side effect?
+86. `diagnoseTransferBounces` (XB-0, cdr-import, read-only): calls sent to another department after being answered that CAME BACK
+87. `diagnoseOutsideNumberLegs` (NX-0, cdr-import, read-only) + NX-2: a CallRecording leg marked Incoming is not a caller, so short outbound calls stop reading as inbound (not retroactive)
+88. Escalation comments missing from their thread (ESC-C2): `previewEscalationCommentGaps` then `backfillEscalationCommentGaps` (dashboard, admin, once after deploy)
+89. Transfer retries -- `diagnoseTransferRetries` (TR-0, cdr-import, read-only) and Admin ▾ → Transfer retries (TR-1, parity-pinned): an agent tried one person in another department, then another; P3's redirected list; P10's free / on-a-call column
+90. The per-call direct list (AC-6): Neon `direct_calls` behind the agent panel's Direct tab (managers too, #98); run `rebuildDirectCallHeldDates()` (cdr-import) after a push that changes direct credit (#83)
+91. `diagnoseDirectDialIn` (DID-0, cdr-import, read-only): did an outside caller dial the agent's OWN number, or a main line routed through a phone menu (or a colleague)? Per number and per agent
+92. Outside direct calls split by how they arrived (DID-1..3): cdr-import stores `via` + `dial_in` on `direct_calls`; run `rebuildDirectCallHeldDates()`; keep `DIAL_IN_LABELS` listing every main line
+93. The `Other` roster column (P5): a home for people in no call-handling team (`CUSTODIAL_DEPTS`); header exactly `Other`, one blank column kept before the insurance block; off the Overview, coaching and cache warming
+94. Partial days -- the `Partial Days` sheet (Admin ▾ → Partial days): a marked day counts as its share in the DIVISOR of per-day figures only (`creditedDays_`); counts and rates never change; the editor suggests likely days (P9); team-tools' matching change is PLANNED, not built
+95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's number can be shown, one call per click, logged first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release
+96. The build ledger (ST3) -- the `Build Ledger` tab cdr-import writes per rebuilt date + output; Health `rule-register` names dates on an older import rule (re-import, #56); a new non-retroactive rule bumps `BUILD_LEDGER_RULES_VERSION_` + `IMPORT_RULE_CHANGES_`
+97. `diagnoseQueueSplitTalk` (F41-0, cdr-import, read-only): how much of the per-queue split's talk would move if it followed the answering queue -- F41 CLOSED 2026-12-02: 0 of 3,773 calls would move, the earliest-queue rule stays
+98. Direct Calls data for managers (DRL-1) -- RELEASED 2026-12-14 on a clean `ok parity` (`DIRECT_VETTING_GATE_` false); the steps stay as the record; the Overview tile row stays admin-only
+99. Pausing outbound / direct call reporting for managers (RP-1) -- Health → "Paused for managers": managers see "under construction" and the server refuses the data; admins keep the figures
+100. Releasing the Insights brief to managers (BRF-1) -- Health → "Released to managers" sets `INSIGHTS_BRIEF_MANAGERS`; unset = admin trial
+101. `probeDirectLineNumbers` (DLN-1, dashboard, read-only): why a person shows more than one direct-line number
+102. The monthly direct-line report import (DDR-1, cdr-import, CDR Tools -> Reports): one month's Direct Calls CSV -> outside calls per person into the owner's report tab
+103. `probeNeonQueryTimeout` (NTQ-1, dashboard, read-only): the largest `setQueryTimeout` the platform accepts, and which configured timeouts are over it
+104. A caller's own number stored as the dial-in (DID-5), on a call an employee placed and handed to a colleague: run `previewDialInHandOvers` then `repairDialInHandOvers` (cdr-import) once after the push -- reports hide such rows meanwhile (CNH-1/2); the placer keeps the outbound call (CNH-3/7)
+105. The `History Status` tab (HST-1, cdr-import) + the Health `history-owed` row: per date what history holds, what it is owed and the next action; refreshed nightly by the prune (#43) or CDR Tools → Refresh History Status
+106. CDR Tools → Finish what is owed… (FWO-1, cdr-import): finishes an open bulk run, its archive, the Neon copy, the mirror queue and gaps, then makes fixable dates whole -- unattended, one email; stops on three failing dates in a row; never releases `BULK_HOLD_NEON`
+107. The `Run Ledger` tab (RLG-1): cdr-import and cdr-report record each one-time repair's APPLY run (#104, #72, #73, #90, the sheet repairs, every #106 session); Health `run-ledger` / `finish-owed` read it; + two read-only Diagnostics tools (HPR-1/2)
 
 ## Cycle Workflow Config
 
@@ -2096,10 +2090,10 @@ CDR DQE Pipeline:
   apps-script/cdr-report/buildDQEHistoricalData.js, apps-script/cdr-report/DQEdrilldown.js, apps-script/cdr-report/DQEDrilldownSidebar.html, apps-script/cdr-report/dataFilters.js, apps-script/cdr-report/CDR Tools menu.js, apps-script/cdr-report/appsscript.json
 
 CDR Reporting Tools:
-  apps-script/cdr-report/dashboardCDR.js, apps-script/cdr-report/dbHistorical.js, apps-script/cdr-report/emailDailyReport.js, apps-script/cdr-report/neonbackfill.js, apps-script/cdr-report/neonEgress.js, apps-script/cdr-report/queueOverlapAudit.js, apps-script/cdr-report/neonWrite.js, apps-script/cdr-report/buildStamp.js, apps-script/cdr-report/inboundCallsExport.js, apps-script/cdr-report/outboundCallsExport.js, apps-script/cdr-report/insuranceNumbers.js, apps-script/cdr-report/sheetRepairs.js, apps-script/cdr-report/sheetSpace.js, apps-script/cdr-report/propRegistry.js
+  apps-script/cdr-report/dashboardCDR.js, apps-script/cdr-report/dbHistorical.js, apps-script/cdr-report/emailDailyReport.js, apps-script/cdr-report/neonbackfill.js, apps-script/cdr-report/neonEgress.js, apps-script/cdr-report/queueOverlapAudit.js, apps-script/cdr-report/neonWrite.js, apps-script/cdr-report/buildStamp.js, apps-script/cdr-report/inboundCallsExport.js, apps-script/cdr-report/outboundCallsExport.js, apps-script/cdr-report/insuranceNumbers.js, apps-script/cdr-report/sheetRepairs.js, apps-script/cdr-report/sheetSpace.js, apps-script/cdr-report/runLedger.js, apps-script/cdr-report/propRegistry.js
 
 CDR Import:
-  apps-script/cdr-import/AbandonedFilter.js, apps-script/cdr-import/AbandonedFilterDialog.html, apps-script/cdr-import/bulkNeonFinish.js, apps-script/cdr-import/CDR Tools.js, apps-script/cdr-import/DeleteOldSheets.js, apps-script/cdr-import/autoImport.js, apps-script/cdr-import/buildDQEHistoricalData.js, apps-script/cdr-import/importBulkCSVsFromDrive.js, apps-script/cdr-import/splitMultiDay.js, apps-script/cdr-import/directDialReport.js, apps-script/cdr-import/inboundCalls.js, apps-script/cdr-import/outboundCalls.js, apps-script/cdr-import/NeonMirror.js, apps-script/cdr-import/directCallMetrics.js, apps-script/cdr-import/queueSplitSample.js, apps-script/cdr-import/queueSplitTalkProbe.js, apps-script/cdr-import/qcdDqeDiagnostic.js, apps-script/cdr-import/transferFilter.js, apps-script/cdr-import/TransferShapesDialog.html, apps-script/cdr-import/execCeilingProbe.js, apps-script/cdr-import/propRegistry.js, apps-script/cdr-import/neonEgress.js, apps-script/cdr-import/ringCentralAdapter.js, apps-script/cdr-import/neonWrite.js, apps-script/cdr-import/buildStamp.js, apps-script/cdr-import/appsscript.json
+  apps-script/cdr-import/AbandonedFilter.js, apps-script/cdr-import/AbandonedFilterDialog.html, apps-script/cdr-import/bulkNeonFinish.js, apps-script/cdr-import/CDR Tools.js, apps-script/cdr-import/DeleteOldSheets.js, apps-script/cdr-import/historyStatus.js, apps-script/cdr-import/finishOwed.js, apps-script/cdr-import/runLedger.js, apps-script/cdr-import/historyProbes.js, apps-script/cdr-import/autoImport.js, apps-script/cdr-import/buildDQEHistoricalData.js, apps-script/cdr-import/importBulkCSVsFromDrive.js, apps-script/cdr-import/splitMultiDay.js, apps-script/cdr-import/directDialReport.js, apps-script/cdr-import/inboundCalls.js, apps-script/cdr-import/outboundCalls.js, apps-script/cdr-import/NeonMirror.js, apps-script/cdr-import/directCallMetrics.js, apps-script/cdr-import/queueSplitSample.js, apps-script/cdr-import/queueSplitTalkProbe.js, apps-script/cdr-import/qcdDqeDiagnostic.js, apps-script/cdr-import/transferFilter.js, apps-script/cdr-import/TransferShapesDialog.html, apps-script/cdr-import/execCeilingProbe.js, apps-script/cdr-import/propRegistry.js, apps-script/cdr-import/neonEgress.js, apps-script/cdr-import/ringCentralAdapter.js, apps-script/cdr-import/neonWrite.js, apps-script/cdr-import/buildStamp.js, apps-script/cdr-import/appsscript.json
 
 DQE Report Legacy:
   apps-script/dqe-report/DQEdashboard.js, apps-script/dqe-report/FAQGuide.html, apps-script/dqe-report/IndividualReport.js, apps-script/dqe-report/IndividualReportModal.html, apps-script/dqe-report/MissedCallsReport.js, apps-script/dqe-report/MissedReportModal.html, apps-script/dqe-report/MultiCompModal.html, apps-script/dqe-report/MultiComparisonTool.js, apps-script/dqe-report/SingleRangeReport.js, apps-script/dqe-report/SingleReportModal.html, apps-script/dqe-report/menu DQE Tools.js, apps-script/dqe-report/sendManualAlert.js, apps-script/dqe-report/showFAQ.js, apps-script/dqe-report/appsscript.json
@@ -2186,6 +2180,7 @@ INV-72 | A REMOVED escalation copy is read-only to every per-copy write verb; th
 INV-73 | A linked escalation group holds at most ONE copy per department, enforced by the link / move verbs AND a partial unique index (which also covers removed rows) | Subsystem: Department Dashboard
 INV-74 | A linked group's thread is readable only through a copy the viewer can access -- live and in the offline snapshot | Subsystem: Department Dashboard
 INV-75 | ALL-manager dept email is opt-in; the admin copy is a separate [Copy] message, never a BCC | Subsystem: Department Dashboard + CDR Reporting Tools
+INV-76 | The `Run Ledger` tab: written only by `runLedger.js` (identical in both pipeline projects), read only by Health; counts and dates, never a number, call id or hash | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
 
 ### Policy Configuration
 Policy threshold: 6/10
@@ -2213,8 +2208,8 @@ S14 | Insights team rollup: current vs prior deltas + PR-absorbed views | Subsys
 S15 | Pipeline canonicalizes paren-variant agent names | Subsystem: CDR DQE Pipeline
 S16 | Export menu captures all chart tabs | Subsystem: Department Dashboard
 S17 | RETIRED (Compare Ranges deleted -- CR->Insights consolidation). Per-dept gating for the replacement is covered by S37's console negative test. | Subsystem: Department Dashboard
-S18 | RETIRED (CA-2, 2026-12-15: Insights always compares against the immediately-preceding same-workday window, INV-28, so a different-length comparison can no longer be set up; the INV-35 length-mismatch logic stays pinned by insights-report.test.js) | Subsystem: Department Dashboard
-S19 | RETIRED (CA-2, 2026-12-15: Insights has no custom or year-ago comparison any more -- every run compares against the preceding period; IR keeps its own comparison choice) | Subsystem: Department Dashboard
+S18 | RETIRED (CA-2: Insights always compares against the preceding same-workday window, INV-28; the INV-35 length-mismatch logic stays pinned by insights-report.test.js) | Subsystem: Department Dashboard
+S19 | RETIRED (CA-2: Insights has no custom or year-ago comparison; IR keeps its own comparison choice) | Subsystem: Department Dashboard
 S20 | Alerts preview + send flow | Subsystem: Department Dashboard
 S21 | Alerts daily trigger install/uninstall | Subsystem: Department Dashboard
 S22 | setup() creates all dashboard-managed sheets idempotently | Subsystem: Department Dashboard
@@ -2232,7 +2227,7 @@ S33 | Pipeline Health per-output rows | Subsystem: CDR Import + Department Dashb
 S34 | Integrated DQE build runs inside autoImport | Subsystem: CDR Import + CDR DQE Pipeline + Department Dashboard
 S35 | Phase D totals parity (roster-only floater exclusion) | Subsystem: Department Dashboard
 S36 | Dept Config modal: auto-discovery, validation, override round-trip | Subsystem: Department Dashboard
-S37 | Insights report end-to-end (comparison modes + CR-ported analytics) | Subsystem: Department Dashboard
+S37 | Insights report end-to-end (preceding-period comparison + CR-ported analytics) | Subsystem: Department Dashboard
 S38 | Inbound capture -> Inbound report -> insurer labeling end-to-end | Subsystem: Department Dashboard + CDR Import + CDR Reporting Tools
 S39 | Keyboard-only walk of the primary drill paths (F13) | Subsystem: Department Dashboard
 S40 | Escalation overdue count agrees with the flagged cards (F3) | Subsystem: Department Dashboard
@@ -2271,6 +2266,11 @@ S72 | Paper, a phone, dark mode and a screen reader: print with a modal open, mo
 S73 | Partial days: an admin marks a part day, the per-day pace changes and says why, nothing else moves (P7) | Subsystem: Department Dashboard
 S74 | Callback worklist: one caller's number at a time, logged first, gone when the window closes (P11) | Subsystem: Department Dashboard
 S75 | Outbound / direct reporting paused for managers: "under construction" in place of the data (RP-1) | Subsystem: Department Dashboard
+S76 | History Status: one tab says what each date holds and is owed, and the Health row reads it (HST-1) | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
+S77 | Finish what is owed: one action takes a bulk correction to the end with nobody answering prompts (FWO-1) | Subsystem: CDR Import + Department Dashboard
+S78 | Run Ledger: a one-time repair's run is on record and the Health page reads it; the Neon copy warns on a damaged rebuild (RLG-1, NCK-1) | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
+S79 | Caller Lookup says how far its records reach, and reads the raw call data for the days they lack (CLR-1, CLR-2) | Subsystem: Department Dashboard
+S80 | A sub-queue's quiet day reads zero in a one-day view, and a renamed queue keeps its comparison (QSV-1, QSV-2) | Subsystem: Department Dashboard
 
 ### Frozen Subsystems
 - DQE Report Legacy — manager-facing reports in `apps-script/dqe-report/`. Frozen because migration to Department Dashboard is complete: Individual Report, Performance Report, Compare Ranges, Missed Calls Report, and Low Answer Rate Alerts all live in the dashboard. Replacement: Department Dashboard. Awaiting decommission of the legacy spreadsheet. Unfreeze only if a bug is found in legacy that affects production decisions before the spreadsheet is retired.

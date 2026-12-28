@@ -199,6 +199,13 @@ function renderDashboard_(user) {
       .map(function (d) { return d.date; });
   } catch (e) { exceptionDates = []; }
   tmpl.exceptionDaysJson = JSON.stringify(exceptionDates).replace(/</g, '\\u003c');
+  // MFC-11 (FO-261-4): the ONE-department exception days, { dept: [iso] }, for
+  // the departments this viewer can open -- computePriorWindow_(from, to,
+  // dept) skips them for that department (F11), and the Individual Report's
+  // "Comparing against ..." preview has to skip the same days or it names a
+  // window a day off the one the report then uses. Never another
+  // department's days; {} on any failure (the preview then reads as before).
+  tmpl.exceptionDaysDeptJson = JSON.stringify(exceptionDaysByDeptFor_(user)).replace(/</g, '\\u003c');
   // R7 (G-3): admin UI-surface toggles (UI_FLAGS Script Property, sanitized
   // against the Config.gs registry). [] when unset; best-effort.
   let uiFlags = [];

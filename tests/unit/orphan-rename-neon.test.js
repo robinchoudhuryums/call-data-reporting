@@ -133,3 +133,46 @@ test('PC-4: when only colliding days remain, the retry explains instead of throw
   assert.doesNotThrow(function () { h.call('applyOrphanRename', REQ); });
   assert.ok(!ev2.some(function (e) { return e.indexOf('log:') === 0; }), JSON.stringify(ev2));
 });
+
+// ── EGC-5 (cycle 262, scan F45): the alias write fails AFTER the rename ─────
+const ALIAS_REQ = Object.assign({ alsoAddAlias: true }, REQ);
+function renameWithAlias_() {
+  const realOpen = h.ctx.openSpreadsheet_;
+  h.ctx.openSpreadsheet_ = function () { return { getSheetByName: function () { return {}; } }; };   // the alias-sheet pre-flight
+  try { return h.call('applyOrphanRename', ALIAS_REQ); } finally { h.ctx.openSpreadsheet_ = realOpen; }
+}
+function aliasFails_(opts) {
+  const ev = install(opts);
+  h.ctx.upsertAgentAlias_ = function () { ev.push('alias'); throw new Error('Service Spreadsheets timed out'); };
+  return ev;
+}
+
+test('EGC-5: a rename whose alias could not be written is still audited, mirrored and reported as done', function () {
+  const ev = aliasFails_({ neon: true, sheetRows: 7, neonResult: { renamed: 7, skipped: 0 } });
+  const res = renameWithAlias_();
+  assert.deepEqual(ev.map(function (e) { return e.split(':').slice(0, 2).join(':'); }),
+    ['sheet-rename', 'alias', 'log:rename', 'neon', 'log:neon-rename'], 'was: it threw after the rename, with no log row and no mirror');
+  const row = ev.filter(function (e) { return e.indexOf('log:rename:') === 0; })[0];
+  assert.match(row, /ALIAS NOT ADDED \(Service Spreadsheets timed out\)/, 'and the row is not a rename+alias');
+  assert.deepEqual([res.renamed, res.aliasAdded, res.aliasError], [7, false, 'Service Spreadsheets timed out']);
+});
+
+test('EGC-5: a Neon-only retry is audited the same way; with nothing changed the failure is still an error', function () {
+  const ev = aliasFails_({ neon: true, sheetRows: 0, neonResult: { renamed: 3, skipped: 0 } });
+  const res = renameWithAlias_();
+  assert.match(ev[ev.length - 1], /^log:neon-rename:.*ALIAS NOT ADDED/);
+  assert.equal(res.aliasAdded, false);
+  const ev2 = aliasFails_({ neon: false, sheetRows: 0, collisions: ['2026-09-01'] });
+  assert.throws(function () { renameWithAlias_(); }, /Service Spreadsheets timed out/);
+  assert.ok(!ev2.some(function (e) { return /^log:/.test(e); }), 'nothing happened, so nothing is logged');
+  // A clean run carries no aliasError key, and is logged as before.
+  const ev3 = install({ neon: false, sheetRows: 2 });
+  const ok = JSON.parse(JSON.stringify(renameWithAlias_()));
+  assert.ok(!('aliasError' in ok) && ok.aliasAdded === true);
+  assert.ok(ev3.some(function (e) { return e.indexOf('log:rename+alias:') === 0; }));
+  // The modal says it in amber.
+  const s7 = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'script-7-admin.html'), 'utf8');
+  assert.match(s7, /const noAlias = res\.ok\.filter\(function \(o\) \{ return o\.res && o\.res\.aliasError; \}\);/);
+  assert.match(s7, /ofSetStatus_\(\(collided\.length \|\| noAlias\.length\) \? 'warn' : 'success'/);
+  assert.equal((s7.match(/\+ collisionText \+ aliasText\);/g) || []).length, 2, 'on both outcomes');
+});

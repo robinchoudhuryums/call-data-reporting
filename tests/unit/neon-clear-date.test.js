@@ -13,6 +13,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
 const h = loadGas({ project: 'cdr-import',
@@ -47,7 +48,7 @@ function fakeConn(cap) {
       const binds = [];
       return {
         setString: function (i, v) { binds[i - 1] = v; },
-        setQueryTimeout: function (s) { cap.timeouts.push(s); },
+        setQueryTimeout: queryTimeout(function (s) { cap.timeouts.push(s); }),
         executeQuery: function () {
           cap.log.push('select ' + binds[0]);
           const keys = cap.neon[binds[0]] || [];

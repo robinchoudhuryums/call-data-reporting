@@ -31,7 +31,9 @@ function load(project, menuFile) {
 
 const MENUS = [
   // G1: Manual Export + its non-destructive sibling, Make a date whole.
-  { project: 'cdr-import', file: 'CDR Tools.js', minItems: 20, topItems: 2 },
+  // HST-1: + Refresh History Status -- the view that says which of the two a date needs.
+  // topItems 4 since FWO-1: "Finish what is owed…" is the one action meant to be one click deep.
+  { project: 'cdr-import', file: 'CDR Tools.js', minItems: 20, topItems: 4 },
   { project: 'cdr-report', file: 'CDR Tools menu.js', minItems: 25, topItems: 0 },
 ];
 

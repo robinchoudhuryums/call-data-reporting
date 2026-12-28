@@ -10,6 +10,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const h = loadGas({
   files: ['Config.gs', 'Util.gs', 'Auth.gs', 'Data.gs', 'NeonRead.gs', 'DirectCallReport.gs'],
@@ -192,7 +193,7 @@ test('DLN-1: end to end -- admin-gated, read-only, metered, and the result line 
   h.ctx.neonNoteEgress_ = (n, label) => { egress.push(label); };
   h.ctx.getDashboardNeonConn_ = () => ({
     createStatement: () => ({
-      setQueryTimeout() {},
+      setQueryTimeout: queryTimeout(),
       executeQuery: (sql) => {
         sqls.push(sql);
         const v = /^SELECT max\(call_date\)/.test(sql) ? '2026-12-10' : JSON.stringify(payload);
@@ -221,7 +222,7 @@ test('DLN-2: a failure names the step it happened at', function () {
   let calls = 0;
   h.ctx.getDashboardNeonConn_ = () => ({
     createStatement: () => ({
-      setQueryTimeout() {},
+      setQueryTimeout: queryTimeout(),
       executeQuery: () => {
         if (++calls === 2) throw new Error('Invalid argument');
         let n = 0; return { next: () => n++ === 0, getString: () => '2026-12-10', close() {} };

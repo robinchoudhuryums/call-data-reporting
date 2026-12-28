@@ -221,3 +221,25 @@ test('DDR-1: every line and column it reads is still written by the dashboard\'s
     assert.ok(csv.includes(line), 'the CSV still writes ' + line);
   }
 });
+
+// ── CNH-6 (cycle 262 Batch 2, scan F24): a name is never written as a formula ──
+test('CNH-6: a name the feed starts with = + - or @ is written to the report tab as text', function () {
+  const safe = h.fn('ddrSafeCellText_');
+  assert.equal(safe('New Hire'), 'New Hire', 'an ordinary name is untouched');
+  assert.equal(safe('=HYPERLINK("http://x","Pat")'), "'=HYPERLINK(\"http://x\",\"Pat\")");
+  assert.equal(safe('+Pat'), "'+Pat");
+  assert.equal(safe('-Pat'), "'-Pat");
+  assert.equal(safe('@Pat'), "'@Pat");
+  assert.equal(safe('\tPat'), "'\tPat");
+  assert.equal(safe("O'Brien"), "O'Brien", 'an apostrophe inside a name is not a formula lead');
+  assert.equal(safe(null), '');
+  // The parser strips the CSV's own guard to MATCH names; the plan keeps the bare
+  // name, so the one place a name is written must put the guard back.
+  const parsed = h.fn('ddrParseReport_')(csv('2026-02-01', '2026-02-28', 'Sales', [agent("'=EVIL()", 'Sales', 4, 0, 0)]));
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.agents.map(function (a) { return a.name; }).join('|'), '=EVIL()', 'the parser hands on the bare name');
+  assert.equal(safe(parsed.agents[0].name), "'=EVIL()", 'and the writer makes it text again');
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'directDialReport.js'), 'utf8');
+  assert.match(src, /dsh\.getRange\(at \+ i, 1\)\.setValue\(ddrSafeCellText_\(n\.name\)\);/);
+  assert.ok(!/\.setValue\(n\.name\)/.test(src), 'never the bare name');
+});

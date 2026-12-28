@@ -13,9 +13,14 @@ on:
     branches: [ main ]
   pull_request:
 
+# STH-4 (scan F32): every job only reads the checkout, so the token does too.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15   # STH-4: a hang fails fast instead of at GitHub's 6 h
     env:
       # Match the Apps Script manifest timezone so harness Date
       # construction (new Date(y, m, d)) renders the same calendar
@@ -49,6 +54,7 @@ jobs:
   # workflow refactor that loses the install step cannot turn it silently green.
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -58,6 +64,13 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Undeclared-identifier net (npm run lint:gas)
         run: npm run lint:gas
+      # STH-5 (scan F31): the test that proves this net BITES needs eslint, so
+      # the zero-dep `test` job always skips it. LINT_GAS_TEST_REQUIRED removes
+      # the skip here: a missing eslint is then a failure.
+      - name: The net rejects an un-enabled advanced service (F38)
+        env:
+          LINT_GAS_TEST_REQUIRED: '1'
+        run: node --test --test-name-pattern="F38. lint-gas rejects" tests/unit/cross-file-pins.test.js
 
   # F7: the rendered-UI gate. SEPARATE job because it needs playwright + a
   # browser download, while the unit suite above is deliberately zero-dep. It

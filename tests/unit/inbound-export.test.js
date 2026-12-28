@@ -57,6 +57,7 @@ function fakeSheet(dataRows, opts) {
     deleteRows: function (start, n) { self._deleted.push([start, n]); self._rows.splice(start - 1, n); },
     setFrozenRows: function () {},
     getRange: function (row, col, numRows, numCols) {
+      if (numRows === 0) throw new Error('The number of rows in the range must be at least 1.');   // the real API's rule
       numRows = numRows || 1; numCols = numCols || 1;
       if (col + numCols - 1 > self._maxCols) throw new Error('getRange past getMaxColumns (REP-10)');
       const rng = {
@@ -116,13 +117,15 @@ function neonConnReturning(rows, capture) {
   return {
     prepareStatement: function (sql) {
       if (capture) capture.sql = sql;
+      const p = {};
       return {
-        setString: function (i, v) { if (capture) (capture.params = capture.params || {})[i] = v; },
+        setString: function (i, v) { p[i] = v; if (capture) (capture.params = capture.params || {})[i] = v; },
         executeQuery: function () {
           let done = false;
           return {
             next: function () { if (done) return false; done = true; return true; },
-            getString: function () { return JSON.stringify(rows); },
+            // CTL-1: a window is read in several statements, so honor each one's range.
+            getString: function () { return JSON.stringify(rows.filter(function (r) { return !p[3] || (r[0] >= p[2] && r[0] <= p[3]); })); },
             close: function () {},
           };
         },
@@ -311,7 +314,7 @@ test('scheduled runner: Neon-down logs ONE log-only inboundExport failure row --
 test('scheduled runner: success logs written rows + replaced/pruned note', function () {
   const sheet = fakeSheet([], { header: HEADERS() });
   h.state.spreadsheet = fakeSS(sheet);
-  h.ctx.getNeonConn = function () { return neonConnReturning([neonRow({ date: '2026-08-19' })]); };
+  h.ctx.getNeonConn = function () { return neonConnReturning([neonRow({ date: h.call('ic_isoDaysAgo_', 3) })]); };   // inside the seed window
   const logged = [];
   h.ctx.logPipelineHealth_ = function (ss, ev) { logged.push(JSON.parse(JSON.stringify(ev))); };
   h.call('runInboundCallsExport_');
@@ -430,28 +433,57 @@ test('TOOL-1: an incremental run also refreshes OLDER dates whose Neon rows chan
   assert.equal(h.state.props.INBOUND_EXPORT_PENDING, '[]');
 });
 
-test('TOOL-1: at most IC_EXPORT_MAX_CHANGED_DATES_ a run, newest first; the rest wait in PENDING and run next time', function () {
+test('XDR-1: changed older dates drain under a TIME budget -- all of them in time; out of time, the first ten and the rest next run', function () {
   const today = h.call('ic_isoToday_');
   const changed = [], byDate = { [today]: [neonRow({ date: today, id: 't' })] };
   for (let i = 2; i <= 13; i++) {
     const d = h.call('ic_isoDaysAgo_', i);
     changed.push(d); byDate[d] = [neonRow({ date: d, id: 'n' + i })];
   }
-  const sheet = fakeSheet([sheetRow(today, 'old-t')], { header: HEADERS() });
-  h.state.spreadsheet = fakeSS(sheet);
-  h.state.props.INBOUND_EXPORT_WATERMARK = '2026-01-01T00:00:00.000Z';
-  delete h.state.props.INBOUND_EXPORT_PENDING;
+  const fresh = function () {
+    const sheet = fakeSheet([sheetRow(today, 'old-t')], { header: HEADERS() });
+    h.state.spreadsheet = fakeSS(sheet);
+    h.state.props.INBOUND_EXPORT_WATERMARK = '2026-01-01T00:00:00.000Z';
+    delete h.state.props.INBOUND_EXPORT_PENDING;
+    return sheet;
+  };
+  // In time: all twelve in ONE run (it was ten a run, so a rebuilt month took three daily runs).
+  fresh();
   h.ctx.getNeonConn = function () { return routedConn(byDate, changed, []); };
-  const r1 = h.call('exportInboundCalls');
+  const r0 = h.call('exportInboundCalls');
+  assert.equal(r0.changedDates.length, 12);
+  assert.equal(r0.changedDates[0], h.call('ic_isoDaysAgo_', 2), 'newest first');
+  assert.equal(r0.pendingDates, 0);
+  assert.equal(h.state.props.INBOUND_EXPORT_PENDING, '[]');
+  assert.equal(h.call('exportDrainedNote_', r0.changedDates), '; 12 older changed date(s) re-exported');
+  assert.equal(h.call('exportDrainedNote_', []), '');
+
+  // Out of time: the clock passes the budget once the first date has been read.
+  // The first IC_EXPORT_MAX_CHANGED_DATES_ still run (the old guarantee); the rest wait.
+  fresh();
+  const log = [];
+  h.ctx.getNeonConn = function () { return routedConn(byDate, changed, log); };
+  const realNow = h.ctx.Date.now;
+  h.ctx.Date.now = function () {
+    const perDate = log.filter(function (e) { return e.kind === 'fetch' && e.from === e.to; }).length;
+    return realNow() + (perDate >= 1 ? h.ctx.EXPORT_DRAIN_BUDGET_MS_ + 1000 : 0);
+  };
+  let r1;
+  try { r1 = h.call('exportInboundCalls'); } finally { h.ctx.Date.now = realNow; }
   assert.equal(r1.changedDates.length, h.ctx.IC_EXPORT_MAX_CHANGED_DATES_);
-  assert.equal(r1.changedDates[0], h.call('ic_isoDaysAgo_', 2), 'newest first');
   const pending = JSON.parse(h.state.props.INBOUND_EXPORT_PENDING);
   assert.deepEqual(pending, [h.call('ic_isoDaysAgo_', 12), h.call('ic_isoDaysAgo_', 13)]);
+  assert.deepEqual(JSON.parse(JSON.stringify(r1.pendingList)), pending, 'the Health note names what is left (HST-1)');
   // Next run: nothing NEW changed, but the pending pair is still refreshed.
   h.ctx.getNeonConn = function () { return routedConn(byDate, [], []); };
   const r2 = h.call('exportInboundCalls');
   assert.deepEqual(JSON.parse(JSON.stringify(r2.changedDates)), pending);
   assert.equal(h.state.props.INBOUND_EXPORT_PENDING, '[]');
+
+  // The rule itself.
+  const may = function (i, ms) { return h.call('exportDrainMayContinue_', i, ms, 10); };
+  assert.deepEqual([may(0, 9e9), may(9, 9e9), may(10, h.ctx.EXPORT_DRAIN_BUDGET_MS_), may(10, h.ctx.EXPORT_DRAIN_BUDGET_MS_ + 1), may(200, 0)],
+    [true, true, true, false, true]);
 });
 
 test('TOOL-1: the first run sets a watermark without asking; an explicit range never reads or moves it', function () {
@@ -481,6 +513,10 @@ test('TOOL-1: the outbound twin queries outbound_calls with the same plan and pr
   assert.match(src, /props\.setProperty\('OUTBOUND_EXPORT_PENDING', JSON\.stringify\(plan\.now\.concat\(plan\.later\)\)\);/);
   assert.match(src, /props\.setProperty\('OUTBOUND_EXPORT_PENDING', JSON\.stringify\(plan\.now\.slice\(ci \+ 1\)\.concat\(plan\.later\)\)\);/);
   assert.match(src, /ic_planChangedDates_\(changed, pending\.filter/);
+  // XDR-1: the same time budget, measured from the run's start, with what is left kept pending.
+  assert.match(src, /function exportOutboundCalls\([^)]*\) \{\n  var drainT0 = Date\.now\(\);/);
+  assert.match(src, /if \(!exportDrainMayContinue_\(ci, Date\.now\(\) - drainT0, OC_EXPORT_MAX_CHANGED_DATES_\)\) \{\n\s+changedLater = plan\.now\.slice\(ci\)\.concat\(plan\.later\);\n\s+break;/);
+  assert.match(src, /exportDrainedNote_\(res\.changedDates\)/);
 });
 
 test('TOOL-3: a failed append (the cell cap) leaves the previous copy of the date in place', function () {
@@ -676,4 +712,157 @@ test('OFB-5: empty columns right of the headers are dropped; a column holding an
   h.ctx.getNeonConn = function () { return routedConn({}, [], []); };
   h.call('exportOutboundCalls', today, today);
   assert.deepEqual(ob._colDeletes, [[W + 1, 26 - W]]);
+});
+
+// ── CTL-1 (cycle 262, scan F13): a window is read a week at a time ──────────
+/** routedConn whose window read is cancelled (the 30 s limit) for spans longer than `maxDays`. */
+function slowConn(byDate, log, maxDays, message) {
+  const inner = routedConn(byDate, [], log);
+  return Object.assign({}, inner, {
+    prepareStatement: function (sql) {
+      const st = inner.prepareStatement(sql);
+      const p = {};
+      return Object.assign({}, st, {
+        setString: function (i, v) { p[i] = v; st.setString(i, v); },
+        executeQuery: function () {
+          const days = Math.round((Date.parse(p[3]) - Date.parse(p[2])) / 864e5) + 1;
+          if (!/SELECT DISTINCT/.test(sql) && days > maxDays(p[2])) {
+            log.push({ kind: 'cancelled', from: p[2], to: p[3] });
+            throw new Error(message || 'ERROR: canceling statement due to user request');
+          }
+          return st.executeQuery();
+        },
+      });
+    },
+  });
+}
+const TWINS = [
+  { fn: 'exportInboundCalls', tab: 'Inbound Calls', row: function (d, id) { return neonRow({ date: d, id: id }); }, width: 24 },
+  { fn: 'exportOutboundCalls', tab: 'Outbound Calls', row: function (d, id) { return [d, id, '', 'Ann', '101', 'CSR', true, 30, '', 1, '10:00:00', '']; }, width: 12 },
+];
+function twinSheet(T, rows) {
+  const sheet = fakeSheet(rows.map(function (r) { const o = new Array(T.width).fill(''); o[0] = r[0]; o[1] = r[1]; return o; }),
+    { header: T.width === 24 ? HEADERS() : h.ctx.OUTBOUND_EXPORT_HEADERS, maxCols: T.width });
+  h.state.spreadsheet = { getSheetByName: function (n) { return n === T.tab ? sheet : null; } };
+  ['INBOUND', 'OUTBOUND'].forEach(function (k) { delete h.state.props[k + '_EXPORT_WATERMARK']; delete h.state.props[k + '_EXPORT_PENDING']; });
+  return sheet;
+}
+function dayList(from, n) { return Array.from({ length: n }, function (x, i) { return h.call('exportAddDays_', from, i); }); }
+const spans = function (log, kind) { return log.filter(function (e) { return e.kind === kind; }).map(function (e) { return e.from + '..' + e.to; }); };
+
+TWINS.forEach(function (T) {
+  test('CTL-1: ' + T.fn + ' reads a long window in weeks, oldest first, and writes the same tab', function () {
+    const ds = dayList('2026-08-01', 17);
+    const byDate = {}; ds.forEach(function (d) { byDate[d] = [T.row(d, 'n' + d)]; });
+    // 08-10 is a date Neon no longer has: its fallback row must survive (R8-E3).
+    delete byDate['2026-08-10'];
+    const sheet = twinSheet(T, [['2026-07-31', 'before'], ['2026-08-03', 'old'], ['2026-08-10', 'only-copy'], ['2026-08-16', 'old']]);
+    const log = [];
+    h.ctx.getNeonConn = function () { return routedConn(byDate, [], log); };
+    const res = h.call(T.fn, '2026-08-01', '2026-08-17');
+    assert.deepEqual(spans(log, 'fetch'), ['2026-08-01..2026-08-07', '2026-08-08..2026-08-14', '2026-08-15..2026-08-17']);
+    assert.deepEqual(datesOf(sheet), ['2026-07-31'].concat(ds), 'every date once, in order');
+    assert.deepEqual(idsOn(sheet, '2026-08-10'), ['only-copy']);
+    assert.deepEqual(idsOn(sheet, '2026-08-03'), ['n2026-08-03']);
+    assert.deepEqual([res.written, res.replaced], [16, 2]);
+    // A week Neon has nothing for is passed over: its rows stay, the next week still lands.
+    dayList('2026-08-08', 7).forEach(function (d) { delete byDate[d]; });
+    h.call(T.fn, '2026-08-01', '2026-08-17');
+    assert.deepEqual(datesOf(sheet), ['2026-07-31'].concat(ds));
+  });
+
+  test('CTL-1: ' + T.fn + ' halves the window after a timeout, keeps the shorter one, and gives up only at one day', function () {
+    const ds = dayList('2026-08-01', 10);
+    const byDate = {}; ds.forEach(function (d) { byDate[d] = [T.row(d, 'n' + d)]; });
+    let sheet = twinSheet(T, []);
+    let log = [];
+    h.ctx.getNeonConn = function () { return slowConn(byDate, log, function () { return 3; }); };
+    h.call(T.fn, '2026-08-01', '2026-08-10');
+    assert.deepEqual(spans(log, 'cancelled'), ['2026-08-01..2026-08-07'], 'one cancelled read, not one per week');
+    assert.deepEqual(spans(log, 'fetch'), ['2026-08-01..2026-08-03', '2026-08-04..2026-08-06', '2026-08-07..2026-08-09', '2026-08-10..2026-08-10']);
+    assert.deepEqual(datesOf(sheet), ds);
+
+    // 08-05 cannot be read at all: what came before it is on the tab, and the error is the real one.
+    sheet = twinSheet(T, []);
+    log = [];
+    h.ctx.getNeonConn = function () { return slowConn(byDate, log, function (from) { return from === '2026-08-05' ? 0 : 1; }); };
+    assert.throws(function () { h.call(T.fn, '2026-08-01', '2026-08-10'); }, /canceling statement/);
+    assert.deepEqual(datesOf(sheet), ds.slice(0, 4));
+
+    // Any other failure is not retried.
+    twinSheet(T, []);
+    log = [];
+    h.ctx.getNeonConn = function () { return slowConn(byDate, log, function () { return 0; }, 'connection reset'); };
+    assert.throws(function () { h.call(T.fn, '2026-08-01', '2026-08-10'); }, /connection reset/);
+    assert.equal(log.length, 1);
+  });
+
+  test('CTL-1: ' + T.fn + ' with no arguments resumes after what a stopped run wrote, and a daily run is still one read', function () {
+    const today = h.call('ic_isoToday_');
+    const ds = dayList(h.call('exportAddDays_', today, -19), 20);
+    const byDate = {}; ds.forEach(function (d) { byDate[d] = [T.row(d, 'n' + d)]; });
+    const sheet = twinSheet(T, [[ds[0], 'old']]);
+    let log = [];
+    h.ctx.getNeonConn = function () { return slowConn(byDate, log, function (from) { return from >= ds[14] ? 0 : 7; }); };
+    assert.throws(function () { h.call(T.fn); }, /canceling statement/);
+    assert.equal(datesOf(sheet)[datesOf(sheet).length - 1], ds[13], 'two weeks landed');
+    log = [];
+    h.ctx.getNeonConn = function () { return routedConn(byDate, [], log); };
+    h.call(T.fn);
+    assert.equal(spans(log, 'fetch')[0].slice(0, 10), ds[13], 'was: the whole window again, and the same timeout');
+    assert.deepEqual(datesOf(sheet), ds);
+    log = [];
+    h.call(T.fn);
+    assert.deepEqual(spans(log, 'fetch'), [today + '..' + today]);
+  });
+
+  test('CTL-1: ' + T.fn + ' asks for nothing after today and refuses a malformed date before reading', function () {
+    const today = h.call('ic_isoToday_');
+    twinSheet(T, []);
+    const log = [];
+    h.ctx.getNeonConn = function () { return routedConn({ [today]: [T.row(today, 'a')] }, [], log); };
+    h.call(T.fn, today, '2099-01-01');
+    assert.deepEqual(spans(log, 'fetch'), [today + '..' + today]);
+    log.length = 0;
+    assert.throws(function () { h.call(T.fn, '2026-8-1', '2026-08-10'); }, /must be YYYY-MM-DD, got "2026-8-1"/);
+    assert.throws(function () { h.call(T.fn, '2026-08-01', '2026-8-10'); }, /got "2026-8-10"/, 'sorts after today, so it must be refused before the clamp');
+    assert.equal(log.length, 0);
+  });
+});
+
+test('CTL-1: what counts as a timeout matches the dashboard\'s rule', function () {
+  const re = function (f, fn) {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'apps-script', f), 'utf8');
+    return /return (\/cancell[^\n]*?\/i)\.test/.exec(src.slice(src.indexOf('function ' + fn)))[1];
+  };
+  assert.equal(re('cdr-report/inboundCallsExport.js', 'exportIsTimeout_'), re('department-dashboard/NeonRead.gs', 'neonReadFailKind_'));
+});
+
+// ── CTL-6 (scan F14): a failed table check is a failure, not "no table" ─────
+test('CTL-6: the outbound run fails when the table check cannot be read; a table that is not there is still a clean skip', function () {
+  const T = TWINS[1];
+  const rows = [];
+  h.ctx.logPipelineHealth_ = function (ss, r) { rows.push(r); };
+  const conn = function (answer) {
+    const c = routedConn({}, [], []);
+    c.createStatement = function () {
+      return { executeQuery: function () {
+        if (answer instanceof Error) throw answer;
+        let n = 0;
+        return { next: function () { return n++ === 0; }, getString: function () { return answer; }, close: function () {} };
+      }, close: function () {} };
+    };
+    return c;
+  };
+  try {
+    twinSheet(T, [['2026-08-01', 'a']]);
+    h.ctx.getNeonConn = function () { return conn(new Error('connection reset by peer')); };
+    h.call('runOutboundCallsExport_');
+    assert.equal(rows[0].status, 'failure', 'was: success, "(no-table)"');
+    assert.match(rows[0].notes, /^connection reset by peer/, 'untagged, so it is emailed (TOOL-2)');
+    h.ctx.getNeonConn = function () { return conn('false'); };
+    h.call('runOutboundCallsExport_');
+    assert.equal(rows[1].status, 'success');
+    assert.match(rows[1].notes, /\(no-table\)/);
+  } finally { delete h.ctx.logPipelineHealth_; }
 });

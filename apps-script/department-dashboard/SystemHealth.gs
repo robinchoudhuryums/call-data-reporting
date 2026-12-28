@@ -83,6 +83,7 @@ var HEALTH_FAILURE_ONLY_STEPS_ = [
   'bulkBackfill:Direct-guard',      //      :DQE / :Direct rows are superseded by the next date's success)
   'buildDQE:roster',                // CAP-2: a DQE build that ran without the roster / alias read
   'buildDQE:sort',                  // CAP-7: its post-write sort threw (the rows are written)
+  'perCall:roster',                 // BRS-3: a per-call capture that ran without the roster / alias read
 ];
 
 function healthFailureOnlyStep_(step) {
@@ -258,6 +259,8 @@ function getSystemHealth(req) {
     healthInv16SkewRow_(add, ctx);
     healthDeployCurrencyRow_(add, ctx);   // G4
     healthRuleRegisterRow_(add);   // ST3
+    healthHistoryOwedRow_(add);    // HST-1
+    healthRunLedgerRows_(add);     // RLG-1 / RLG-2
     healthNeonConfigRows_(add, ctx);
   }
   if (part !== 'fast') healthNeonLiveRows_(add, ctx);
@@ -363,8 +366,24 @@ function healthPipelineRows_(add, ctx) {
     // tables are actually missing. Sheet-only, so it renders even mid-outage
     // -- which is precisely when the deadline matters.
     try {
-      if (typeof ncSurvivingCallLegsDates_ === 'function') {
-        var legs = ncSurvivingCallLegsDates_(openSpreadsheet_());
+      // BRS-8: the tabs live in the CDR Import workbook, not this project's own
+      // (ncCallLegsHorizon_). A workbook that was not read is said to be not
+      // read -- "no sheets found" is kept for one that was read and has none.
+      var legsHz = (typeof ncCallLegsHorizon_ === 'function') ? ncCallLegsHorizon_() : null;
+      if (legsHz && legsHz.state !== 'ok') {
+        add('pipeline', 'legs-horizon', 'Call_Legs retention horizon', 'warn',
+          legsHz.state === 'unset'
+            ? 'not checked — CDR_IMPORT_SS_ID is not set'
+            : 'not checked — the CDR Import workbook could not be opened',
+          (legsHz.state === 'unset'
+            ? 'The Call_Legs_* tabs are in the CDR Import workbook. Set the CDR_IMPORT_SS_ID '
+              + 'Script Property on this project to that workbook\'s id (Operator State #95). '
+            : 'CDR_IMPORT_SS_ID is set but the workbook did not open: ' + legsHz.error + '. '
+              + 'Check the id and that this account can open it. ')
+          + 'Until then this row and "Per-call tables vs retention window" cannot say which '
+          + 'dates are still rebuildable.');
+      } else if (legsHz) {
+        var legs = legsHz.dates;
         add('pipeline', 'legs-horizon', 'Call_Legs retention horizon', 'muted',
           legs.length
             ? legs.length + ' day-sheet(s) alive: ' + legs[0] + ' … ' + legs[legs.length - 1]
@@ -613,6 +632,31 @@ function healthHistoricalSortRow_(add, ctx) {
   } catch (eHs) { add('pipeline', 'historical-sort', 'Nightly historical sort check', 'warn', 'probe failed', String(eHs && eHs.message || eHs)); }
 }
 
+/** PURE. The Health `percall-read` verdict: { status, value, hint }. Fail counts age out after a day. */
+function perCallReadVerdict_(raw, nowMs) {
+  var all = {};
+  try { all = JSON.parse(raw || '{}') || {}; } catch (e) { all = {}; }
+  var rows = Object.keys(all).filter(function (k) {
+    return all[k] && nowMs - (Number(all[k].at) || 0) <= PERCALL_READ_WINDOW_MS_;
+  }).map(function (k) {
+    return { label: PERCALL_READ_LABELS_[k] || k, at: Number(all[k].at), t: Number(all[k].timeouts) || 0, e: Number(all[k].errors) || 0 };
+  }).sort(function (a, b) { return (b.t + b.e) - (a.t + a.e) || (a.label < b.label ? -1 : 1); });
+  if (!rows.length) return { status: 'ok', value: 'no failed read on record in the last day', hint: '' };
+  var timedOut = rows.some(function (r) { return r.t > 0; });
+  return {
+    status: 'warn',
+    value: rows.map(function (r) {
+      return r.label + ': ' + [r.t ? r.t + ' timed out' : '', r.e ? r.e + ' failed' : ''].filter(Boolean).join(', ')
+        + ' (last ' + Utilities.formatDate(new Date(r.at), TZ, 'MMM d HH:mm') + ')';
+    }).join(' · '),
+    hint: 'Neon accepted the connection but did not answer these reads, so the page showed its sheet copy instead. '
+      + (timedOut ? 'A timeout is a query that ran past the 30-second limit: the viewer waits that long on '
+        + 'every load, because a fallback is never cached. A one-off is usually Neon waking up; one that repeats is a window too wide '
+        + 'or a table that needs an index (Operator State #20). ' : '')
+      + 'The error itself is in the dashboard project\'s Executions list. Ages out a day after the last failure.',
+  };
+}
+
 /** CH-4: Health section -- Neon config, read volume, mail quota, read sources (sets ctx.neonConfigured). */
 function healthNeonConfigRows_(add, ctx) {
   // ── Neon ────────────────────────────────────────────────────────────
@@ -731,6 +775,13 @@ function healthNeonConfigRows_(add, ctx) {
         'Neon DQE reads are silently falling back to the sheet — sustained outage serves aging data (Operator State #19).');
     }
   } catch (e) { add('neon', 'read-health', 'Neon read-back health', 'warn', 'probe failed', String(e && e.message || e)); }
+
+  // SIG-8: per-call reads Neon was reached for and did not answer (NeonRead.gs).
+  try {
+    var pcv = perCallReadVerdict_(props.getProperty(PERCALL_READ_FAILS_PROP_), Date.now());
+    if (!neonConfigured) add('neon', 'percall-read', 'Per-call reads (timed out or failed)', 'muted', 'n/a (Neon unconfigured)');
+    else add('neon', 'percall-read', 'Per-call reads (timed out or failed)', pcv.status, pcv.value, pcv.hint);
+  } catch (e) { add('neon', 'percall-read', 'Per-call reads (timed out or failed)', 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
 /** CH-4: Health section -- the LIVE-Neon probes on ONE shared connection (the part=neon pass, R21). */
@@ -789,9 +840,16 @@ function healthNeonLiveRows_(add, ctx) {
     // warns with the outage playbook instead of guessing.
     try {
       if (neonConfigured && typeof ncRetentionRisk_ === 'function'
-          && typeof ncSurvivingCallLegsDates_ === 'function') {
-        var rrLegs = ncSurvivingCallLegsDates_(openSpreadsheet_());
-        if (!rrLegs.length) {
+          && typeof ncCallLegsHorizon_ === 'function') {
+        var rrHz = ncCallLegsHorizon_();   // BRS-8: the CDR Import workbook
+        var rrLegs = rrHz.dates;
+        if (rrHz.state !== 'ok') {
+          add('neon', 'retention-risk', 'Per-call tables vs retention window', 'warn',
+            'not checked — the Call_Legs tabs could not be read',
+            'See the "Call_Legs retention horizon" row: '
+            + (rrHz.state === 'unset' ? 'CDR_IMPORT_SS_ID is not set' : 'the CDR Import workbook could not be opened')
+            + ', so which surviving dates Neon is missing is unknown.');
+        } else if (!rrLegs.length) {
           add('neon', 'retention-risk', 'Per-call tables vs retention window', 'muted',
             'no surviving Call_Legs sheets to check');
         } else if (!sharedNeonConn) {
@@ -864,6 +922,20 @@ function healthNeonLiveRows_(add, ctx) {
         }
       }
     } catch (e) { add('neon', 'percall-ledger', 'Per-call stores, day by day', 'warn', 'probe failed', String(e && e.message || e)); }
+    // CNH-2 (cycle 262 Batch 2, scan F3): stored rows that still hold a caller's
+    // own number where the dialed line belongs -- the DID-5 repair (#104) is a
+    // manual one-time step and left no trace of having run. Rides the shared
+    // connection (R21); counts and dates only, never a number.
+    try {
+      if (neonConfigured) {
+        if (!sharedNeonConn) {
+          add('neon', 'dialin-party', HEALTH_DIALIN_LABEL_, 'muted', 'Neon unreachable — not measured this load');
+        } else {
+          var dv = healthDialInPartyVerdict_(healthDialInPartyProbe_(sharedNeonConn));
+          add('neon', 'dialin-party', HEALTH_DIALIN_LABEL_, dv.status, dv.value, dv.hint);
+        }
+      }
+    } catch (e) { add('neon', 'dialin-party', HEALTH_DIALIN_LABEL_, 'warn', 'probe failed', String(e && e.message || e)); }
     // Storage by table (roadmap parallel track): the THIRD capacity row. The
     // egress gauge counts what we read; this one measures what we STORE --
     // the figure that reached 89% of the free tier twice with nothing on this
@@ -1389,7 +1461,12 @@ function healthSetupSheetsRow_(add) {
                     'Dept Config', 'Report Usage',
                     'Queue Report Subscribers',    // O-5: the tenth setup() sheet (INV-12)
                     'Company Holidays',            // H1: the eleventh (the holiday source, Operator State #27)
-                    'Dashboard Standards'];        // H2: the twelfth (the published standards, Operator State #37)
+                    'Dashboard Standards',         // H2: the twelfth (the published standards, Operator State #37)
+                    // SIG-9 (cycle 262, scan F47): the last three were never added
+                    // here. Callback Number Log matters most -- a number is
+                    // revealed only after its row lands there (#95).
+                    // system-health.test.js compares this list to setup()'s own.
+                    'Exception Days', 'Partial Days', 'Callback Number Log'];
     var missing = expected.filter(function (n) { return !ss.getSheetByName(n); });
     add('sheets', 'setup-sheets', 'setup()-managed sheets',
       missing.length ? 'warn' : 'ok',
@@ -1501,6 +1578,94 @@ function healthUnmappedQueueRow_(add, ctx) {
   } catch (e) { add('config', 'queue-unmapped', label, 'warn', 'probe failed', String(e && e.message || e)); }
 }
 
+// ── CNH-2 (cycle 262 Batch 2, scan F3): caller numbers stored as dial-ins ────
+// One grouped read over the two tables that store a "number dialed in". Only
+// numbers with at most two distinct party hashes come back -- a caller's own
+// number can pair with nothing else -- plus a count of extension-length values.
+// The verdict is Util.gs::dialInVerdict_, the readers' own rule, so this row
+// counts exactly the rows the reports are hiding.
+var HEALTH_DIALIN_LABEL_ = 'Caller numbers stored as dial-ins';
+var HEALTH_DIALIN_TARGETS_ = [
+  { table: 'direct_calls', dial: "to_jsonb(t)->>'dial_in'", hash: 't.other_hash', scope: "t.direction = 'in' AND t.side = 'ext'" },
+  { table: 'inbound_calls', dial: 't.dial_in_number', hash: 't.caller_hash', scope: 'TRUE' },
+];
+
+/** Rows { tb, n, h1, h2, c, first, last } and { tb, short } per table; a table that cannot be read is { tb, error }. */
+function healthDialInPartyProbe_(conn) {
+  var out = [];
+  HEALTH_DIALIN_TARGETS_.forEach(function (tg) {
+    try {
+      var sql = "SELECT json_build_object('cand', (SELECT COALESCE(json_agg(x), '[]') FROM ("
+        + 'SELECT ' + tg.dial + ' AS n, min(' + tg.hash + ') AS h1, max(' + tg.hash + ') AS h2, count(*) AS c, '
+        + 'min(t.call_date)::text AS first, max(t.call_date)::text AS last '
+        + 'FROM ' + tg.table + ' t WHERE ' + tg.scope + ' AND length(COALESCE(' + tg.dial + ", '')) >= 10 "
+        + 'GROUP BY 1 HAVING count(DISTINCT ' + tg.hash + ') <= 2) x), '
+        + "'short', (SELECT count(*) FROM " + tg.table + ' t WHERE length(COALESCE(' + tg.dial + ", '')) BETWEEN 1 AND 9))::text AS j";
+      var st = conn.createStatement();
+      try { st.setQueryTimeout(30); } catch (eT) { /* best-effort (NTQ-2: 30 s is the platform maximum) */ }
+      var rs = st.executeQuery(sql);
+      var j = rs.next() ? rs.getString('j') : null;
+      rs.close(); st.close();
+      if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'coverage');
+      var o = j ? JSON.parse(j) : {};
+      (o.cand || []).forEach(function (r) { r.tb = tg.table; out.push(r); });
+      out.push({ tb: tg.table, short: Number(o.short) || 0 });
+    } catch (e) {
+      var msg = String(e && e.message || e);
+      // A table the capture has not created yet is not a fault (the ncMissingTableError_ rule).
+      if (!(typeof ncMissingTableError_ === 'function' && ncMissingTableError_(msg))) out.push({ tb: tg.table, error: msg });
+    }
+  });
+  return out;
+}
+
+/** The Health row { status, value, hint } for a probe's rows. No number ever reaches it. */
+function healthDialInPartyVerdict_(rows) {
+  var by = {};
+  var slot = function (tb) { return by[tb] || (by[tb] = { party: 0, unknown: 0, short: 0, first: '', last: '', error: '' }); };
+  (rows || []).forEach(function (r) {
+    var b = slot(r.tb);
+    if (r.error) { b.error = r.error; return; }
+    if (r.short != null) { b.short += Number(r.short) || 0; return; }
+    var v = dialInVerdict_(r.n, [r.h1, r.h2]);
+    if (v !== 'party' && v !== 'unknown') return;
+    b[v] += Number(r.c) || 0;
+    if (v === 'party') {
+      if (r.first && (!b.first || r.first < b.first)) b.first = r.first;
+      if (r.last && r.last > b.last) b.last = r.last;
+    }
+  });
+  var tables = Object.keys(by);
+  var sum = function (k) { return tables.reduce(function (n, t) { return n + by[t][k]; }, 0); };
+  var per = function (k) { return tables.filter(function (t) { return by[t][k]; }).map(function (t) { return t + ' ' + by[t][k]; }).join(', '); };
+  var errors = tables.filter(function (t) { return by[t].error; }).map(function (t) { return t + ': ' + by[t].error; });
+  var party = sum('party'), unknown = sum('unknown'), short = sum('short');
+  var hidden = 'Reports already hide these (they show a stored dial-in only when it is proven not to be the caller\'s own number).';
+  var extra = (unknown ? ' ' + unknown + ' more row(s) hold a dial-in nothing proves is a company line (no stored caller hash) -- '
+      + 'hidden too; repairUnprovenDialIns() in cdr-import clears them (read #104 first: it also clears a real line only anonymous callers ever dialed).' : '')
+    + (short ? ' ' + short + ' row(s) hold an extension-length value; the repair clears those.' : '')
+    + (errors.length ? ' Could not check: ' + errors.join('; ') + '.' : '');
+  var secretSet = !!dialInGuardState_().secret;
+  if (!secretSet) {
+    return { status: 'warn', value: 'HMAC_SECRET is not set in this project',
+      hint: 'Without it no stored dial-in can be checked against its caller hash, so every report hides every dial-in '
+        + 'number that is not a DIAL_IN_LABELS line. Set HMAC_SECRET to the value cdr-import uses (Operator State #17).' + extra };
+  }
+  if (party) {
+    var first = tables.map(function (t) { return by[t].first; }).filter(Boolean).sort()[0] || '';
+    var last = tables.map(function (t) { return by[t].last; }).filter(Boolean).sort().slice(-1)[0] || '';
+    return { status: 'warn',
+      value: party + ' row(s) still hold a caller\'s own number as the dial-in (' + per('party') + ')'
+        + (first ? ', calls from ' + first + (last && last !== first ? ' to ' + last : '') : ''),
+      hint: hidden + ' To remove them from storage: in cdr-import run previewDialInHandOvers(), take a Neon backup, then '
+        + 'repairDialInHandOvers() (Operator State #104). Neon backups taken before the repair keep the old rows until they age out (#28).' + extra };
+  }
+  if (errors.length) return { status: 'warn', value: 'could not check ' + errors.length + ' table(s)', hint: errors.join('; ') + '.' };
+  return { status: 'ok',
+    value: 'none found' + (unknown ? ' · ' + unknown + ' row(s) with an unproven dial-in (hidden)' : '') + (short ? ' · ' + short + ' extension-length' : ''),
+    hint: extra ? hidden + extra : '' };
+}
+
 /**
  * ST3 (broad-scan cycle 261, owner option B): the "rule changed -- dates still
  * on the old rule" register. cdr-import (and cdr-report's DQE safety net)
@@ -1520,6 +1685,19 @@ var IMPORT_RULE_CHANGES_ = [
     rule: 'the rules in force when the ledger began -- including this cycle\'s TT-1 (DQE talk on an '
       + 'agent\'s own outgoing answer leg) and VT-1 (CDR Historical rows for every roster name and '
       + 'extension), which no date built before the ledger carries' },
+  { version: 2, id: 'CNH-3', outputs: ['Outbound', 'Direct', 'DirectCalls'],
+    rule: 'a call an employee placed and then handed to a colleague is the placer\'s outbound call -- it used to be '
+      + 'left out of Outbound and of the placer\'s Direct figures (cycle 262, scan F4). Such calls are few, so a date '
+      + 'on the old rule is short by at most a handful of outbound calls' },
+  { version: 3, id: 'CNH-7', outputs: ['Inbound'],
+    rule: 'a call an employee placed and then handed to a colleague is kept in the inbound capture but marked '
+      + '(internal, naming who placed it), so it is left out of every inbound figure -- it used to count as an '
+      + 'answered inbound call no customer placed (owner ruling 2026-12-22). Such calls are few' },
+  { version: 4, id: 'PNA-1', outputs: ['CSR', 'QCD'],
+    rule: 'CSR Transfer and the CSR rows of the queue report match a person to the CSR team by their roster name, '
+      + 'however 8x8 spelled it -- an agent whose feed name differs from the roster (a nickname left out or '
+      + 'un-parenthesized) used to have no CSR Transfer row, and their calls fell on the wrong side of the '
+      + 'CSR queue rows (cycle 262, scan F49). Only dates on which such an agent took calls differ' },
 ];
 var HEALTH_BUILD_LEDGER_SHEET_ = 'Build Ledger';
 var HEALTH_RULE_REGISTER_SHOW_ = 6;
@@ -1530,9 +1708,9 @@ var HEALTH_RULE_REGISTER_SHOW_ = 6;
  * from the ledger was built before it began and is reported as such, never
  * listed (that is all history at first).
  */
-function healthRuleRegister_(ledgerRows, changes) {
+function healthRuleRegister_(ledgerRows, changes, dqeIsos) {
   var latest = {};
-  var first = '', bad = 0;
+  var first = '', bad = 0, began = '';
   (ledgerRows || []).forEach(function (r) {
     var iso = String(r[0] || '').trim(), out = String(r[1] || '').trim();
     var at = String(r[2] || '').trim(), ver = Number(String(r[3] || '').trim());
@@ -1540,6 +1718,10 @@ function healthRuleRegister_(ledgerRows, changes) {
     var k = iso + '|' + out;
     if (!latest[k] || at > latest[k].at) latest[k] = { iso: iso, out: out, at: at, ver: ver };
     if (!first || iso < first) first = iso;
+    // BRS-9: when the ledger BEGAN -- its earliest write, a moment, which is
+    // not its earliest call date (an old date re-imported last week is recorded
+    // too).
+    if (/^\d{4}-\d{2}-\d{2}T/.test(at) && (!began || at < began)) began = at;
   });
   var keys = Object.keys(latest);
   var dates = {};
@@ -1557,7 +1739,42 @@ function healthRuleRegister_(ledgerRows, changes) {
     var isos = Object.keys(hit).sort().reverse();
     if (isos.length) behind.push({ change: c, dates: isos.map(function (d) { return { iso: d, outputs: hit[d].sort() }; }) });
   });
-  return { first: first, recordedDates: Object.keys(dates).length, current: current, behind: behind, unreadable: bad };
+  // BRS-9 (scan F34, FO-261-11): DQE dates with NO ledger row. A ledger write
+  // is best-effort and a failure is logged only, so such a date used to read
+  // exactly like history built before the ledger began. A call date AFTER the
+  // day the ledger began cannot have been built before it, so any such date
+  // the DQE sheet holds must have a DQE row here; one that does not is named.
+  // (Strictly after: a same-day build could just precede the first write.)
+  var beganIso = began ? began.slice(0, 10) : '';
+  var unrecorded = [];
+  if (beganIso && dqeIsos) {
+    var seen = {};
+    dqeIsos.forEach(function (d) {
+      d = String(d || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d <= beganIso || seen[d] || latest[d + '|DQE']) return;
+      seen[d] = true;
+      unrecorded.push(d);
+    });
+    unrecorded.sort().reverse();
+  }
+  return { first: first, recordedDates: Object.keys(dates).length, current: current, behind: behind, unreadable: bad,
+    began: beganIso, unrecorded: unrecorded, unrecordedChecked: !!(beganIso && dqeIsos) };
+}
+
+/**
+ * BRS-9: the DQE sheet's date column as ISO strings (the shared per-execution
+ * read, dqeDateColumnIso_), or null when it cannot be read here -- the rule
+ * register then says nothing about unrecorded dates instead of "none".
+ */
+function healthDqeSheetIsos_(ss) {
+  try {
+    if (typeof dqeDateColumnIso_ !== 'function' || typeof SHEETS === 'undefined' || !ss) return null;
+    var sh = ss.getSheetByName(SHEETS.HISTORICAL);
+    if (!sh) return null;
+    var last = sh.getLastRow();
+    if (last < 2) return [];
+    return dqeDateColumnIso_(sh, last, ss.getSpreadsheetTimeZone());
+  } catch (e) { return null; }
 }
 
 /** ST3: Health row -- dates still built under an older import rule. */
@@ -1574,7 +1791,7 @@ function healthRuleRegisterRow_(add) {
     }
     var last = sh.getLastRow();
     var rows = last > 1 ? sh.getRange(2, 1, last - 1, 6).getDisplayValues() : [];
-    var res = healthRuleRegister_(rows, IMPORT_RULE_CHANGES_);
+    var res = healthRuleRegister_(rows, IMPORT_RULE_CHANGES_, healthDqeSheetIsos_(ss));
     var before = res.first
       ? 'Dates before ' + res.first + ' were built before the ledger began, so they predate every rule it lists'
       : '';
@@ -1585,11 +1802,24 @@ function healthRuleRegisterRow_(add) {
         + '. It fills from the next import (#96).');
       return;
     }
+    // BRS-9: DQE dates after the ledger began that it never recorded.
+    var unrec = res.unrecorded || [];
+    var unrecValue = unrec.length
+      ? unrec.length + ' DQE date(s) with no ledger row -- ' + unrec.slice(0, HEALTH_RULE_REGISTER_SHOW_).join(', ')
+        + (unrec.length > HEALTH_RULE_REGISTER_SHOW_ ? ' …' : '')
+      : '';
+    var unrecHint = unrec.length
+      ? ' The dates with no ledger row are in DQE Historical Data and fall after the ledger began (' + res.began
+        + '), so they were built since -- but their ledger write did not land (it is best-effort and logged only), '
+        + 'or the project that built them was not yet on the ledger code. Which rules built them is unknown; '
+        + 're-import each to record it (#56).'
+      : '';
     if (!res.behind.length) {
-      add('pipeline', 'rule-register', label, res.unreadable ? 'warn' : 'ok',
+      add('pipeline', 'rule-register', label, (res.unreadable || unrec.length) ? 'warn' : 'ok',
         res.recordedDates + ' date(s) recorded since ' + res.first + ', all on the current rules (v' + res.current + ')'
-          + (res.unreadable ? '; ' + res.unreadable + ' unreadable ledger row(s)' : ''),
-        before + (base ? ': ' + base.rule : '') + '. Re-import such a date to bring it onto them (#56).');
+          + (res.unreadable ? '; ' + res.unreadable + ' unreadable ledger row(s)' : '')
+          + (unrecValue ? '; ' + unrecValue : ''),
+        before + (base ? ': ' + base.rule : '') + '. Re-import such a date to bring it onto them (#56).' + unrecHint);
       return;
     }
     var parts = res.behind.map(function (b) {
@@ -1599,12 +1829,287 @@ function healthRuleRegisterRow_(add) {
       return b.change.id + ': ' + b.dates.length + ' date(s) -- ' + shown.join(', ')
         + (b.dates.length > HEALTH_RULE_REGISTER_SHOW_ ? ' …' : '');
     });
-    add('pipeline', 'rule-register', label, 'warn', parts.join('; '),
+    add('pipeline', 'rule-register', label, 'warn', parts.join('; ') + (unrecValue ? '; ' + unrecValue : ''),
       res.behind.map(function (b) { return b.change.id + ' (v' + b.change.version + '): ' + b.change.rule; }).join(' ')
       + ' Re-import each listed date (CDR Tools -> Make a date whole, or Manual Export; Operator State #56): inside '
       + 'the ~14-day Call_Legs window it is a plain re-import, an older date needs its source re-imported first. '
-      + before + '.');
+      + before + '.' + unrecHint);
   } catch (e) { add('pipeline', 'rule-register', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+// HST-1 (broad-scan cycle 262, Expansion H1 / G2): what history is still OWED.
+// cdr-import publishes the `History Status` tab -- a row per recent date (and
+// every date on a pending list) with what it holds, what it is owed, who has
+// to act and the next action. Its lists live in cdr-import's Script Properties
+// and workbook, which this project cannot read, so the tab is the only place
+// the dashboard can see a bulk Neon copy HELD for a person, a bulk date that
+// failed, or a parked import. This row reads the tab; it computes nothing.
+// The sheet name, the format number and the column NAMES are pinned against
+// cdr-import's by history-status.test.js. Operator State #105.
+var HEALTH_HISTORY_STATUS_SHEET_ = 'History Status';
+var HEALTH_HISTORY_STATUS_FORMAT_ = 1;
+var HEALTH_HISTORY_STATUS_STALE_DAYS_ = 3;   // the nightly prune publishes daily; past this nothing is publishing
+var HEALTH_HISTORY_STATUS_SHOW_ = 4;
+
+/**
+ * HST-1 (PURE): the row's verdict from the tab's display grid.
+ * grid[0] = meta key/value pairs, grid[1] = headers, grid[2..] = one date each.
+ * Returns { status, value, hint }.
+ */
+function healthHistoryOwedVerdict_(grid, todayIso) {
+  var where = 'the "' + HEALTH_HISTORY_STATUS_SHEET_ + '" tab in the CDR Report workbook (Operator State #105)';
+  var refresh = 'CDR Import → CDR Tools → Refresh History Status republishes it now.';
+  if (!grid || grid.length < 2) {
+    return { status: 'warn', value: 'tab is empty', hint: 'Nothing has been published into ' + where + '. ' + refresh };
+  }
+  var meta = {};
+  for (var i = 0; i + 1 < grid[0].length; i += 2) {
+    var k = String(grid[0][i] || '').trim();
+    if (k) meta[k] = String(grid[0][i + 1] || '').trim();
+  }
+  if (String(meta.Format || '') !== String(HEALTH_HISTORY_STATUS_FORMAT_)) {
+    return { status: 'warn', value: 'layout not recognised (format ' + (meta.Format || 'missing') + ')',
+      hint: 'The tab was written by a different version of cdr-import than this dashboard reads. Push cdr-import and '
+        + 'deploy the dashboard from the same commit, then ' + refresh };
+  }
+  var head = grid[1].map(function (h) { return String(h || '').trim(); });
+  var col = function (name) { return head.indexOf(name); };
+  var cDate = col('Date'), cOwed = col('Owed'), cNeeds = col('Needs'), cNext = col('Next action');
+  if (cDate < 0 || cOwed < 0 || cNeeds < 0 || cNext < 0) {
+    return { status: 'warn', value: 'layout not recognised (a column is missing)',
+      hint: 'Expected Date / Owed / Needs / Next action in row 2 of ' + where + '. ' + refresh };
+  }
+  var you = [], auto = 0, dates = 0;
+  for (var r = 2; r < grid.length; r++) {
+    var iso = String(grid[r][cDate] || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+    dates++;
+    var needs = String(grid[r][cNeeds] || '').trim();
+    if (needs === 'you') you.push({ iso: iso, owed: String(grid[r][cOwed] || ''), next: String(grid[r][cNext] || '') });
+    else if (needs === 'auto') auto++;
+  }
+  var published = String(meta.Published || '');
+  var pubIso = published.slice(0, 10);
+  var age = -1;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(pubIso) && /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))) {
+    var a = pubIso.split('-').map(Number), b = String(todayIso).split('-').map(Number);
+    age = Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
+  }
+  var stale = age < 0 || age > HEALTH_HISTORY_STATUS_STALE_DAYS_;
+  var neonUnchecked = String(meta.Neon || '').indexOf('checked') !== 0;
+  var notRead = String(meta['Not read'] || '');
+  var notShown = Number(meta['Dates not shown']) || 0;
+  var tail = ' Published ' + (published || 'at an unknown time') + (meta.By ? ' (' + meta.By + ')' : '') + '.'
+    + (neonUnchecked ? ' Neon was ' + meta.Neon + ' at that publish, so its seven columns read "?" and no Neon gap is judged.' : '')
+    + (notShown ? ' ' + notShown + ' older date(s) that owe nothing are not shown.' : '');
+  if (stale) {
+    return { status: 'warn',
+      value: (age < 0 ? 'publish time unreadable' : 'last published ' + age + ' days ago (' + pubIso + ')')
+        + (you.length ? ' · ' + you.length + ' date(s) needed action then' : ''),
+      hint: 'The tab is refreshed by cdr-import\'s nightly retention prune, after each daily import and at the end of a '
+        + 'bulk run, so a tab this old means none of those is running (is the prune trigger installed? Operator State #43). '
+        + refresh };
+  }
+  if (you.length) {
+    var shown = you.slice(0, HEALTH_HISTORY_STATUS_SHOW_);
+    return { status: 'warn',
+      value: you.length + ' date(s) need action — ' + shown.map(function (y) { return y.iso + ' (' + y.owed + ')'; }).join(', ')
+        + (you.length > shown.length ? ' …' : '') + (auto ? ' · ' + auto + ' more clearing on their own' : ''),
+      hint: shown.map(function (y) { return y.iso + ': ' + y.next; }).join(' ')
+        + ' Every date and its next action is in ' + where + '. CDR Import → CDR Tools → "Finish what is owed…" '
+        + 'does by itself what it can of these and emails the rest (Operator State #106).' + tail
+        + (notRead ? ' NOT READ at that publish: ' + notRead + '.' : '') };
+  }
+  if (notRead) {
+    return { status: 'warn', value: 'a pending list could not be read',
+      hint: notRead + '. Dates on that list are not shown as owed until it reads again; see ' + where + '.' + tail };
+  }
+  return { status: 'ok',
+    value: 'nothing waiting on a person across ' + dates + ' date(s)' + (auto ? ' · ' + auto + ' clearing on their own' : '')
+      + (neonUnchecked ? ' · Neon not checked' : ''),
+    hint: 'Per date: the Call_Legs tab, the six history sheets, the seven Neon tables, the import rules version and '
+      + 'every pending list (bulk queue, Pending Archive, the bulk run\'s Neon copy, the mirror queue, failed imports, '
+      + 'failed bulk dates, the export tabs) — ' + where + '.' + tail };
+}
+
+/** HST-1: Health row -- dates history still owes something (reads the tab cdr-import publishes). */
+function healthHistoryOwedRow_(add) {
+  var label = 'History: dates owed something';
+  try {
+    var ss = openSpreadsheet_();
+    var sh = ss ? ss.getSheetByName(HEALTH_HISTORY_STATUS_SHEET_) : null;
+    if (!sh) {
+      add('pipeline', 'history-owed', label, 'muted', 'not published yet',
+        'cdr-import writes the `' + HEALTH_HISTORY_STATUS_SHEET_ + '` tab from its first nightly prune or daily import '
+        + 'after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one '
+        + 'place, what each date holds and is still owed (Operator State #105).');
+      return;
+    }
+    var v = healthHistoryOwedVerdict_(sh.getDataRange().getDisplayValues(), Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'));
+    add('pipeline', 'history-owed', label, v.status, v.value, v.hint);
+  } catch (e) { add('pipeline', 'history-owed', label, 'warn', 'probe failed', String(e && e.message || e)); }
+}
+
+// ── RLG-1 / RLG-2 (broad-scan cycle 262, Expansion H3 / G3): the Run Ledger ──
+// cdr-import and cdr-report append one row per APPLY run of a one-time repair
+// to the `Run Ledger` tab of this workbook (runLedger.js in each project --
+// Ran At | Project | Tool | Outcome | Rows | Notes | Build Stamp). Their own
+// Script Properties are out of this project's reach, so until this tab the
+// Health page could not say whether #104, #72, #73 or #90 had been run at all.
+// Two rows read it: `run-ledger` (the last run of each repair it watches) and
+// `finish-owed` (a "Finish what is owed" session in flight, done or stalled,
+// FO-262-23). The dashboard never writes the tab (INV-01). Operator State #107.
+var HEALTH_RUN_LEDGER_SHEET_ = 'Run Ledger';
+var HEALTH_RUN_LEDGER_SCAN_ROWS_ = 600;
+var HEALTH_RUN_LEDGER_BAD_ = ['FAILED', 'partial', 'STOPPED'];
+var HEALTH_RUN_LEDGER_ALSO_MAX_ = 6;
+var HEALTH_FINISH_OWED_TOOL_ = 'finishWhatIsOwed';
+var HEALTH_FINISH_OWED_STALL_HOURS_ = 26;   // a session ends itself at 24 h and records its end
+// The one-time repairs the row watches: the tool's function name, its Operator State item, what it repairs.
+var HEALTH_RUN_LEDGER_REPAIRS_ = [
+  { tool: 'repairDialInHandOvers', item: 104, what: 'a caller\'s number stored as the dial-in' },
+  { tool: 'rewritePerCallAgentNames', item: 72, what: 'stored per-call agent names' },
+  { tool: 'repairQcdViolationFlags', item: 73, what: 'QCD violation flags' },
+  { tool: 'rebuildDirectCallHeldDates', item: 90, what: 'the per-call direct list for the held dates' },
+];
+
+/**
+ * PURE. The newest row per tool from a Run Ledger grid (row 0 = headers;
+ * display values). Returns { byTool: { tool: {at, atMs, project, outcome,
+ * rows, notes} }, firstAt, count } or null when the layout is not recognised.
+ */
+function healthRunLedgerParse_(grid) {
+  if (!grid || !grid.length) return { byTool: {}, firstAt: '', count: 0 };
+  var head = grid[0].map(function (h) { return String(h || '').trim(); });
+  var c = { at: head.indexOf('Ran At'), project: head.indexOf('Project'), tool: head.indexOf('Tool'),
+            outcome: head.indexOf('Outcome'), rows: head.indexOf('Rows'), notes: head.indexOf('Notes') };
+  if (c.at < 0 || c.tool < 0 || c.outcome < 0) return null;
+  var byTool = {}, firstAt = '', count = 0;
+  for (var i = 1; i < grid.length; i++) {
+    var tool = String(grid[i][c.tool] || '').trim();
+    var at = String(grid[i][c.at] || '').trim();
+    var ms = Date.parse(at);
+    if (!tool || isNaN(ms)) continue;
+    count++;
+    if (!firstAt || at < firstAt) firstAt = at;
+    if (byTool[tool] && byTool[tool].atMs > ms) continue;
+    byTool[tool] = { at: at, atMs: ms, project: c.project < 0 ? '' : String(grid[i][c.project] || ''),
+                     outcome: String(grid[i][c.outcome] || '').trim(),
+                     rows: c.rows < 0 ? '' : String(grid[i][c.rows] || ''),
+                     notes: c.notes < 0 ? '' : String(grid[i][c.notes] || '') };
+  }
+  return { byTool: byTool, firstAt: firstAt, count: count };
+}
+
+/** PURE. 'YYYY-MM-DD HH:MM UTC' from the ledger's ISO stamp. */
+function healthRunLedgerWhen_(at) {
+  return String(at || '').slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
+/** PURE. RLG-1: the `run-ledger` row for a parsed ledger. */
+function healthRunLedgerVerdict_(parsed) {
+  var where = 'the "' + HEALTH_RUN_LEDGER_SHEET_ + '" tab in the CDR Report workbook (Operator State #107)';
+  var watched = HEALTH_RUN_LEDGER_REPAIRS_.map(function (r) { return '#' + r.item + ' ' + r.tool; }).join(', ');
+  if (!parsed) {
+    return { status: 'warn', value: 'layout not recognised',
+      hint: 'Expected Ran At / Tool / Outcome in row 1 of ' + where + '. Push cdr-import and cdr-report and deploy the dashboard from the same commit.' };
+  }
+  if (!parsed.count) {
+    return { status: 'muted', value: 'no run on record yet',
+      hint: 'cdr-import and cdr-report record each one-time repair\'s APPLY run in ' + where + ' from their next push. '
+        + 'A repair run before that push is not on record, so this row cannot say whether it was done. Watched: ' + watched + '.' };
+  }
+  var since = healthRunLedgerWhen_(parsed.firstAt);
+  var recorded = 0, bad = [], lines = [];
+  HEALTH_RUN_LEDGER_REPAIRS_.forEach(function (r) {
+    var row = parsed.byTool[r.tool];
+    if (!row) {
+      lines.push('#' + r.item + ' ' + r.tool + ' (' + r.what + '): no run on record since the ledger began ' + since + '.');
+      return;
+    }
+    recorded++;
+    var isBad = HEALTH_RUN_LEDGER_BAD_.indexOf(row.outcome) !== -1;
+    if (isBad) bad.push('#' + r.item);
+    lines.push('#' + r.item + ' ' + r.tool + ': ' + row.outcome + ' ' + healthRunLedgerWhen_(row.at)
+      + (row.notes ? ' — ' + row.notes : '') + (isBad ? ' RUN IT AGAIN (its item says how).' : ''));
+  });
+  var watchedNames = {};
+  HEALTH_RUN_LEDGER_REPAIRS_.forEach(function (r) { watchedNames[r.tool] = true; });
+  var also = Object.keys(parsed.byTool).filter(function (t) { return !watchedNames[t] && t !== HEALTH_FINISH_OWED_TOOL_; })
+    .sort(function (a, b) { return parsed.byTool[b].atMs - parsed.byTool[a].atMs; });
+  var alsoBad = also.filter(function (t) { return HEALTH_RUN_LEDGER_BAD_.indexOf(parsed.byTool[t].outcome) !== -1; });
+  var total = HEALTH_RUN_LEDGER_REPAIRS_.length;
+  var hint = lines.join(' ')
+    + (also.length ? ' Also on record: ' + also.slice(0, HEALTH_RUN_LEDGER_ALSO_MAX_).map(function (t) {
+        return t + ' ' + parsed.byTool[t].outcome + ' ' + healthRunLedgerWhen_(parsed.byTool[t].at);
+      }).join('; ') + (also.length > HEALTH_RUN_LEDGER_ALSO_MAX_ ? ' …' : '') + '.' : '')
+    + ' This row shows each repair\'s LAST apply run; whether it must be run again after a later push is in its item. '
+    + 'Every run is in ' + where + '.';
+  if (bad.length || alsoBad.length) {
+    return { status: 'warn',
+      value: (bad.length ? bad.join(', ') + ' did not finish' : alsoBad.join(', ') + ' did not finish')
+        + ' · ' + recorded + ' of ' + total + ' watched repairs on record',
+      hint: hint };
+  }
+  return { status: recorded === total ? 'ok' : 'muted',
+    value: recorded + ' of ' + total + ' watched repairs on record' + (also.length ? ' · ' + also.length + ' other tool(s)' : ''),
+    hint: hint };
+}
+
+/** PURE. RLG-2 (FO-262-23): the `finish-owed` row -- a "Finish what is owed" session in flight, done or stalled. */
+function healthFinishOwedVerdict_(parsed, nowMs) {
+  var how = 'CDR Import → CDR Tools → Finish what is owed… (Operator State #106)';
+  var row = parsed && parsed.byTool ? parsed.byTool[HEALTH_FINISH_OWED_TOOL_] : null;
+  if (!row) {
+    return { status: 'muted', value: 'no run on record',
+      hint: 'A run records its start and its end in the "' + HEALTH_RUN_LEDGER_SHEET_ + '" tab from the next cdr-import push. ' + how + '.' };
+  }
+  var when = healthRunLedgerWhen_(row.at);
+  var hours = Math.max(0, Math.round((nowMs - row.atMs) / 3600000));
+  if (row.outcome === 'started') {
+    if (hours > HEALTH_FINISH_OWED_STALL_HOURS_) {
+      return { status: 'warn', value: 'started ' + when + ' and no end on record (' + hours + ' h) — stalled',
+        hint: 'A run ends itself within 24 hours and records its end, so a start this old with none after it means its closing '
+          + 'run never happened: its trigger was removed, or the ledger could not be written. In the CDR Import workbook: '
+          + 'CDR Tools → Bulk Export → Stop finishing what is owed, then start it again. The History Status tab '
+          + '(#105) shows what is still owed either way.' };
+    }
+    return { status: 'ok', value: 'running — started ' + when + ' (' + hours + ' h ago)',
+      hint: 'It works through what History Status lists and emails when it ends. To end it now: CDR Tools → Bulk Export → '
+        + 'Stop finishing what is owed. ' + (row.notes ? row.notes + '.' : '') };
+  }
+  if (row.outcome === 'STOPPED') {
+    return { status: 'warn', value: 'stopped ' + when + ' and needs you',
+      hint: (row.notes || 'Its email has the reason') + '. Fix the cause, then ' + how + ' continues from where it stopped.' };
+  }
+  return { status: 'ok',
+    value: (row.outcome === 'stopped' ? 'stopped by request ' : 'last run finished ') + when,
+    hint: (row.notes ? row.notes + '. ' : '') + (row.rows ? row.rows + ' run(s). ' : '') + how + '.' };
+}
+
+/** RLG-1 / RLG-2: Health rows read from the Run Ledger tab (one bounded tail read for both). */
+function healthRunLedgerRows_(add) {
+  var repairs = 'One-time repairs: last runs';
+  var finish = 'Finish what is owed: last run';
+  try {
+    var ss = openSpreadsheet_();
+    var sh = ss ? ss.getSheetByName(HEALTH_RUN_LEDGER_SHEET_) : null;
+    var parsed = { byTool: {}, firstAt: '', count: 0 };
+    if (sh && sh.getLastRow() >= 2) {
+      var last = sh.getLastRow();
+      var width = Math.min(7, sh.getMaxColumns());
+      var start = Math.max(2, last - HEALTH_RUN_LEDGER_SCAN_ROWS_ + 1);
+      var grid = sh.getRange(1, 1, 1, width).getDisplayValues()
+        .concat(sh.getRange(start, 1, last - start + 1, width).getDisplayValues());
+      parsed = healthRunLedgerParse_(grid);
+    }
+    var v = healthRunLedgerVerdict_(parsed);
+    add('pipeline', 'run-ledger', repairs, v.status, v.value, v.hint);
+    var f = healthFinishOwedVerdict_(parsed, Date.now());
+    add('pipeline', 'finish-owed', finish, f.status, f.value, f.hint);
+  } catch (e) {
+    add('pipeline', 'run-ledger', repairs, 'warn', 'probe failed', String(e && e.message || e));
+  }
 }
 
 /**

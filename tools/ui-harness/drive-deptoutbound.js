@@ -195,6 +195,24 @@ async function openDept(page, meta) {
       tdcM.shown && tdcM.called >= 1 && new Set(tdcM.keys).size === tdcM.called, JSON.stringify(tdcM));
     record('manager (6c released): a stored "Inbound + outbound" preference shows the outbound columns and fetches them',
       !st.inShown && st.obShown && st.called > 0, JSON.stringify(st));
+    // MFC-4 (scan F9): the panel's button takes a manager to the Direct view of
+    // the agent table -- never the admin-only report modal.
+    {
+      const before = await page.evaluate(() => ({ label: (document.getElementById('tdc-open-report') || {}).textContent || '',
+        dir: document.body.getAttribute('data-dir') }));
+      await page.evaluate(() => document.getElementById('tdc-open-report').click());
+      await page.waitForTimeout(900);
+      const after = await page.evaluate(() => ({
+        modal: getComputedStyle(document.getElementById('direct-call-modal')).display !== 'none',
+        dir: document.body.getAttribute('data-dir'),
+        rows: document.querySelectorAll('#agents-dc-tbody tr[data-agent]').length,
+        dcShown: (function () { var t = document.getElementById('agents-dc-tbody'); return !!t && t.getBoundingClientRect().height > 0; })() }));
+      record('MFC-4: for a manager "Show in the agent table" opens the Direct view on this page, not the admin modal',
+        before.label === 'Show in the agent table' && before.dir !== 'direct' && !after.modal && after.dir === 'direct' && after.rows > 0 && after.dcShown,
+        JSON.stringify({ before: before, after: after }));
+      await page.click('#dept-dir-switch [data-dir-pick="both"]');
+      await page.waitForTimeout(600);
+    }
     // 6c released: the stored preference opened the outbound columns; the
     // Transfer % checks below read the INBOUND table, so pick it first.
     await page.click('#dept-dir-switch [data-dir-pick="in"]');
@@ -891,6 +909,8 @@ async function openDept(page, meta) {
       results: getComputedStyle(document.getElementById('direct-call-results')).display !== 'none',
       dept: (document.getElementById('direct-call-dept') || {}).value }));
     record('D3: "Open the Direct Calls report" opens the report on the same dept, run', modal.open && modal.results && modal.dept === 'CSR', JSON.stringify(modal));
+    const adminLabel = await page.evaluate(() => (document.getElementById('tdc-open-report') || {}).textContent || '');
+    record('MFC-4: an admin still gets the report modal, and the button says so', /^Open the Direct Calls report/.test(adminLabel), adminLabel);
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);
   }
 

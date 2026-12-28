@@ -42,8 +42,8 @@ fixed row count overran the JDBC cap). **There is NO sheet primary for this data
 is a fallback COPY of Neon, not a source. History: editor-run `backfillInboundCalls`
 (cdr-import) reaches at most the ~14-day `Call_Legs_*` retention window --
 beyond it a date's `Call_Legs_*` tab must first be recreated from the source
-CSV archive with `importBulkCSVsFromDrive` (editor-run: its CDR Tools menu
-item is commented out pending Drive permissions, Operator State #35), and
+CSV archive with `importBulkCSVsFromDrive` (editor-run, no menu item;
+Operator State #35 has its status), and
 with no such archive the pruned dates are unrecoverable.
 **Queue-name recognition is config-fed AND brand-prefix aware (F1/F1b) -- do
 NOT re-hardcode it.** `icIsQueueName_` decides what counts as a queue leg and
@@ -266,6 +266,31 @@ sheets with no raw number stored anywhere, shaped by the same
 `callerLookupShapeCall_`/`...Outbound_`. The day-level "Earlier outbound
 activity" has NO sheet primary and reports `historyAvailable:false`.
 
+**Every reply says how far it reaches (CLR-1), and the raw tabs answer for
+the days the records lack (CLR-2; owner report 2026-12-23).** The tab copies
+are made FROM Neon, so with Neon unavailable they freeze where it stopped --
+the fallback is a second copy of the same gap, not a second source. So:
+`meta.recordsThrough` gives each table's newest date and `meta.recordsBehind`
+the dates between that and the newest imported day (capped at the range asked
+for), on the live path (`clNeonCoverage_`, one metered statement per table)
+and the fallback alike; the client's `clCoverageNote_` prints them, warns
+whenever the list may be short, and names the newest entry "Last contact on
+record". Then, for each date in the range that has a raw `Call_Legs_<date>`
+tab (the CDR Import workbook, `CDR_IMPORT_SS_ID`) and NO per-call row for a
+direction, `callerLookupRawSection_` searches that tab for the number and
+returns `rawCalls`. Four rules: (1) a raw call carries a date, a time, a
+direction, answered-or-not, talk time and STAFF names -- never a number, a
+caller's name or a call id (a name beside an outside number is the caller's
+own and is never read); (2) a date is searched for a direction only when that
+table has no row at all for it, so a raw call cannot repeat a listed record --
+an unread coverage (null) is "unknown", never "lacks", and searches nothing;
+(3) a call is judged and labelled by its OWN date (its earliest leg's), not
+the tab it sits in; (4) it is a plain reading of the legs, NOT the capture's
+record -- direction from the earliest leg naming the number, answered only
+with talk time, no journey -- and the screen says so. A change to `IC_COL` or
+`icParseTs_` in cdr-import is a two-project edit here too (`CL_RAW_COL_`,
+`clRawStart_` / `clRawDate_`; parity-pinned by `caller-lookup.test.js`).
+
 > **The one place a number is shown (P11, Operator State #95).** The callback
 > worklist reads a caller's number back out of the day's `Call_Legs_<date>` tab
 > in the CDR Import workbook -- one call per request, admin-gated, logged
@@ -418,7 +443,7 @@ INV-06 sync obligation; text `HH:MM:SS` in raw PST so it compares to
 **Out-of-window calls are RESEARCH data, never a dept metric (owner
 ruling)** -- report them separately, never in a dept total. Scoped surfaces:
 `compareInboundVsQcdAbandons_`, the whole `computeInboundReport_` payload
-(`inbound:v18`), and `getInboundInsurerDaily` (so the drill reconciles with
+(`inbound:v19`), and `getInboundInsurerDaily` (so the drill reconciles with
 the byInsurer row it hangs off). Two deliberate NON-scopings: `coverageStart`
 (answers "when did capture begin", not a dept metric) and **the abandon
 HEATMAP, already bounded by its own 8 AM-5 PM CST band -- the INV-18
@@ -505,7 +530,7 @@ and the SQL was run against Postgres 16 on a fixture (both shapes) before it
 shipped.
 
 **"Transfers not answered" is a SEPARATE tile, counted QCD's way (S2C-6,
-owner ruling 2026-09-28, `inbound:v18`).** CSRs are told to drop a transfer
+owner ruling 2026-09-28; the key is `inbound:v19` today).** CSRs are told to drop a transfer
 attempt after ~2 minutes on hold when the target never answers, and QCD counts
 that dropped attempt as an abandon for the TARGET queue. "Abandoned on hold"
 above deliberately does not (it counts callers who hung up), so the attempts
@@ -546,6 +571,34 @@ fixture (unlinked, exactly-60 s, synthetic-event and out-of-window cases).
 > real dial -- a redial, two employees calling the same insurer, a crossing
 > call -- and stays counted.
 
+> **A call an employee places and hands to a colleague (CNH-3, Operator
+> State #104).** 8x8 writes the hand-over leg with the DIALED party as an
+> Incoming caller (and that party's own number in col Q -- DID-5). Three
+> engines met that one shape and disagreed: the outbound capture dropped the
+> whole call at its no-Incoming gate, the Direct build filed the placer's dial
+> as "own talk on an inbound call" (and lost it), and the inbound capture
+> recorded an answered inbound call nobody placed. ONE rule now names the
+> shape -- `inboundCalls.js::icPlacedHandOverCutoff_` / `icPlacedHandOverRoots_`:
+> the group BEGINS with an Outgoing leg to an outside number (recording legs
+> aside), every caller-Incoming leg starts after a dial to its own caller's
+> number, and no other call names the group in Transfer To Call ID. The
+> outbound capture keeps the placer's dial (only the legs before the
+> hand-over count toward connected / talk / attempts) and the Direct build
+> credits it as their outbound call; the colleague's inbound direct call is
+> unchanged (`via = colleague`). **The inbound capture keeps the call and MARKS
+> it (CNH-7, owner ruling 2026-12-22)** -- `icMarkPlacedHandOvers_`, applied
+> after every other pass: `is_internal` = TRUE (so every inbound metric query,
+> which already excludes internal rows, leaves it out), `origin_agent` /
+> `origin_dept` = the PLACER, and `related_call_id` = its OWN id with
+> `related_call_kind` = `outbound`. That self-link is how a reader tells a
+> hand-over from an internal REQUEST (`Util.gs::isPlacedHandOverRow_`); nothing
+> else on the record moves. So such a call is in `inbound_calls` AND
+> `outbound_calls` under one call id BY DESIGN -- a reader that joins the two by
+> id must not assume they are disjoint. A view that shows the row says "handed
+> over by <placer>", never "internal request". Not retroactive (build-ledger
+> rules v2 outbound side, v3 inbound side). Pinned on one fixture through all
+> three engines by `outbound-handover.test.js`.
+
 **Outbound-call capture is Neon-only and rides the daily import (Option
 B -- the per-call outbound twin of the inbound capture).**
 `cdr-import/outboundCalls.js::writeOutboundCallsToNeon` runs right after
@@ -555,10 +608,13 @@ call and upserting to Neon `outbound_calls` (`ON CONFLICT (call_date,
 call_id) DO UPDATE`; authoritative per-date replace + the P-1
 `expectedDateIso` stray-record guard, since -- like inbound_calls --
 there is NO sheet primary). A leg group is outbound when it has NO
-Incoming leg (an answered inbound queue call carries the agent's own
-'Outgoing' talk leg, so direction alone would misfile it) AND at least
-one Direction='Outgoing' leg to an external (>=10-digit) number AND no
-other call names it in Transfer To Call ID (OBX-1, the note above).
+caller-Incoming leg (`icIsCallerIncoming_`, NX-2: 8x8's CallRecording leg
+is not one; an answered inbound queue call carries the agent's own
+'Outgoing' talk leg, so direction alone would misfile it) -- OR is a call
+an employee placed and then handed to a colleague (CNH-3, below) -- AND
+has at least one Direction='Outgoing' leg to an external (>=10-digit)
+number AND no other call names it in Transfer To Call ID (OBX-1, the note
+above).
 Captures: `callee_hash` (HMAC of the canonical `+<digits>` form via
 `cdrHashPhone_` -- the SAME hash space as `inbound_calls.caller_hash` /
 `call_history_phones` / `insurance_numbers`), the dialing agent (name +
@@ -626,7 +682,7 @@ Historical sheet: its duration is leg duration and its "answered" is >= 20 s,
 so talk time and connects need the per-call table whatever Batch C's probe
 (Operator State #74) says. Pinned in `outbound-fallback.test.js`.
 
-**Batch E puts the same figures in two more places, both admin-only until 6c.**
+**Batch E puts the same figures in two more places, both open to managers since 6c (2026-12-02).**
 The **Outbound summary** under My Department's outbound table (UX-1 moved it
 out of Insights) calls `getDeptOutboundSummary` for the page's window and its
 INV-28 prior window, so it adds no SQL of its own. The **Overview
@@ -657,8 +713,8 @@ period's INV-28 prior (`ovOutboundPriorWindows_`), plus `coverageStart` and
 `through`. The rate is answered ÷ (answered + missed while free), the Direct
 Calls report's rule; busy rings are shown, not rated. A prior is kept only
 when its window starts on or after capture. Metered as `overviewDirect`, no
-sheet fallback, `companyOverview:v32`. It is ADMIN-ONLY like the Direct Calls
-report, with no release switch: `personalizeOverview_` strips `dept.direct`,
+sheet fallback, `companyOverview:v32`. It is ADMIN-ONLY, with no
+release switch -- unlike the Direct Calls report, released 2026-12-14 (#98): `personalizeOverview_` strips `dept.direct`,
 `directCoverageStart`, `directThrough` and `directPriorWindows` for every
 non-admin, whatever `OUTBOUND_VETTING_GATE_` says. Exception days (#81) are not
 applied, matching the outbound line and the Direct Calls report. Pinned in
@@ -680,9 +736,9 @@ second time for the summary's own `meta.priorFrom/priorTo`.
 Since G3 (owner 2026-10-08) it has no modal: `getOutboundReport` feeds the My
 Department Callbacks section (under the outbound table since UX-1) and the Overview's Callbacks by department,
 the per-agent half rides `getDeptOutboundSummary`, and the legacy route
-`#/report/outbound` lands on the Callbacks fold. TEMPORARILY admin-only while
-vetted (the Inbound/Direct resolver model -- latent per-dept manager path,
-release = the gate + un-hiding the My Department surfaces, Operator State #63). Two CONTRACT rules, both test-enforced
+`#/report/outbound` lands on the Callbacks fold. RELEASED to managers for
+their own department(s) 2026-12-02 (`OUTBOUND_VETTING_GATE_` false, Operator
+State #63; refused while paused, #99); `callbackByDept` stays admin-only. Two CONTRACT rules, both test-enforced
 (`tests/unit/outbound-report.test.js`): (1) the raw abandon count is exactly
 the Inbound report's Abandoned population for the same scope --
 it reuses `inboundDeptPredicate_` + `inboundWindowClause_` + the
@@ -690,10 +746,9 @@ is_internal exclusion verbatim (`outboundAbandonWhere_`), so the two
 reports can never disagree on what an abandon is. In a DEPARTMENT view that
 count is `callback.abandonedTotal`; in the COMPANY view `abandonedTotal`
 leaves out the CBX-1 excluded departments' callers, and the whole population
-is `callback.abandonedTotalAll` (GCA-1). Two things the equality does NOT
-cover, which `runOutboundVettingCheck` accounts for: the callback figures
-still count exception days (#81) while the Inbound report's totals leave
-them out, so the check computes the Inbound side with them included; (2) agents attribute by
+is `callback.abandonedTotalAll` (GCA-1). Exception days (#81) are left out of
+both (EXC-2, EXC-3), so `runOutboundVettingCheck` compares each side exactly as
+its report serves it (SIG-3); (2) agents attribute by
 ROSTER dept (exact INV-04 match via `buildDeptsByAgent_`), NEVER the raw
 CDR org label in `outbound_calls.department` -- the SQL never reads that
 column. **Since CE-1 (owner 2026-10-09) the callback figures count contact
@@ -991,7 +1046,7 @@ in the response.
 > attSec}` (`directCallObExt_`) and render as a small "+N to outside numbers"
 > line -- the Outbound view owns them. Storage is unchanged (both halves are
 > still captured), the missed-while-busy rule still counts every call, and the
-> direct-LINE figures (Overview, Insights) are inbound-only. `directCall:v9`.
+> direct-LINE figures (Overview, Insights) are inbound-only. `directCall:v10`.
 
 > **An extension AND the name on the leg (DCA-1, Operator State #83).**
 > Former employees stay on `DO NOT EDIT!` with their old extension, and 8x8
@@ -1026,7 +1081,8 @@ in the response.
 > the list and the day's counts share every rule above. The bulk path's
 > `skipNeon` writes no list. The dashboard reads it in `agentDayFetchCapture_`
 > (its own best-effort read; never the hash) and `agentDayDirect_` serves it
-> to admins as the agent panel's Direct tab, falling back -- before the
+> as the agent panel's Direct tab (admins, and managers for their own
+> department since #98), falling back -- before the
 > capture's first date -- to the outside callers in `inbound_calls` (no entry
 > queue, `first_agent` = the agent). **A second reader (P10):** Transfer
 > retries (`trFetchDirectFor_`) reads the inbound internal rows of the people
@@ -1083,7 +1139,7 @@ date's sheet rows as contiguous blocks rather than one `deleteRow` per row
 `direct-call-metrics.test.js` the block delete). Dashboard read
 surface: `DirectCallReport.gs::getDirectCallReport({from,to,department?})`
 (ONE json_build_object round-trip; answer rate EXCLUDES the busy
-carve-out; cached `directCall:v9` (D1: coverage-aware); R11-M `kpisPrior`/`deptsPrior` feed
+carve-out; cached `directCall:v10` (D1: coverage-aware); R11-M `kpisPrior`/`deptsPrior` feed
 the client delta chips). **D1 (2026-10-21): the report covers only days that
 exist** -- a coverage read first (`max(call_date)` + the dates with rows), the
 window CLAMPED to the last date with data (`meta.to`, the asked end in
@@ -1114,10 +1170,10 @@ is re-imported (Operator State #56), so a window spanning the deploy mixes the
 two -- which is what **D0** (`diagnoseDirectCallCounting`, Operator State #80)
 sizes: an opt-in diagnose pass inside `computeDirectCallMetrics` (never a
 copied rule set) counting, per day, what D2 counts differently. **D3:** the same endpoint feeds My Department's Team Direct
-Calls card (client-ui-conventions). **Admin-only until released** behind
-`DIRECT_VETTING_GATE_` (DRL-1, owner 2026-12-10): the report's resolver and
-the agent panel's per-call list both read it; vet with `runDirectVettingCheck`
-and release in ONE commit with the My Department surfaces -- the runbook and
+Calls card (client-ui-conventions). **RELEASED to managers for
+their own department 2026-12-14** by `DIRECT_VETTING_GATE_` (DRL-1): the
+report's resolver and the agent panel's per-call list both read it, and it
+moves in ONE commit with the My Department surfaces -- the runbook and
 the release scope (the Overview tile row is not in it) are Operator State #98. **Neon-down degrades to the SHEET
 (DC-1)** -- `Direct Call History` is the PRIMARY (Neon is the mirror), so
 `directCallSheetFallback_` re-derives the SAME payload from it via the
@@ -1197,7 +1253,15 @@ header lying, and it makes the figures the SAME ones My Department shows --
 including under `QUEUE_SPLIT_SCOPE=dept`, since F29 narrows the DAL rows to the
 row's dept the way `computeSummary_` does (the client sends the row's
 `data-dept`; the server honours it only for one of the agent's roster homes the
-viewer owns). F33: the DQE read asks for that one agent (and the strip skips
+viewer owns). QSV-1 closes the one case where they differed: the header is a
+ONE-day read, and a day on which the department's own queue was silent used
+to fall open to the agent's all-queue figures there while the longer My
+Department window narrowed it to zero (the quiet-window rule lives in
+`applyQueueSplitToRows_`). QSV-4: that same department -- `agentDayViewDept_`,
+decided once -- is also the one the exception-day mark, the "their own queue"
+cue, the usage row and `meta.department` use; before, those kept the agent's
+first roster home, so a crossover agent opened from their second department
+was narrowed to one and labelled as the other. F33: the DQE read asks for that one agent (and the strip skips
 missed detail), except while narrowing is on, which needs the roster's rows.
 `agentDayReconcile_` states the gap rather than reconciling it away, and never
 claims `exact` on a degraded day even when the numbers coincide.
@@ -1243,7 +1307,8 @@ leg like `A.P.` can never print); the INSURER the number belongs to (a join to
 `insurance_numbers`, run for managers and admins -- RC-7, owner ruling
 2026-11-25: the Missed section already showed the label to every manager of the
 dept, so the day view no longer keeps a stricter gate; the Inbound report keeps
-its own vetting gate, and the day view's direct-call list stays admin-only); or
+its own vetting gate. The day view's direct-call list follows the Direct Calls
+release: managers get it since 2026-12-14, #98); or
 "outside" plus the company line it came in on (`DIAL_IN_LABELS`). An outbound
 row with no outside number and no colleague is `unknown`, never "internal" (a
 row whose number failed to hash looks the same). The CALLBACK cue is the

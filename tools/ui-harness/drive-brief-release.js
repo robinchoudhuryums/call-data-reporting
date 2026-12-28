@@ -86,8 +86,8 @@ const briefState = (page) => page.evaluate(() => {
       JSON.stringify({ shown: s.shown, placed: s.placed, keys: s.keys, top: s.top.slice(0, 80) }));
     record('manager: the headline banner the brief replaces is hidden', s.hasBriefClass && !s.headline,
       JSON.stringify({ cls: s.hasBriefClass, headline: s.headline }));
-    record('manager: the "Default target" chip (if shown) points at an admin, not at an admin screen',
-      s.chipTitle === null || (/An admin can set one/.test(s.chipTitle) && !/Alerts/.test(s.chipTitle)), String(s.chipTitle));
+    record('manager: the "Default target" chip shows (this dept has no target of its own) and points at an admin, not at an admin screen',
+      !!s.chipTitle && /An admin can set one/.test(s.chipTitle) && !/Alerts/.test(s.chipTitle), String(s.chipTitle));
     // RG-1 (owner 2026-12-14): the Insights region's own header is gone while
     // the brief shows; its compare line sits on the brief's tools line, and
     // there is no comparison control at all (CA-2) or the old popover (CA-1).
@@ -149,8 +149,9 @@ const briefState = (page) => page.evaluate(() => {
     record('admin: View-as keeps the released brief (the preview matches what a manager now sees), headline still hidden',
       before.shown && va.viewAs === 'manager' && va.shown && va.rows >= 2 && !va.headline,
       JSON.stringify({ before: before.shown, viewAs: va.viewAs, shown: va.shown, rows: va.rows, headline: va.headline }));
-    record('admin: in View-as the "Default target" chip (if shown) uses the manager wording',
-      va.chipTitle === null || /An admin can set one/.test(va.chipTitle), String(va.chipTitle));
+    record('admin: the "Default target" chip names the Alerts setting, and in View-as uses the manager wording',
+      !!before.chipTitle && /Set one in Alerts/.test(before.chipTitle) && !!va.chipTitle && /An admin can set one/.test(va.chipTitle),
+      'admin: ' + before.chipTitle + ' | view-as: ' + va.chipTitle);
     await page.selectOption('#view-as-select', '');
     await page.waitForTimeout(2500);
     await page.evaluate(() => { document.querySelector('#admin-menu-btn').click(); document.querySelector('#system-health-btn').click(); });
@@ -177,6 +178,61 @@ const briefState = (page) => page.evaluate(() => {
     record('admin: unticking and Save withdraws it (one save call with enabled:false; the note says admin-only)',
       JSON.stringify(h2.call || null).indexOf('"enabled":false') !== -1 && /admin-only/.test(h2.status) && /admin-only/.test(h2.state),
       JSON.stringify(h2));
+
+    // MFC-8 (scan F42): the admin's own session follows the save -- a View-as
+    // opened next shows what a manager will now get, with no reload.
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    await page.selectOption('#view-as-select', opts.indexOf('CSR') !== -1 ? 'CSR' : opts[0]);
+    await page.waitForTimeout(3500);
+    const vaOff = await briefState(page);
+    record('MFC-8: after the withdrawal is saved, View-as in the same session shows no brief (the headline is back)',
+      vaOff.viewAs === 'manager' && !vaOff.shown && vaOff.headline && !vaOff.hasBriefClass, JSON.stringify(vaOff));
+    await page.selectOption('#view-as-select', '');
+    await page.waitForTimeout(3500);
+
+    // MFC-7 (scan F43): a region folded while the brief shows keeps its toggle.
+    const fold = await page.evaluate(() => {
+      const reg = document.getElementById('dept-insights-region');
+      const sum = reg.querySelector(':scope > .ins-region-summary');
+      const vis = () => getComputedStyle(sum).display !== 'none' && sum.getBoundingClientRect().height > 0;
+      const out = { brief: getComputedStyle(document.getElementById('ins-brief')).display !== 'none',
+        briefMode: reg.classList.contains('ins-region--brief'), openHidden: reg.open && !vis() };
+      reg.open = false;
+      out.foldedShown = vis();
+      sum.click();
+      out.reopened = reg.open;
+      return out;
+    });
+    await page.waitForTimeout(600);
+    record('MFC-7: with the brief showing, a folded Insights region shows its toggle and opens from it',
+      fold.brief && fold.briefMode && fold.openHidden && fold.foldedShown && fold.reopened, JSON.stringify(fold));
+
+    // MFC-5 (scan F10) + MFC-2 (scan F7): a run that fails with nothing saved
+    // for that window takes the brief off the page, and the form that shows
+    // in its place has no "Compare against" control.
+    await page.evaluate(() => { window.__HARNESS__.failOnce = { getInsightsReport: 5 }; });
+    await page.fill('#from-date', meta.ytdStart);
+    await page.click('#refresh-btn');
+    await page.waitForTimeout(4500);
+    const failed = await page.evaluate(() => {
+      const brief = document.getElementById('ins-brief');
+      const form = document.getElementById('insights-form');
+      const cmp = document.getElementById('ins-compare-mode');
+      const err = document.querySelector('#insights-form .status-error, #ins-form-error');
+      const shown = (e) => !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0;
+      window.__HARNESS__.failOnce = {};
+      return { brief: shown(brief), briefRows: brief ? brief.querySelectorAll('.ins-brief-row').length : -1,
+        briefMode: document.getElementById('dept-insights-region').classList.contains('ins-region--brief'),
+        form: shown(form), error: err ? err.textContent.trim().slice(0, 80) : null,
+        compare: shown(cmp), compareRow: cmp ? getComputedStyle(cmp.closest('.ir-row')).display : null,
+        compareValue: cmp ? cmp.value : null };
+    });
+    record('MFC-5: a failed Insights run leaves no brief on the page (the form and its error show instead)',
+      !failed.brief && failed.briefRows === 0 && !failed.briefMode && failed.form && /injected failure/.test(failed.error || ''),
+      JSON.stringify(failed));
+    record('MFC-2: the fallback form does not draw the hidden "Compare against" row',
+      failed.form && !failed.compare && failed.compareRow === 'none' && failed.compareValue === 'prevPeriod', JSON.stringify(failed));
     await page.close();
   }
 

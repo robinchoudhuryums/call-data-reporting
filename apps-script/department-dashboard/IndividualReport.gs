@@ -214,7 +214,7 @@ function getIndividualReport(req) {
   // unsuffixed, an undocumented gap).
   const dqeReadSrc = (typeof getDqeReadSource_ === 'function') ? getDqeReadSource_() : 'sheet';
   // Adoption round: + the queue-split scope (S2-0 cross-mode cache rule).
-  const qsScopeKey = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  const qsScopeKey = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   const cacheKey = INDIVIDUAL_CACHE_KEY_PREFIX + ':'
                  + dept + ':' + from + ':' + to + ':' + agentsKey + ':' + priorKey
                  + ':' + dqeReadSrc + ':' + qsScopeKey + ':' + reportFreshnessTag_()
@@ -384,7 +384,16 @@ function computeIndividualReport_(dept, from, to, selectedAgents, roster,
   // surface SHOWS, not the whole fetch -- the fetch reaches back to the
   // 12-month trend start, whose old queue names otherwise "matched" and
   // narrowed a renamed queue's current window to zero (NUM-4's rule).
-  const qsInfo = applyQueueSplitToRows_(srcRows, dept, { assessAgents: roster.names, verdictFromIso: from });
+  // QSV-2 (cycle 262, scan F8): each window this report shows takes its OWN
+  // verdict -- the selected window, the prior window, and (rows in neither)
+  // each trend month -- so a raw queue name that changed inside the 12 months
+  // no longer narrows every earlier month to zero. The fetch holds every
+  // roster row of fetchFrom..fetchTo (evidenceSpan, QSV-1).
+  const qsWindows = [{ from: from, to: to }];
+  if (hasPrior) qsWindows.push({ from: priorFrom, to: priorTo });
+  const qsInfo = applyQueueSplitToRows_(srcRows, dept, {
+    assessAgents: roster.names, verdictWindows: qsWindows,
+    evidenceSpan: { from: fetchFrom, to: fetchTo } });
 
   // Aggregators.
   // aggregatedStats[agent][monthKey] = { rung, missed, answered, ttt, attTotal }
@@ -803,6 +812,9 @@ function computeIndividualReport_(dept, from, to, selectedAgents, roster,
       department: dept,
       from: from, to: to,
       exceptionDays: exceptionDaysMeta_(excInfo, from, to).length ? exceptionDaysMeta_(excInfo, from, to) : undefined,   // #81
+      // QSV-5: { prior, months } when the narrowed selected window sits beside
+      // an all-queue prior window or trend months; absent otherwise.
+      queueSplitAllQueue: qsMixedBasis_(qsInfo) || undefined,
       priorFrom: hasPrior ? priorFrom : null,
       priorTo:   hasPrior ? priorTo   : null,
       // F-32 follow-up (v11): a CUSTOM prior window can overlap the
@@ -1247,6 +1259,15 @@ function irLooksLikePng_(bytes) {
  * (the sheet is small and this runs on an explicit user action); returns ''
  * when the agent has no row. Independent of AGENT_ROLE_ENABLED: a row is a
  * recorded address whether or not the agent app is switched on.
+ *
+ * EGC-4 (cycle 262, scan F12): an agent on two rosters has ONE row, under one
+ * of them. Looked up by (dept, agent) only, the other department's manager was
+ * told no address was on file and asked to type one the server already held --
+ * and a typed one was then accepted in its place. The department's own row
+ * still wins; otherwise the row under another department is used, when the
+ * agent IS on this department's roster (names are the identity here, INV-04 --
+ * a floater's address is not handed to a team they are not on) and every such
+ * row agrees on one address. Two different addresses are not guessed between.
  */
 function irRegisteredAgentEmail_(dept, agentName) {
   try {
@@ -1255,14 +1276,17 @@ function irRegisteredAgentEmail_(dept, agentName) {
     const width = Math.min(Math.max(sheet.getLastColumn(), 2), ACCESS_CONTROL_HEADERS.length);
     if (width < 5) return '';   // pre-migration sheet has no Agent Name column
     const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
+    const elsewhere = [];
     for (let i = 0; i < rows.length; i++) {
       const role = String(rows[i][3] || '').toLowerCase().trim();
       if (role !== 'agent') continue;
       if (String(rows[i][4] || '').trim() !== agentName) continue;
-      if (String(rows[i][1] || '').trim() !== dept) continue;
       const addr = String(rows[i][0] || '').toLowerCase().trim();
-      if (addr) return addr;
+      if (!addr) continue;
+      if (String(rows[i][1] || '').trim() === dept) return addr;
+      if (elsewhere.indexOf(addr) === -1) elsewhere.push(addr);
     }
+    if (elsewhere.length === 1 && (getRosterForDepartment_(dept).names || []).indexOf(agentName) !== -1) return elsewhere[0];
   } catch (e) {
     // A-5: a registered address WINS over a typed one, so a read that fails
     // must not read as "no address on file" -- that would let a typed

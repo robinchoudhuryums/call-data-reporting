@@ -75,7 +75,8 @@ function healthBase(opts) {
   const sheets = {};
   ['Access Control', 'Alert Config', 'Alert Log', 'Pipeline Health', 'Digest Config',
    'Agent Alias Overrides', 'Orphan Fix Log', 'Dept Config', 'Report Usage',
-   'Queue Report Subscribers', 'Company Holidays', 'Dashboard Standards']
+   'Queue Report Subscribers', 'Company Holidays', 'Dashboard Standards',
+   'Exception Days', 'Partial Days', 'Callback Number Log']   // SIG-9
     .forEach(function (n) { if ((opts.missingSheets || []).indexOf(n) === -1) sheets[n] = [['h']]; });
   if (sheets['Dashboard Standards']) {
     sheets['Dashboard Standards'] = [['Department', 'Answer Target', 'Amber Band', 'Team Avg Excludes', 'Published At', 'Published By'],
@@ -109,7 +110,7 @@ function healthBase(opts) {
   hh.ctx.computeQcdMirrorHealth_ = function () {
     return { configured: true, status: 'ok', sheetMax: '2026-09-23', neonMax: '2026-09-23', gapDays: 0 };
   };
-  ['readPipelineHealth_', 'ncSurvivingCallLegsDates_', 'ncRetentionRisk_', 'neonStorageByTable_',
+  ['readPipelineHealth_', 'ncCallLegsHorizon_', 'ncRetentionRisk_', 'neonStorageByTable_',
    'neonStorageVerdict_', 'escSchemaRead_', 'escSchemaVerdict_', 'readNeonEgress_', 'readTriggerInstallers_',
    'getDashboardNeonConn_', 'BUILD_STAMP_'].forEach(function (k) { delete hh.ctx[k]; });
 }
@@ -171,7 +172,7 @@ function richHealth(opts) {
       { timestamp: '2026-09-22 06:00', step: 'processIntegratedHistory:QCD', status: 'success', notes: '' },
     ];
   };
-  hh.ctx.ncSurvivingCallLegsDates_ = function () { return ['2026-09-11', '2026-09-18', '2026-09-23']; };
+  hh.ctx.ncCallLegsHorizon_ = function () { return { state: 'ok', dates: ['2026-09-11', '2026-09-18', '2026-09-23'], error: '' }; };
   hh.ctx.getDashboardNeonConn_ = function () { return { close: function () {} }; };
   hh.ctx.ncRetentionRisk_ = function () {
     return { tables: [
@@ -193,7 +194,7 @@ function richHealth(opts) {
 function throwingHealth() {
   richHealth();
   const boom = function () { throw new Error('boom'); };
-  ['computeOverviewPipelineFreshness_', 'readPipelineHealth_', 'ncSurvivingCallLegsDates_', 'readNeonEgress_',
+  ['computeOverviewPipelineFreshness_', 'readPipelineHealth_', 'ncCallLegsHorizon_', 'readNeonEgress_',
    'getDqeReadSource_', 'getQcdReadSource_', 'getConfigSource_', 'computeNeonReadHealth_',
    'computeNeonMirrorHealth_', 'computeQcdMirrorHealth_', 'ncRetentionRisk_', 'neonStorageVerdict_',
    'escSchemaVerdict_', 'computeReportUsageSummary_', 'dashboardStandardsStatus_', 'appEmailBccConfig_',
@@ -228,7 +229,7 @@ test('CH-4 snapshot: getSystemHealth, all-clear pipeline + no Neon + empty usage
       return [{ timestamp: '2026-09-24 06:00', step: 'buildDQE', status: 'success', notes: '' },
               { timestamp: '2026-09-24 05:00', step: 'historicalSort:DQE Historical Data', status: 'success', notes: 'ok -- in order' }];
     };
-    hh.ctx.ncSurvivingCallLegsDates_ = function () { return []; };
+    hh.ctx.ncCallLegsHorizon_ = function () { return { state: 'ok', dates: [], error: '' }; };
   });
 });
 

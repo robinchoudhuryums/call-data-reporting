@@ -20,7 +20,7 @@
  *                 engine's own rules (obCallbackEpisodes_, CE-1): a dial by
  *                 the caller's own team, or the caller getting through,
  *                 closes an episode. Reads Neon `inbound_calls` /
- *                 `outbound_calls` (the 6c-vetted data, admin-only today); an
+ *                 `outbound_calls` (this reason is an admin trial); an
  *                 unreachable Neon or a day not loaded yet is a `skipped`
  *                 row saying so, never a false "nobody called back".
  *

@@ -797,7 +797,7 @@
           } else if (resp.reason === 'fallback-gap') {
             // Sheet-fallback only: the copy's coverage stops before this
             // date. Neon may well have the call -- we just can't reach it.
-            cjMsg = 'Neon is unreachable, and the sheet fallback copy only covers through '
+            cjMsg = neonWhy_(resp) + ', and the sheet fallback copy only covers through '
               + (resp.fallbackThrough ? escapeHtml(isoDateShort_(resp.fallbackThrough)) : 'an earlier date')
               + ' — this call may exist but can’t be shown until Neon is back.';
           } else if (resp.reason === 'not-captured') {
@@ -820,7 +820,7 @@
                 + escapeHtml(String(resp.ageDays || '')) + ' days old. The summary above is what remains.</div>'
               : '')
           + (resp.fallbackSource
-              ? '<div class="ds-note">Served from the sheet fallback copy — Neon is unreachable'
+              ? '<div class="ds-note">Served from the sheet fallback copy — ' + neonWhy_(resp)
                 + (resp.fallbackThrough ? ' · coverage through ' + escapeHtml(isoDateShort_(resp.fallbackThrough)) : '')
                 + (resp.call && !resp.call.journey ? ' · full timeline not retained for this date (summary shown)' : '')
                 + '</div>'
@@ -870,7 +870,14 @@
     // call -- surface it as a drillable context line so the FULL story
     // (customer call -> internal consult/transfer attempt) is one click.
     var related = '';
-    if (c.relatedCallId && c.callDate) {
+    if (c.handOver && c.relatedCallId && c.callDate) {
+      // CNH-7: this call began as a colleague's OUTBOUND call; the link is to
+      // that same call's outbound record.
+      related = '<div class="cj-related">↩ This call began as an outbound call — '
+        + '<button type="button" class="cj-related-btn" data-cj-related="'
+        + escapeHtml(c.relatedCallId) + '" data-cj-date="' + escapeHtml(c.callDate) + '"'
+        + ' data-cj-kind="outbound">view the outbound call’s path</button></div>';
+    } else if (c.relatedCallId && c.callDate) {
       // Step 4: the linked call may be the requester's OUTBOUND call (they had
       // a customer on the line and dialed this queue for help) rather than an
       // inbound one. The wording has to match, or the drill reads as a
@@ -889,7 +896,14 @@
     // useless. With it the manager learns this abandon was a colleague asking
     // for assistance, NOT a lost customer, and who to follow up with.
     var origin = '';
-    if (c.isInternal && c.originAgent) {
+    if (c.handOver) {
+      // CNH-7: not a call the customer placed, and not an internal request.
+      origin = '<div class="cj-origin">Placed by <strong>'
+        + escapeHtml(c.originAgent || 'a colleague') + '</strong>'
+        + (c.originDept ? ' · ' + escapeHtml(c.originDept) : '')
+        + ', then handed over — not a call the customer placed, so it is left out of the inbound figures'
+        + '</div>';
+    } else if (c.isInternal && c.originAgent) {
       origin = '<div class="cj-origin">Internal request from <strong>'
         + escapeHtml(c.originAgent) + '</strong>'
         + (c.originDept ? ' · ' + escapeHtml(c.originDept) : '')
@@ -897,7 +911,8 @@
     }
     var head = '<div class="cj-head">'
       + (c.callStart ? escapeHtml(clCstTime_(c.callStart)) + ' · ' : '')
-      + (c.isInternal ? '<span class="cj-internal-tag">internal call</span> · ' : '')
+      + (c.handOver ? '<span class="cj-internal-tag">handed over</span> · '
+          : (c.isInternal ? '<span class="cj-internal-tag">internal call</span> · ' : ''))
       + escapeHtml(c.callDate || '')
       + (c.disposition ? ' · <strong>' + escapeHtml(c.disposition) + '</strong>' : '')
       // HOH-1: an answered call whose caller then hung up while held.
@@ -1985,6 +2000,16 @@
     if (csvBtn) csvBtn.style.display = state.rows.length ? '' : 'none';
     state.meta = (data && data.meta) || null;
     excRenderNote_($('dept-exc-note'), (state.meta && state.meta.exceptionDays) || null, true);   // #81
+    // QSV-5: the prior-period chips compare narrowed figures with an all-queue
+    // earlier period (a renamed queue): say so, and for which department.
+    (function () {
+      var m = state.meta || {};
+      var mixed = !!m.queueSplitPriorFellOpen && m.priorFrom && m.priorTo;
+      qsBasisNoteRender_($('dept-qs-note'), mixed ? qsBasisNoteText_({
+        depts: (m.queueSplitPriorFellOpenDepts && m.queueSplitPriorFellOpenDepts.length)
+          ? m.queueSplitPriorFellOpenDepts : [m.department],
+        prior: { from: m.priorFrom, to: m.priorTo }, months: [], admin: isAdminView_() }) : '');
+    })();
     // Sub-queue Phase 1: per-dept subtotals for the combined view. Absent on a
     // single-dept payload, which is what keeps the flat render path unchanged.
     state.deptGroups = (data && data.deptGroups) || null;
@@ -4563,7 +4588,7 @@
       + apInboundTableHtml_(inbound)
       + (showOb ? '<div class="dqv-ad-h">Outbound calls <span class="ap-tab-n">' + fmtNumber(outbound.length) + '</span></div>'
           + apOutboundTableHtml_(outbound, meta.date) : '')
-      // AC-6: direct calls (admins only -- the server sends no source otherwise).
+      // AC-6: direct calls (the server sends no source to a viewer who may not read them).
       + (meta.directSource ? '<div class="dqv-ad-h">Direct calls <span class="ap-tab-n">' + fmtNumber(apDirectListRows_((data && data.direct) || []).length) + '</span></div>'
           + apDirectTableHtml_((data && data.direct) || [], meta) : '');
   }
@@ -5203,10 +5228,9 @@
   // exports cannot be disturbed; the Team Outbound side panel joins it.
   //
   // Rules that bite:
-  //   - PERMISSION = the switch's own visibility. It carries data-admin-only
-  //     and is released with the Outbound report (6c); view-as-manager hides
-  //     [data-admin-only], so a preview falls back to Inbound by itself. Never
-  //     add a role check here -- one source of truth.
+  //   - PERMISSION = the switch's own visibility, released with the Outbound
+  //     report (6c, 2026-12-02): managers and View-as see it. Never add a role
+  //     check here -- one source of truth.
   //   - Outbound figures come from getDeptOutboundSummary, the Outbound
   //     report's own per-agent SQL, so a row here equals that agent's row in
   //     the report for the same dept and dates. Connected means the far end
@@ -5246,8 +5270,8 @@
   }
   function obEffectiveDir_() {
     if (!obAllowed_()) return 'in';
-    // DV-1: the Direct view needs the Direct Calls report, admin-only on its own
-    // vetting -- a viewer who cannot read it gets the default view instead.
+    // DV-1: the Direct view needs the Direct Calls report (its own release
+    // switch, #98) -- a viewer who cannot read it gets the default view instead.
     var d = (obDir_ === 'direct' && !tdcActive_()) ? 'both' : obDir_;
     // RP-1 (#99): a paused view is never picked (its buttons are hidden too).
     if ((d === 'out' || d === 'both') && obPausedView_()) d = 'in';
@@ -5423,12 +5447,12 @@
    */
   // ── D3 (owner 2026-10-21): Team Direct Calls, the side card ─────────────
   // The Direct Calls report for THIS dept over the page's window, through the
-  // report's own endpoint (admin-only while vetted). TDC-1 (owner 2026-11-02):
+  // report's own endpoint (released to managers 2026-12-14, #98). TDC-1 (owner 2026-11-02):
   // a panel like Team Rings / Team Outbound, no longer a lazy fold -- fetched
   // with the page (once per dept + window, TDC_.key), a skeleton while it
   // loads, a Retry on failure; a reply for an older key is dropped (seq).
   // The agent table's Direct view (DV-1, dcViewRender_) reads the SAME TDC_,
-  // so the two never send two requests or disagree. Admins only, never View-as.
+  // so the two never send two requests or disagree. Who sees it: tdcActive_.
   // P4 (owner 2026-11-13): a loader from the first moment, and the last
   // figures kept while a new range loads. `pending` = the page's own load is
   // out (tdcArm_, from refresh()), so the card is busy before it has a window
@@ -5478,6 +5502,7 @@
     var side = el && el.closest ? el.closest('.dept-side') : null;
     if (side) side.classList.toggle('dept-side--direct', tdcActive_());
     if (!el || !tdcActive_()) return;
+    tdcOpenLabelSync_();   // MFC-4: the button says where it goes for THIS view
     if (!TDC_.wired) {
       TDC_.wired = true;
       var ob = $('tdc-open-report');
@@ -5819,11 +5844,34 @@
       + '<td class="num">' + dcTalkHtml_(k) + '</td></tr>' : '';
     if (typeof apReattach_ === 'function') apReattach_();
   }
+  // MFC-4 (cycle 262, scan F9): the Reports-menu Direct Calls modal is the
+  // ADMIN's (Operator State #98: managers get the My Department version). The
+  // panel's button used to click that menu item for everyone, so a manager got
+  // a modal they are not offered, locked to their LANDING department -- the
+  // wrong one on a sub-queue or a second department. Anyone but an admin (and
+  // an admin inside View-as) is taken to the Direct view of the agent table
+  // instead: this page's department and dates, already loaded.
+  var TDC_OPEN_LABEL_ = { modal: 'Open the Direct Calls report \u2197', table: 'Show in the agent table' };
+  function tdcOpensModal_() { return typeof isAdminView_ === 'function' && isAdminView_(); }
+  function tdcOpenLabelSync_() {
+    var ob = $('tdc-open-report');
+    if (!ob) return;
+    var label = tdcOpensModal_() ? TDC_OPEN_LABEL_.modal : TDC_OPEN_LABEL_.table;
+    if (ob.textContent !== label) ob.textContent = label;
+  }
   // "Open the Direct Calls report": the modal, on the same dept and dates, run.
   function tdcOpenReport_() {
     var key = tdcKey_();
+    if (!key) return;
+    if (!tdcOpensModal_()) {
+      obSetDir_('direct');
+      var tb = $('agents-dc-tbody');
+      var wrap = tb && tb.closest ? (tb.closest('table') || tb) : tb;
+      if (wrap) { try { wrap.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) {} }
+      return;
+    }
     var btn = $('direct-call-report-btn');
-    if (!key || !btn) return;
+    if (!btn) return;
     var p = key.split('|');
     if ($('direct-call-from')) $('direct-call-from').value = p[1];
     if ($('direct-call-to')) $('direct-call-to').value = p[2];
@@ -5831,6 +5879,9 @@
     if ($('direct-call-preset')) $('direct-call-preset').value = 'custom';
     var sel = $('direct-call-dept');
     if (sel) sel.value = p[0];
+    // The select must really hold this department before the run, or the
+    // report would be another department's under this panel's dates.
+    if (sel && sel.value !== p[0]) return;
     if (typeof runDirectCallReport === 'function') runDirectCallReport();
   }
 
@@ -6130,7 +6181,7 @@
     if (OB_VIEW_.error) notes.push('Could not load outbound calls: ' + OB_VIEW_.error);
     if (data && data.meta) {
       if (data.meta.available === false) notes.push('Outbound calls could not be read just now (Neon and the Outbound Calls tab were both unavailable).');
-      if (data.meta.fallbackSource === 'sheet') notes.push('Neon is unreachable, so these figures come from the Outbound Calls tab copy'
+      if (data.meta.fallbackSource === 'sheet') notes.push(neonWhy_(data.meta) + ', so these figures come from the Outbound Calls tab copy'
         + (data.meta.fallbackThrough ? ', which runs through ' + data.meta.fallbackThrough : '') + '.');
       var capStart = data.meta.coverageStart;
       if (capStart && data.meta.from < capStart) notes.push('Outbound capture began ' + capStart + '; days before it have no outbound calls.');

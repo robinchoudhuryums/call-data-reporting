@@ -67,6 +67,30 @@
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -112,6 +136,14 @@
     "label": "Neon read-back health",
     "status": "muted",
     "value": "n/a (reads on sheet, no failure on record)",
+    "hint": ""
+   },
+   {
+    "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "muted",
+    "value": "n/a (Neon unconfigured)",
     "hint": ""
    },
    {
@@ -408,7 +440,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -527,7 +559,7 @@
     "key": "setup-sheets",
     "label": "setup()-managed sheets",
     "status": "ok",
-    "value": "12 present",
+    "value": "15 present",
     "hint": ""
    },
    {
@@ -535,7 +567,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "312000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "390000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -666,6 +698,30 @@
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -723,6 +779,14 @@
    },
    {
     "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "ok",
+    "value": "no failed read on record in the last day",
+    "hint": ""
+   },
+   {
+    "section": "neon",
     "key": "mirror-health",
     "label": "DQE→Neon mirror",
     "status": "warn",
@@ -744,6 +808,14 @@
     "status": "warn",
     "value": "Neon unreachable — cannot tell which surviving dates are unmirrored",
     "hint": "If the outage outlasts the horizon (oldest surviving sheet: 2026-09-11), run backfillInboundCalls + backfillOutboundCalls (cdr-import editor) the moment Neon returns — dates whose sheet prunes first are gone for good."
+   },
+   {
+    "section": "neon",
+    "key": "dialin-party",
+    "label": "Caller numbers stored as dial-ins",
+    "status": "muted",
+    "value": "Neon unreachable — not measured this load",
+    "hint": ""
    },
    {
     "section": "neon",
@@ -1039,7 +1111,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -1182,7 +1254,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "286000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "364000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -1321,6 +1393,30 @@
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -1366,6 +1462,14 @@
     "label": "Neon read-back health",
     "status": "muted",
     "value": "n/a (reads on sheet, no failure on record)",
+    "hint": ""
+   },
+   {
+    "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "muted",
+    "value": "n/a (Neon unconfigured)",
     "hint": ""
    },
    {
@@ -1662,7 +1766,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; set HMAC_SECRET (#17); run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -1789,7 +1893,7 @@
     "key": "setup-sheets",
     "label": "setup()-managed sheets",
     "status": "ok",
-    "value": "12 present",
+    "value": "15 present",
     "hint": ""
    },
    {
@@ -1797,7 +1901,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "312000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "390000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -1928,6 +2032,30 @@
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -1985,6 +2113,14 @@
    },
    {
     "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "ok",
+    "value": "no failed read on record in the last day",
+    "hint": ""
+   },
+   {
+    "section": "neon",
     "key": "mirror-health",
     "label": "DQE→Neon mirror",
     "status": "warn",
@@ -2006,6 +2142,14 @@
     "status": "warn",
     "value": "1 surviving date(s) unmirrored: inbound_calls 2026-09-11 (until ~2026-09-25)",
     "hint": "Run backfillInboundCalls / backfillOutboundCalls (cdr-import editor) BEFORE the listed last day — when the date's Call_Legs sheet prunes there is no other source (Operator State #40/#43). Also: outbound_calls: table not created yet."
+   },
+   {
+    "section": "neon",
+    "key": "dialin-party",
+    "label": "Caller numbers stored as dial-ins",
+    "status": "warn",
+    "value": "could not check 2 table(s)",
+    "hint": "direct_calls: conn.createStatement is not a function; inbound_calls: conn.createStatement is not a function."
    },
    {
     "section": "neon",
@@ -2301,7 +2445,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -2444,7 +2588,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "286000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "364000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -2504,7 +2648,7 @@
     "hint": ""
    }
   ],
-  "warnCount": 27,
+  "warnCount": 28,
   "part": "all"
  },
  "health/rich-fast": {
@@ -2599,6 +2743,30 @@
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -2653,6 +2821,14 @@
     "status": "warn",
     "value": "3 consecutive failure(s) — last: timeout at 2026-09-24T08:00:00Z",
     "hint": "Neon DQE reads are silently falling back to the sheet — sustained outage serves aging data (Operator State #19)."
+   },
+   {
+    "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "ok",
+    "value": "no failed read on record in the last day",
+    "hint": ""
    },
    {
     "section": "triggers",
@@ -2932,7 +3108,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -3075,7 +3251,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "286000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "364000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -3159,6 +3335,14 @@
    },
    {
     "section": "neon",
+    "key": "dialin-party",
+    "label": "Caller numbers stored as dial-ins",
+    "status": "warn",
+    "value": "could not check 2 table(s)",
+    "hint": "direct_calls: conn.createStatement is not a function; inbound_calls: conn.createStatement is not a function."
+   },
+   {
+    "section": "neon",
     "key": "neon-storage",
     "label": "Neon storage by table",
     "status": "warn",
@@ -3182,7 +3366,7 @@
     "hint": ""
    }
   ],
-  "warnCount": 4,
+  "warnCount": 5,
   "part": "neon"
  },
  "health/throwing": {
@@ -3277,6 +3461,30 @@
     "hint": "cdr-import writes the `Build Ledger` tab from its first import after the ST3 deploy (Operator State #96). Until then nothing records which rules built a date."
    },
    {
+    "section": "pipeline",
+    "key": "history-owed",
+    "label": "History: dates owed something",
+    "status": "muted",
+    "value": "not published yet",
+    "hint": "cdr-import writes the `History Status` tab from its first nightly prune or daily import after the HST-1 push (or CDR Import → CDR Tools → Refresh History Status). Until then nothing lists, in one place, what each date holds and is still owed (Operator State #105)."
+   },
+   {
+    "section": "pipeline",
+    "key": "run-ledger",
+    "label": "One-time repairs: last runs",
+    "status": "muted",
+    "value": "no run on record yet",
+    "hint": "cdr-import and cdr-report record each one-time repair's APPLY run in the \"Run Ledger\" tab in the CDR Report workbook (Operator State #107) from their next push. A repair run before that push is not on record, so this row cannot say whether it was done. Watched: #104 repairDialInHandOvers, #72 rewritePerCallAgentNames, #73 repairQcdViolationFlags, #90 rebuildDirectCallHeldDates."
+   },
+   {
+    "section": "pipeline",
+    "key": "finish-owed",
+    "label": "Finish what is owed: last run",
+    "status": "muted",
+    "value": "no run on record",
+    "hint": "A run records its start and its end in the \"Run Ledger\" tab from the next cdr-import push. CDR Import → CDR Tools → Finish what is owed… (Operator State #106)."
+   },
+   {
     "section": "neon",
     "key": "neon-conf",
     "label": "Neon connection (NEON_* properties)",
@@ -3334,6 +3542,14 @@
    },
    {
     "section": "neon",
+    "key": "percall-read",
+    "label": "Per-call reads (timed out or failed)",
+    "status": "ok",
+    "value": "no failed read on record in the last day",
+    "hint": ""
+   },
+   {
+    "section": "neon",
     "key": "mirror-health",
     "label": "DQE→Neon mirror",
     "status": "warn",
@@ -3355,6 +3571,14 @@
     "status": "warn",
     "value": "probe failed",
     "hint": "boom"
+   },
+   {
+    "section": "neon",
+    "key": "dialin-party",
+    "label": "Caller numbers stored as dial-ins",
+    "status": "warn",
+    "value": "could not check 2 table(s)",
+    "hint": "direct_calls: conn.createStatement is not a function; inbound_calls: conn.createStatement is not a function."
    },
    {
     "section": "neon",
@@ -3546,7 +3770,7 @@
     "label": "Callback numbers for managers (CALLBACK_NUMBERS_MANAGERS)",
     "status": "muted",
     "value": "held -- next: release the outbound views first (#63) -- until then a manager reaches no callback surface",
-    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run setup() -- the Callback Number Log sheet is missing; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
+    "hint": "Still needed: release the outbound views first (#63) -- until then a manager reaches no callback surface; set CDR_IMPORT_SS_ID; run probeCallbackNumberLookup -- no run recorded. Switch it on with the worklist page's \"Allow managers\" button. Operator State #95."
    },
    {
     "section": "triggers",
@@ -3689,7 +3913,7 @@
     "key": "workbook-cells",
     "label": "Workbook cell usage (10M cap)",
     "status": "ok",
-    "value": "286000 of 10000000 cells (3%) · most reclaimable: Access Control 25999",
+    "value": "364000 of 10000000 cells (4%) · most reclaimable: Access Control 25999",
     "hint": "Counts the ALLOCATED grid, not cells with data — an empty 12,000-row tab costs as much as a full one, so the lever is usually trimming grids, not deleting rows. CDR Report → CDR Tools → Workbook Cell Space → Audit, then Preview trim (Operator State #62)."
    },
    {
@@ -3725,7 +3949,7 @@
     "hint": "boom"
    }
   ],
-  "warnCount": 27,
+  "warnCount": 28,
   "part": "all"
  },
  "overview/admin": {

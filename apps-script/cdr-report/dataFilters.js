@@ -430,16 +430,17 @@ function getExtractionDataJSON() {
   const csrTeamRange = ss.getRangeByName("csr_team");
   if (!csrTeamRange) throw new Error('Named range "csr_team" is missing -- restore it (Data > Named ranges).');
   const csrRange   = csrTeamRange.getValues();
+  const csrKey = csrNameKeyer_(ss);   // PNA-1: roster-canonical names, as calcQcdReport reads them (list entry AND feed cell)
   const csrTeamSet = new Set();
   csrRange.forEach(row => {
-    if (row[0]) csrTeamSet.add(String(row[0]).split(",")[0].trim().toLowerCase());
+    if (row[0]) csrTeamSet.add(csrKey(String(row[0]).split(",")[0]));
   });
 
   const exceptionRange   = ss.getRangeByName("csr_exceptions");
   const csrExceptionsSet = new Set();
   if (exceptionRange) {
     exceptionRange.getValues().forEach(row => {
-      if (row[0]) csrExceptionsSet.add(String(row[0]).split(",")[0].trim().toLowerCase());
+      if (row[0]) csrExceptionsSet.add(csrKey(String(row[0]).split(",")[0]));
     });
   }
 
@@ -524,10 +525,10 @@ function getExtractionDataJSON() {
 
     if (startDec <= time600AM || startDec === -1 || endDec === -1) return;
 
-    const isCSR  = csrTeamSet.has(team);
+    const isCSR  = csrTeamSet.has(csrKey(dispRow[9]));            // PNA-1 (the pipeline's rule)
     const isAQ   = (queueName === "a_q_csr" || queueName === "a_q_intake");
-    const isCsrQ = csrTeamSet.has(queueName);
-    const isExcQ = csrExceptionsSet.has(queueName);
+    const isCsrQ = csrTeamSet.has(csrKey(dispRow[11]));           // PNA-1
+    const isExcQ = csrExceptionsSet.has(csrKey(dispRow[11]));     // PNA-1
     const is630to1500 = (startDec > time630AM && startDec < time300PM && endDec < time300PM);
 
     let includeRow = false;
@@ -697,4 +698,33 @@ function getExtractionDataJSON() {
       isAverage:      targetCol === 7
     }
   });
+}
+
+/**
+ * PNA-1: the Extraction Sidebar's copy of cdr-import/autoImport.js's
+ * csrNameKeyer_ -- the roster-canonical, lowercased key a raw 8x8 name is
+ * matched to `csr_team` / `csr_exceptions` under (see the note there).
+ * IDENTICAL by rule: scripts/check-duplicated-files.sh fails on drift.
+ */
+function csrNameKeyer_(ss) {
+  var canon = null;
+  try {
+    if (ss && typeof loadRosterCanonicalNames_ === 'function' && typeof canonicalizeAgentNameWith_ === 'function') {
+      var rc = loadRosterCanonicalNames_(ss);
+      if (rc && (Object.keys(rc.canonicalSet || {}).length || Object.keys(rc.aliasMap || {}).length)) {
+        canon = function (n) { return canonicalizeAgentNameWith_(rc, n); };
+      }
+    }
+  } catch (e) { canon = null; }
+  var memo = {};
+  return function (raw) {
+    var s = String(raw == null ? '' : raw).trim();
+    if (!s) return '';
+    if (!Object.prototype.hasOwnProperty.call(memo, s)) {
+      var c = s;
+      if (canon) { try { c = canon(s) || s; } catch (e2) { c = s; } }
+      memo[s] = String(c).trim().toLowerCase();
+    }
+    return memo[s];
+  };
 }

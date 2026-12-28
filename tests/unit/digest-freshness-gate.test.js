@@ -544,3 +544,56 @@ test('G2: the console states each digest re-send plainly, and is wired to the ex
   assert.match(s7, /\.getSendRecoveryInit\(\);/);
   assert.match(s7, /tone: plan\.action === 'force' \? 'danger' : undefined/, 'a second copy to everyone asks in the danger tone');
 });
+
+// ── EGC-3 (cycle 262, scan F16): a LATER date is not proof the day landed ────
+test('EGC-3: a missing day with later days on file defers, then sends naming the hole -- never zeros under an ok', function () {
+  const made = install({ dates: ['2026-09-01', '2026-09-03'], subscriber: true });   // 09-02's import failed
+  let calls = stubSend();
+  let r = h.call('digestDailyAttempt_', at('08:15'), 'trigger');
+  assert.equal(r.decision, 'defer', 'was: send, with zeros and a note blaming the roster');
+  assert.equal(calls.length, 0);
+  assert.equal(made.length, 1);
+  assert.match(h.state.props.DIGEST_LAST_RESULT_daily,
+    /^DEFERRED 2026-09-02: there is no DQE data for 2026-09-02, although later days have landed \(through 2026-09-03\) at 08:15 -- re-import that day; retrying in 60 min/);
+  // Past the cutoff it goes out, and the email says which day is missing and why.
+  h.ctx.sendDigestsForCadence_ = REAL_SEND;
+  r = h.call('digestDailyAttempt_', at('12:05'), 'retry');
+  assert.equal(r.decision, 'send-stale');
+  const mail = h.state.sentEmails.filter(function (m) { return m.to === 'm@x.com'; })[0];
+  assert.match(mail.htmlBody, /No data on file for 2026-09-02/);
+  assert.match(mail.htmlBody, /later days have been imported \(data is through 2026-09-03\)/);
+  assert.doesNotMatch(mail.htmlBody, /The morning import had not landed/);
+  assert.match(h.state.props.DIGEST_LAST_RESULT_daily, /WITHOUT 2026-09-02 data/);
+});
+
+test('EGC-3: the day is looked up only when a later one exists, on the source the digest reads', function () {
+  install({ dates: ['2026-09-01', '2026-09-02', '2026-09-03'] });
+  const landed = function (d, l) { return h.call('digestDayLanded_', d, l); };
+  const real = { sheet: h.ctx.sheetFetchDqeRows_, neon: h.ctx.neonFetchDqeRows_, src: h.ctx.getDqeReadSource_ };
+  const asked = [];
+  try {
+    h.ctx.sheetFetchDqeRows_ = function (a, b) { asked.push('sheet ' + a + '..' + b); return real.sheet.apply(null, arguments); };
+    assert.equal(landed('2026-09-02', '2026-09-02'), true);
+    assert.equal(landed('2026-09-02', '2026-09-01'), false);
+    assert.equal(landed('2026-09-02', ''), false);
+    assert.deepEqual(asked, [], 'the usual cases read nothing more');
+    assert.equal(landed('2026-09-02', '2026-09-03'), true);
+    assert.deepEqual(asked, ['sheet 2026-09-02..2026-09-02']);
+    // Neon first; an empty Neon answer is checked against the sheet (the LM2 rule).
+    h.ctx.getDqeReadSource_ = function () { return 'neon'; };
+    h.ctx.neonFetchDqeRows_ = function () { asked.push('neon'); return [{ agent: 'Anna' }]; };
+    asked.length = 0;
+    assert.equal(landed('2026-09-02', '2026-09-03'), true);
+    assert.deepEqual(asked, ['neon']);
+    h.ctx.neonFetchDqeRows_ = function () { return []; };
+    assert.equal(landed('2026-08-28', '2026-09-03'), false, 'neither has it');
+    assert.equal(landed('2026-09-02', '2026-09-03'), true, 'Neon answered empty but the sheet has the day');
+    // A lookup that throws never holds a digest back.
+    h.ctx.neonFetchDqeRows_ = function () { throw new Error('boom'); };
+    assert.equal(landed('2026-08-28', '2026-09-03'), true);
+  } finally { h.ctx.sheetFetchDqeRows_ = real.sheet; h.ctx.neonFetchDqeRows_ = real.neon; h.ctx.getDqeReadSource_ = real.src; }
+  // The preview asks the same question.
+  const fs = require('node:fs'), path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'Digest.gs'), 'utf8');
+  assert.match(src, /if \(!digestDayLanded_\(lastBusinessDayOnOrBeforeIso_\(window\.toIso\), latest\)\) staleLatest = latest \|\| '';/);
+});

@@ -12,15 +12,15 @@
  *   getDirectCallReport({ from, to, department? })
  *     -> { meta, kpis, agents }
  *
- * AUTHORIZATION (Inbound-report model -- per-dept gate, opened from admin-only):
- *   - TEMPORARILY admin-only while the numbers are vetted (Phase 2 ships
- *     before much history has accrued; the busy carve-out wants a few weeks
- *     of live spot-checking against Raw Data). The per-dept MANAGER path is
- *     written and kept intact so restoring manager access is a one-line gate
- *     removal + un-hiding the `data-admin-only` tab.
+ * AUTHORIZATION (Inbound-report model -- a per-dept gate):
+ *   - RELEASED to managers 2026-12-14 (DRL-1, Operator State #98): what this
+ *     returns is MANAGER-VISIBLE for their own department, so a field too
+ *     sensitive for a manager must not be added here ungated.
+ *     DIRECT_VETTING_GATE_ = true would re-hold it to admins; an admin can
+ *     pause it for managers (#99).
  *   - Admins: department optional. Empty/absent = the company-wide view.
  *     A dept name = that dept's slice.
- *   - Managers (once released): pinned to their own department.
+ *   - Managers: pinned to their own department(s).
  *
  * DEPT ATTRIBUTION is trivial here (unlike Inbound's queue-name bridge):
  * direct_call_history carries the agent's own `department` column (resolved
@@ -49,7 +49,7 @@
 // last date with data, workdays with no rows are listed, the prior comparison
 // is dropped when either window has a gap, and the full int/ext split ships.
 // v7 (DID-2): the outside inbound calls split by how they arrived (`via`).
-const DIRECT_CALL_CACHE_KEY_PREFIX = 'directCall:v9';   // v9: DID-4 each agent's direct-line numbers (`lineNumbers`). v8: RC-2 a call with no dial-in recorded is `unsplit`, never their line. v7: DID-2: their line vs a main line
+const DIRECT_CALL_CACHE_KEY_PREFIX = 'directCall:v10';   // v10: CNH-1 a hand-over row the #104 repair has not reached reads `colleague`, and a direct-line number is listed only when proven a company line (`meta.lineNumbersWithheld`). v9: DID-4 each agent's direct-line numbers (`lineNumbers`). v8: RC-2 a call with no dial-in recorded is `unsplit`, never their line. v7: DID-2: their line vs a main line
 const DIRECT_CALL_MAX_RANGE_DAYS = 366;
 
 /**
@@ -63,7 +63,7 @@ function directCallResolveRequest_(req) {
   // A-1 (broad-scan 2026-09-17): ALLOWLIST, never a `role === 'none'`
   // denylist -- the agent role (fail-closed shape, departments:[]) is
   // neither 'none' nor 'manager', so a denylist let it fall through to the
-  // admin-style dept branch below the moment the vetting gate is released.
+  // admin-style dept branch below now that the vetting gate is released.
   assertManagerOrAdmin_(user);
   // DRL-1: the release switch (DIRECT_VETTING_GATE_, Operator State #98),
   // RELEASED 2026-12-14 on a clean ok parity. Set back to true, it re-holds
@@ -93,14 +93,13 @@ function directCallResolveRequest_(req) {
   // (the two resolvers promise mirror-image semantics). The old ordering
   // cleared 'ALL' before the manager check, so a manager sending
   // department:'ALL' was silently pinned to their own dept here while the
-  // same request THREW on the Inbound resolver -- divergent behavior the
-  // day the vetting gates are removed.
+  // same request THREW on the Inbound resolver -- divergent behavior on
+  // a released report.
   if (user.role === 'manager' && !user.allDepts) {
     // R-3: single-dept managers pinned; the allDepts manager takes the
     // admin-style branch (data breadth) -- mirrors inboundResolveRequest_.
     // Tier C: a multi-dept manager may pass ANY of their assigned depts; a
-    // blank/ALL request defaults to their first. (Latent -- this report is
-    // admin-only while vetted -- but kept consistent per the R-3 discipline.)
+    // blank/ALL request defaults to their first.
     var mine = (user.departments && user.departments.length) ? user.departments : (user.department ? [user.department] : []);
     if (dept && dept !== 'ALL') {
       if (mine.indexOf(dept) === -1) throw new Error('Not authorized for this department.');
@@ -441,7 +440,7 @@ function computeDirectCallReport_(scope) {
     // typeof-guarded like every other cross-file call here).
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'direct');
     rs.close(); stmt.close();
-    if (!json) return directCallSheetFallback_(scope, empty);
+    if (!json) return directCallSheetFallback_(scope, empty, (typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('direct', null) : null);
 
     const shaped = directCallShapePayload_(scope, JSON.parse(json));
     shaped.meta.to = effTo;
@@ -453,7 +452,7 @@ function computeDirectCallReport_(scope) {
     return dcApplyCoverageMeta_(shaped, cov);
   } catch (e) {
     Logger.log('computeDirectCallReport_ failed: ' + (e && e.message ? e.message : e));
-    return directCallSheetFallback_(scope, empty);
+    return directCallSheetFallback_(scope, empty, (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('direct', e) : null);   // SIG-8
   } finally {
     try { if (conn) conn.close(); } catch (ce) {}
   }
@@ -533,7 +532,7 @@ function directCallShapePayload_(scope, obj) {
 // when the call's legs were not found or none carried col Q, and a NULL is
 // unknown (INV-63), never "their direct line". Both columns are cdr-import's,
 // so they are read through to_jsonb (missing column = NULL = unsplit).
-// Admin-only, like the report.
+// Managers see it for their own department, like the report (#98).
 var DIRECT_VIA_MAIN_LOOKBACK_DAYS = 120;
 var DIRECT_VIA_CLASSES_ = ['line', 'main', 'colleague', 'unsplit'];
 
@@ -547,7 +546,7 @@ function directCallViaRows_(conn, scope, from, to) {
     var deptPred = scope.companyView ? '' : ' AND c.department = ' + directCallSqlLit_(scope.dept);
     var sql = "WITH m AS (SELECT DISTINCT to_jsonb(d)->>'dial_in' AS n FROM direct_calls d "
       + "WHERE to_jsonb(d)->>'via' = 'menu' AND COALESCE(to_jsonb(d)->>'dial_in', '') <> '' AND d.call_date >= '" + to + "'::date - " + DIRECT_VIA_MAIN_LOOKBACK_DAYS + '), '
-      + 'k AS (SELECT c.agent_name, c.department, c.outcome, j.dial_in, CASE '
+      + 'k AS (SELECT c.agent_name, c.department, c.outcome, j.dial_in, c.other_hash AS oh, CASE '
       +   "WHEN j.via IS NULL THEN 'unsplit' WHEN j.via = 'colleague' THEN 'colleague' WHEN j.via = 'menu' THEN 'main' "
       +   "WHEN COALESCE(j.dial_in, '') = '' THEN 'unsplit' "   // RC-2: no dial-in recorded is unknown
       +   "WHEN j.dial_in = ANY(" + labelArr + ") OR j.dial_in IN (SELECT n FROM m) THEN 'main' ELSE 'line' END AS cls "
@@ -559,6 +558,9 @@ function directCallViaRows_(conn, scope, from, to) {
       // DID-4: a direct-line row also names the number it came in on, so the
       // CSV can say which numbers it took for each person's direct line.
       + "SELECT agent_name AS agent, department AS dept, cls, outcome, CASE WHEN cls = 'line' THEN dial_in END AS num, "
+      // CNH-1: the dial-in guard's proof for a `line` group -- its two extreme
+      // party hashes. directCallGuardViaRows_ reads and removes them.
+      + "min(oh) FILTER (WHERE cls = 'line') AS ph1, max(oh) FILTER (WHERE cls = 'line') AS ph2, "
       + 'count(*) AS n FROM k GROUP BY 1, 2, 3, 4, 5) t';
     var stmt = conn.createStatement();
     var rs = stmt.executeQuery(sql);
@@ -566,11 +568,47 @@ function directCallViaRows_(conn, scope, from, to) {
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct');
     rs.close(); stmt.close();
     var parsed = j ? JSON.parse(j) : null;
-    return Array.isArray(parsed) ? parsed : null;
+    return Array.isArray(parsed) ? directCallGuardViaRows_(parsed) : null;
   } catch (e) {
     Logger.log('directCallViaRows_ skipped (DID-2): ' + (e && e.message ? e.message : e));
     return null;
   }
+}
+
+/**
+ * CNH-1 (cycle 262 Batch 2, scan F3). A `line` group's number is judged by the
+ * repair's own proof before anything reads it (Util.gs::dialInVerdict_), one
+ * verdict per NUMBER across all its groups -- proven a company line by any
+ * group wins, then proven the party's own number, then unknown:
+ *   party   -- a hand-over the #104 repair has not reached: the rows read
+ *              `colleague` (what the repair stores) and carry no number;
+ *   unknown -- still counted `their direct line`, but the number is withheld
+ *              (`withheld` on the returned array counts those numbers).
+ * The proof hashes are removed from every row. PURE apart from the guard's reads.
+ */
+function directCallGuardViaRows_(rows) {
+  if (!Array.isArray(rows)) return rows;
+  var rank = { line: 3, party: 2, unknown: 1, none: 0 };
+  var verdict = {};
+  var digitsOf = function (r) { return String(r.num == null ? '' : r.num).replace(/\D/g, ''); };
+  rows.forEach(function (r) {
+    if (r.cls !== 'line') return;
+    var d = digitsOf(r);
+    if (!d) return;
+    var v = dialInVerdict_(d, [r.ph1, r.ph2]);
+    if (!verdict[d] || rank[v] > rank[verdict[d]]) verdict[d] = v;
+  });
+  var withheld = {};
+  rows.forEach(function (r) {
+    delete r.ph1; delete r.ph2;
+    if (r.cls !== 'line') return;
+    var d = digitsOf(r);
+    if (!d) return;
+    if (verdict[d] === 'party') { r.cls = 'colleague'; r.num = null; }
+    else if (verdict[d] !== 'line') { r.num = null; withheld[d] = true; }
+  });
+  rows.withheld = Object.keys(withheld).length;
+  return rows;
 }
 
 /** PURE. One empty split block. */
@@ -614,6 +652,9 @@ function directCallApplyVia_(payload, rows) {
     if (num) { var m = numsByAgent[ak] = numsByAgent[ak] || {}; m[num] = (m[num] || 0) + n; }
   });
   payload.meta.viaAvailable = true;
+  // CNH-1: how many direct-line numbers are counted but not listed because
+  // nothing proves them a company line (0 in the ordinary case).
+  payload.meta.lineNumbersWithheld = Number(rows.withheld) || 0;
   if (payload.kpis) payload.kpis.via = total;
   (payload.agents || []).forEach(function (a) {
     a.via = byAgent[a.agent + '|' + a.dept] || directCallViaEmpty_();
@@ -783,14 +824,14 @@ function dcSumKpis_(rows) {
  * the Neon query returns and shapes it through directCallShapePayload_.
  * On any failure degrades to the pre-fallback behavior (available=false).
  */
-function directCallSheetFallback_(scope, empty) {
+function directCallSheetFallback_(scope, empty, why) {   // why (SIG-8): 'timeout' | 'error' when Neon was reached
   try {
     var pw0 = computePriorWindow_(scope.from, scope.to);
     var res = directCallSheetRows_(pw0.from, scope.to);   // one read covers both windows (a clamp only narrows them)
     if (!res) { empty.meta.available = false; return empty; }
     // D1: the SAME coverage rule as the Neon path, from the sheet's dates.
     var cov = dcCoverage_(scope, res.maxDate || null, res.present || {}, dcHolidayFn_(scope));
-    if (cov.noData) { var e0 = dcApplyCoverageMeta_(empty, cov); e0.meta.fallbackSource = 'sheet'; return e0; }
+    if (cov.noData) { var e0 = dcApplyCoverageMeta_(empty, cov); e0.meta.fallbackSource = 'sheet'; if (why) e0.meta.fallbackReason = why; return e0; }
     var pw = cov.pw, effTo = cov.to;
     var deptF = scope.companyView ? null : scope.dept;
     var cur = [], prior = [];
@@ -869,6 +910,7 @@ function directCallSheetFallback_(scope, empty) {
       coverageStart: res.coverageStart,
     });
     out.meta.fallbackSource = 'sheet';
+    if (why) out.meta.fallbackReason = why;
     out.meta.to = effTo;
     directCallApplyVia_(out, null);   // DID-2: the sheet has no per-call `via` -- same shape, split unavailable
     return dcApplyCoverageMeta_(out, cov);

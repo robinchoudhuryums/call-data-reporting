@@ -96,7 +96,8 @@
 // the LATEST QCD date (the D-8 rule), not through today.
 // v27 (Batch E2): each dept tile may carry an `outbound` block (placed /
 // connected per card period, from Neon outbound_calls) + the top-level
-// `outboundCoverageStart`; admin-only while OUTBOUND_VETTING_GATE_ stands.
+// `outboundCoverageStart`; stripped for non-admins while OUTBOUND_VETTING_GATE_
+// stands (released 2026-12-02, so managers get it) or reporting is paused.
 // v28 (Batch F1): each tile outbound period gains `prior` (the INV-28
 // preceding window's placed / connected / pct, null when that window starts
 // before outbound capture) + the top-level `outboundPriorWindows`.
@@ -126,7 +127,7 @@ function overviewCacheKey_() {
   // Adoption round: + the queue-split scope. Same CORE-3 reasoning as the
   // read-source tag, and in the SAME single helper so every bust site
   // (OrphanFix x2, DeptConfig) inherits the suffix with no edit of its own.
-  var qs = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  var qs = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   // R24 (6h TTL): + the latest-data date, so the morning ingest mints a new
   // key within getLatestDataDate's 5-min tier instead of waiting out the TTL.
   var fresh = (typeof reportFreshnessTag_ === 'function') ? reportFreshnessTag_() : 'na';
@@ -804,7 +805,9 @@ function ovAccumulateDeptStats_(dqeRows, allDepts, deptsForAgent, trendStartIso,
       if (!od || od.indexOf(d) === -1) continue;
       deptRows.push(r);
     }
-    deptRows = queueSplitNarrowedCopy_(deptRows, d).rows;
+    // QSV-1: these ARE every roster row from trendStartIso on, so a quiet
+    // 30 days is judged from them and never read again.
+    deptRows = queueSplitNarrowedCopy_(deptRows, d, { evidenceSpan: { from: trendStartIso, to: '9999-12-31' } }).rows;
     const stats = deptStats[d];
     deptRows.forEach(function (row) {
       const dateIso = row.dateIso;
@@ -903,7 +906,8 @@ function ovAccumulatePeriods_(dqeRows, allDepts, deptsForAgent, w, latestDate) {
     // from trendStartIso only, so this wider pass takes its fail-open verdict
     // from the same span. Assessed over the whole year, one tile could show a
     // day narrowed here and un-narrowed there (a queue renamed mid-year).
-    pRows = queueSplitNarrowedCopy_(pRows, d, { verdictFromIso: trendStartIso }).rows;
+    pRows = queueSplitNarrowedCopy_(pRows, d, { verdictFromIso: trendStartIso,
+      evidenceSpan: { from: readFromIso, to: '9999-12-31' } }).rows;   // QSV-1: every roster row of the read
     const pa = deptPeriodAcc[d];
     const cd = deptChartDaily[d];
     for (let ri = 0; ri < pRows.length; ri++) {
@@ -1085,8 +1089,8 @@ function ovFormatDept_(d, c) {
 // TEAM_AVG_EXCLUDES does not apply (INV-26 scopes it to per-agent averages).
 // "Connected" is the outbound_calls.connected column -- the definition the
 // Outbound report and the Team Outbound panel read (OB_CONNECTED_DEF_).
-// Admin-only while OUTBOUND_VETTING_GATE_ stands: personalizeOverview_ strips
-// it for everyone else. No sheet fallback on purpose: the Outbound Calls tab
+// Released to managers 2026-12-02; personalizeOverview_ strips it for a
+// non-admin only while OUTBOUND_VETTING_GATE_ holds or reporting is paused. No sheet fallback on purpose: the Outbound Calls tab
 // tail for a YTD window is far heavier than the line is worth, and the
 // tiles stay honest by simply omitting it.
 var OV_OUTBOUND_PERIODS_ = ['yesterday', 'last30', 'last60', 'last90', 'ytd'];
@@ -1273,8 +1277,9 @@ function ovReadOutboundByDept_(allDepts, deptsForAgent, w, latestDate, shared) {
 // report's rule (directCallAnswerRate_). From Neon direct_call_history, which
 // carries the agent's roster department per row, so a dept is a GROUP BY
 // department (no roster map). The SAME five card periods and INV-28 prior
-// windows as the outbound line. Admin-only like the Direct Calls report:
-// personalizeOverview_ strips it for everyone else. No sheet fallback (the
+// windows as the outbound line. Admin-only with no release switch
+// (unlike the Direct Calls report, #98): personalizeOverview_ strips it for
+// everyone else. No sheet fallback (the
 // outbound line's rule): without Neon the tiles simply show no direct line.
 
 /** PURE. The zero block a dept with no direct-line calls carries. */
@@ -1624,7 +1629,7 @@ function getOverviewChartTrend(req) {
   const tag = (typeof readSourceCacheTag_ === 'function') ? readSourceCacheTag_() : 'sheet-sheet';
   // #81: + the exception-day tag ('' while there is none; this key embeds the
   // date instead of reportFreshnessTag_, so it rides here explicitly).
-  const cacheKey = OVERVIEW_CHART_TREND_CACHE_PREFIX + ':' + latestDate + ((typeof exceptionDaysTag_ === 'function') ? exceptionDaysTag_() : '') + ':' + tag + ':' + ((typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off')
+  const cacheKey = OVERVIEW_CHART_TREND_CACHE_PREFIX + ':' + latestDate + ((typeof exceptionDaysTag_ === 'function') ? exceptionDaysTag_() : '') + ':' + tag + ':' + ((typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off')
                  + ':' + ((typeof answerRateCacheTag_ === 'function') ? answerRateCacheTag_() : 'rf-rung')   // DD-2
                  // DL-5: + every dept's roster -- each dept line is its roster's
                  // agents, and a roster edit does not move latestDate.
@@ -1689,7 +1694,8 @@ function getOverviewChartTrend(req) {
       if (!owners || owners.indexOf(d) === -1) continue;
       deptRows.push(r);
     }
-    deptRows = queueSplitNarrowedCopy_(deptRows, d, { verdictFromIso: tileVerdictFromIso }).rows;
+    deptRows = queueSplitNarrowedCopy_(deptRows, d, { verdictFromIso: tileVerdictFromIso,
+      evidenceSpan: { from: ytdStartIso, to: '9999-12-31' } }).rows;   // QSV-1: every roster row of the read
     const cd = deptDaily[d];
     deptRows.forEach(function (r) {
       const iso = r.dateIso;
@@ -2089,8 +2095,8 @@ function personalizeOverview_(blob, user) {
     delete out.pipelineFreshness;
     delete out.orphanNag;
     delete out.unmappedQcd;
-    // Batch E2: the tiles' outbound line is admin-only while the Outbound
-    // report is (6c). FAIL CLOSED: OutboundReport.gs absent = still gated.
+    // Batch E2: the tiles' outbound line follows the Outbound report's release
+    // switch (6c, RELEASED 2026-12-02: managers keep it). FAIL CLOSED: OutboundReport.gs absent = still gated.
     // RP-1 (#99): and while the admin has outbound reporting paused -- the
     // tile then shows its "under construction" row (script-3-overview).
     if (typeof OUTBOUND_VETTING_GATE_ === 'undefined' || OUTBOUND_VETTING_GATE_
@@ -2099,8 +2105,9 @@ function personalizeOverview_(blob, user) {
       if (Array.isArray(out.depts)) out.depts.forEach(function (d) { if (d) delete d.outbound; });
       delete out.outboundPriorWindows;   // Batch F1
     }
-    // OVD-1: the direct-line answer rate is admin-only like the Direct Calls
-    // report (vetting). FAIL CLOSED: no release switch, every non-admin loses it.
+    // OVD-1: the tiles' direct-line answer rate is admin-only and has NO release
+    // switch -- unlike the Direct Calls report itself, released 2026-12-14
+    // (Operator State #98). Every non-admin loses it.
     delete out.directCoverageStart;
     delete out.directThrough;
     delete out.directPriorWindows;

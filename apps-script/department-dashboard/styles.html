@@ -1056,11 +1056,16 @@
      The compare context and the Comparison & agents button moved onto the
      brief's tools line (insBriefMountTools_); the rest is redundant there. */
   .ins-region.ins-region--brief { margin: 0; }
-  .ins-region--brief > .ins-region-summary,
+  /* MFC-7 (scan F43): the toggle is hidden only while the region is OPEN. A
+     region folded before the brief appeared keeps its toggle, or the rest of
+     the report (and the brief's own "Comparison & agents" button) had no way
+     back. */
+  .ins-region--brief[open] > .ins-region-summary,
   .ins-region--brief #insights-results > .ir-results-header,
   .ins-region--brief #insights-results > #ins-team-insights,
   .ins-region--brief #insights-results > .ds-zone,
   .ins-region--brief #insights-results > .exc-note,
+  .ins-region--brief #insights-results > .qs-basis-note,
   .ins-region--brief .modal-open-tab-btn { display: none !important; }
   .ins-brief-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px; }
   .ins-brief-tools > #ins-subhead { flex: 1 1 320px; margin: 0; }
@@ -2881,6 +2886,10 @@
   /* UD-1: date inputs can't shrink below ~140px, so three columns overflow a
      phone-width modal body sideways; stack them. */
   @media (max-width: 700px) { .ir-row { grid-template-columns: 1fr; } }
+  /* MFC-2 (scan F7): `display: grid` above beats the bare `hidden` attribute,
+     so a form row marked hidden (the Insights "Compare against" row, CA-2)
+     was drawn and usable whenever its form showed. */
+  .ir-row[hidden] { display: none; }
   /* Round-16 (owner cleanup): .ir-form-grid was referenced by five admin
      forms (Alert Config, Report Subscribers, ...) but never DEFINED, so
      their .ir-col children -- each carrying flex-basis inline styles that
@@ -4805,6 +4814,12 @@
     font-size: 12px;
   }
   .cl-history-row:last-child { border-bottom: none; }
+  /* CLR-1: how far the call records reach. Quiet when they are current; the
+     shared .ds-note (warn edge) when the list may be short of the truth. */
+  .cl-coverage.is-quiet { margin: 6px 0 12px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+  .cl-coverage .cl-last-contact { color: var(--ink); }
+  .cl-coverage.is-warn .cl-coverage-line { color: var(--ink); }
+  .cl-raw-row .cl-chip { flex: none; }
   .cl-history-date { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--ink); font-weight: 600; }
   .cl-history-agent { color: var(--ink); }
   .cl-history-facts { color: var(--muted); margin-left: auto; }
@@ -6684,7 +6699,7 @@
     letter-spacing: 0.04em;
     margin-right: 3px;
   }
-  /* Batch E2: the tile's outbound line (admin-only until 6c) -- the violet
+  /* Batch E2: the tile's outbound line -- the violet
      outbound hue (--dir-out), so it never reads as more inbound figures. */
   .ov-dept-tile-row.ov-dept-ob { align-items: center; gap: 10px; margin-top: 2px; }
   .ov-dir-pill { display: inline-block; padding: 1px 7px; border-radius: var(--r-pill);
@@ -6698,7 +6713,7 @@
   .ov-dir-pill.ov-dir-pill--direct { background: color-mix(in oklab, var(--accent) 14%, var(--paper)); color: var(--accent); }
   .ov-dept-dl-pct { font-weight: 600; color: var(--ink); }
   .ov-dept-dl-words { color: var(--muted); font-size: 11.5px; margin: 2px 0 4px; }
-  /* Batch E1: the Insights Outbound fold (admin-only until 6c). */
+  /* Batch E1: the Insights Outbound fold. */
   #ins-ob-fold .pr-kpi-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   #ins-ob-fold .ins-ob-scroll { overflow-x: auto; max-width: 100%; margin-top: 4px; }
   #ins-ob-fold .ins-ob-table { min-width: 520px; }
@@ -8200,6 +8215,9 @@
   .exc-note { border-left: 3px solid var(--muted); }
   .exc-note.is-included { border-left-color: var(--caution); }
   .exc-note .exc-toggle { margin-left: 6px; }
+  /* QSV-5: a comparison that mixes own-queue and all-queue figures. A caution
+     about what the numbers mean, not an error and not stale data. */
+  .qs-basis-note { border-left: 3px solid var(--caution); }
   /* EXC-2: a call-level view MARKS an exception day (it never hides the calls). */
   .cl-chip.exc-mark { background: repeating-linear-gradient(135deg, var(--paper-2) 0 3px, var(--paper) 3px 6px);
     color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
@@ -8533,9 +8551,10 @@
     display: flex; flex-direction: column; gap: 8px; }
   .esc-resolve-label { display: block; font-size: 12px; color: var(--muted); }
   .esc-resolve-label textarea { margin-top: 4px; }
-  .esc-resolved-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
   .esc-resolve-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .esc-row-error { font-size: 12px; }
+  /* MFC-3: the card-level message line (escRowError_), outside every fold. */
+  .esc-card-error { font-size: 12px; margin-top: 8px; }
 
   /* §4 toolbar filter */
   .esc-filter-wrap { position: relative; display: inline-flex; align-items: center; }

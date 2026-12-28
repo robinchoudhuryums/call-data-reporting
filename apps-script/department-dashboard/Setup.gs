@@ -66,7 +66,7 @@ function setup() {
   // creates whatever a prior partial run missed.
   const specs = [
     [SHEETS.ACCESS_CONTROL,        ACCESS_CONTROL_HEADERS],
-    [SHEETS.ALERT_CONFIG,          ALERT_CONFIG_HEADERS],
+    [SHEETS.ALERT_CONFIG,          ALERT_CONFIG_HEADERS, [6]],   // SIG-1: Skip Dates, text-pinned like the date lists below
     [SHEETS.ALERT_LOG,             ALERT_LOG_HEADERS],
     [SHEETS.PIPELINE_HEALTH,       PIPELINE_HEALTH_HEADERS],
     [SHEETS.DIGEST_CONFIG,         DIGEST_CONFIG_HEADERS],

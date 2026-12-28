@@ -899,11 +899,11 @@ that disagrees, so a missed bump here is a CI failure, not a silent trap.
 | `MissedCallsReport.gs` | `missed:vN:` | `v18` |
 | `CompanyOverview.gs` | `companyOverview:vN` | `v32` |
 | `QCDReport.gs` | `qcd:vN:` | RETIRED (QCD modal deleted; `qcdAll:` remains) |
-| `InboundReport.gs` | `inbound:vN:` | `v18` |
+| `InboundReport.gs` | `inbound:vN:` | `v19` |
 | `InsightsReport.gs` | `insights:vN:` | `v32` |
 | `QCDReport.gs` (all-departments daily report) | `qcdAll:vN:` | `v6` |
 | `InboundReport.gs` (weekday×hour abandon heatmap) | `inboundHeatmap:vN:` | `v5` |
-| `DirectCallReport.gs` | `directCall:vN:` | `v9` |
+| `DirectCallReport.gs` | `directCall:vN:` | `v10` |
 
 `Alerts.gs` holds no cached compute. Preview/send always re-reads the
 DQE Historical Data for the chosen date.
@@ -2009,3 +2009,23 @@ handles an `AM`/`PM` suffix; the DQE build's `displayToTimeSec` does not and
 would read `02:50:00 PM` as 2:50 AM. Production numbers imply the feed emits
 24-hour times, so this is latent — but a feed format change would silently push
 every afternoon leg out of the DQE window while QCD kept counting it.
+
+## Correcting history was a manual chain (2026-10 → 2026-12-23; CLOSED by cycle 262 H1–H3)
+
+**What went wrong, repeatedly.** Rebuilding past dates took a person through a
+chain of separate tools: split or recreate the tab, run the bulk queue through
+its prompts, archive, copy to Neon, clear a mirror queue, then find the dates
+still short of something. Each step had its own signal in its own place, so a
+step that stopped (a time limit, Neon unreachable, a tab pruned) left dates half
+corrected with nothing saying so. A one-time repair left no trace at all.
+
+**What replaced it.** `History Status` (#105) says per date what is held and what
+is owed. "Finish what is owed…" (#106) runs the chain unattended, stops after
+three failing dates in a row and emails what is left. The `Run Ledger` (#107)
+records each repair. Backstories: HST-1, FWO-1..6, RLG-1/2, NCK-1, BRS-1..10 in
+[`fix-history.md`](fix-history.md).
+
+**What is still true.** The leg-level source is a `Call_Legs_*` tab: once pruned,
+a date needs its provider export re-imported before anything can rebuild it
+(#56). And the owed rule has not yet met live data (FO-262-8): read the first
+tab before trusting the list.

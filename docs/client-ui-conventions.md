@@ -77,8 +77,9 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
 - **The Insights report ABSORBED BOTH the Performance Report AND
   Compare Ranges (each RETIRED)** -- the report-consolidation thesis
   landed: Individual + Insights are the two agent reports.
-  **CR's views in Insights:** arbitrary two-window comparison =
-  Compare against -> Custom prior range (or YoY); the explicit
+  **CR's views in Insights:** the arbitrary two-window comparison is GONE
+  since CA-2 (2026-12-15) -- Insights always compares with the preceding
+  same-workday window (INV-28), IR keeps its own choice; the explicit
   prior values = hover tooltips on every card delta badge
   (`insDeltaBadge_` third arg); the length-mismatch banner/per-day
   columns were already shared (INV-35). (CR's per-agent P1-vs-P2
@@ -94,9 +95,9 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
   `crFormatSecondsShort_` client helpers were re-homed to a shared
   block in script.html -- Insights consumes all four).
   `InsightsReport.gs` = PR's team rollup + CR-style
-  per-agent delta cards + the 12-mo trend, with comparison modes
-  (auto-adjacent INV-28 / YoY / custom) resolved client-side to
-  explicit priorFrom/priorTo. The old live parity test became the
+  per-agent delta cards + the 12-mo trend, against the auto-adjacent INV-28
+  window (since CA-2 the only comparison; an explicit priorFrom/priorTo is
+  still honored by the server, and nothing on the page sends one). The old live parity test became the
   consolidation-FREEZE test (insights-report.test.js): it pins the
   inherited INV-25/28/29 semantics as fixture literals -- if it breaks,
   Insights has diverged from what managers were promised at the PR
@@ -298,7 +299,7 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
   data point on ANY tab of the consolidated chart re-runs Insights
   scoped to that bucket -- a month on Monthly, a single day on Daily
   (`insTrendPointDrill_`: requires an actual point hit, Overview-chart
-  convention; syncs the form dates, keeps agents + compare mode, goes
+  convention; syncs the form dates, always against the preceding period since CA-2, goes
   through `runInsReport`; monthly 'MMM, yy' labels are parsed
   client-side, team-daily 'MM-DD' labels re-derive their year from the
   selected window). **Violation-date drill:** in the Queue health
@@ -967,8 +968,37 @@ fillStyle rule, and the `</script>`-in-scriptlet escape. Check those there.
   is stored (the server strips admin-only fields per-viewer first, INV-39).
   `ovLoad_` paints it instantly then revalidates; best-effort (any
   storage/parse error falls back to the normal fetch, and the live fetch
-  always runs). Bump the `v1` if the Overview payload shape changes
-  meaningfully.
+  always runs). **MFC-10: the snapshot stores the build stamp and its write
+  time, and is painted only by the build that wrote it, within 7 days
+  (`ovCacheUsable_`); `ovPaintCached_` drops one whose paint throws and falls
+  through to the ordinary load.** So a payload-shape change needs no key bump
+  on a `deploy.sh` deploy -- the stamp moves; a bare `clasp push` ships no
+  stamp, and there the try is the only guard.
+- **`hidden` does not hide an element whose class sets `display` (MFC-2).**
+  There is no global `[hidden] { display: none }` rule, so the attribute loses
+  to any class rule -- `.ir-row { display: grid }` drew the Insights "Compare
+  against" row CA-2 had marked hidden. A class that sets `display` and is ever
+  used with `hidden` needs its own `.cls[hidden] { display: none; }` (as
+  `.ir-row`, `.dtf-rest`, `.dept-team-strip`, `.coaching-gate-field` have).
+  What enforces this: nothing -- prose only (FO-262-42 is the sweep).
+- **A row action's failure goes where it can be seen (MFC-3).** On the
+  Escalations worklist `escRowError_(id, msg)` writes to the card's inner
+  `.esc-row-error` span only while that span is on screen; inside a folded
+  block (or with no span at all) the message goes to the card's
+  `.esc-card-error` line, which every card carries outside every fold. A new
+  card action reports through `escRowError_` and needs nothing else.
+- **A "this came from the sheet copy" caption takes its reason from
+  `neonWhy_(meta, past)` (script-1-core, SIG-8)**, never a typed "Neon is
+  unreachable": the payload's `fallbackReason` says whether Neon was down, took
+  too long, or failed the read. `status-signals.test.js` fails on a hard-coded
+  one in the four report fragments; the emailed copy uses the server twin
+  `perCallFallbackWhy_`.
+- **`window.__EXCEPTION_DAYS_DEPT__` (MFC-11)** is `{ dept: [iso] }` for the
+  viewer's own departments: the one-department exception days, beside the
+  all-department `__EXCEPTION_DAYS__`. `isCompanyHolidayIso_(iso, holidaysOnly,
+  dept)` reads it only when a department is passed -- today by the IR
+  comparison preview (`irRunDept_`), mirroring the server's
+  `computePriorWindow_(from, to, dept)`.
 - **The diagonal wave, and where a spotlight has to stop scrolling (R18b,
   owner).** Two small motion/geometry rules that are easy to reimplement
   wrongly. (1) `waveIn_(container, selector)` (script-1-core) staggers a grid
@@ -2148,7 +2178,7 @@ behind the removed button.
 - **Top-tab router (Phase C).** (Moved here from CLAUDE.md in the F8b trim
   pass -- LIVE TRUTH, unchanged.) The header nav is a row of tab buttons plus two
   `.header-menu` dropdown groups — **Reports** (Individual, Agent day + the
-  admin-vetted Inbound / Direct; the Outbound modal is retired, G3) and **Admin** (`#admin-menu-btn`: Alerts, Outlier Fix, Dept
+  admin-only Inbound / Direct items; the Outbound modal is retired, G3) and **Admin** (`#admin-menu-btn`: Alerts, Outlier Fix, Dept
   Config, Access, Health; Caller Lookup stays a top-level admin tab).
   **Every tab AND every menu item carries a `data-route` plus a stable button
   `id`** — that pair is what the per-modal init functions, the deep links, the
@@ -2573,10 +2603,9 @@ stay pinned by INV-39, INV-53 and INV-06.
   sets inline display). **The Direct view never fetches:** it reads `TDC_`,
   the Team Direct Calls panel's payload, so the panel and the view are ONE
   `getDirectCallReport` per dept + window (pinned in `brief-accordion.test.js`).
-  **The Direct button keeps its own `data-admin-only`**, and `obEffectiveDir_`
-  drops a stored 'direct' to 'both' unless `tdcActive_()` -- the Direct Calls
-  report is vetted separately, so the Outbound report's 6c release of the
-  switch must not release it. **AT-1:** the view's standing explainer
+  **The Direct button has its own release** (`DIRECT_VETTING_GATE_`, open to
+  managers since 2026-12-14, #98), separate from the switch's 6c one, so
+  `obEffectiveDir_` drops a stored 'direct' to 'both' unless `tdcActive_()`. **AT-1:** the view's standing explainer
   (Connected, the off-roster dialler count, "Export and Copy still produce the
   inbound table", Direct's busy rule) is the `#dqe-table-info` ⓘ beside the
   table title (`obInfoSync_`, hidden on Inbound); only state notes (Neon
@@ -2619,10 +2648,10 @@ stay pinned by INV-39, INV-53 and INV-06.
   The Outbound summary and Callbacks no longer follow this toggle -- they are
   the Insights brief's own rows (next bullets). Drivers that walk the INBOUND
   table pin `cdr.dept.direction='in'`. The original Batch D text follows.
-  `#dept-dir-switch` (admin-only until the Outbound report's 6c release; the
+  `#dept-dir-switch` (released to managers 2026-12-02, Operator State #63; the
   6c pin in `cross-file-pins.test.js` moves it with the gate and the two outbound sections under the table).
-  The client's permission IS the switch's visibility (`obAllowed_`), so
-  view-as-manager falls back to Inbound with no role check. Outbound and Both
+  The client's permission IS the switch's visibility (`obAllowed_`), with no
+  role check; View-as shows it too since the release, as a manager sees it. Outbound and Both
   render a SEPARATE table, `#agents-ob-table` (`obViewRender_`, script-5), so
   the inbound `COLUMNS` model, its sort and its exports are untouched -- and
   Export / Copy still produce the inbound table (the view's note says so).
@@ -2653,8 +2682,8 @@ stay pinned by INV-39, INV-53 and INV-06.
   (`talkAll` -- time on the phone, the one sum that means something). The
   Outbound-only view lists only agents who placed a call (AC-4). Every
   Transfer % cell tints through the one `xferTier_` rule (AC-5: amber 30-32 %
-  inclusive, red above). The agent panel's admin-only Direct tab
-  (`apDirectTableHtml_`, AC-6) lists the day's direct calls -- outside
+  inclusive, red above). The agent panel's Direct tab
+  (`apDirectTableHtml_`, AC-6; managers too since #98) lists the day's direct calls -- outside
   callers labelled by how they reached the agent (their direct line / a main
   line, DID-3), a ring missed while busy naming who that other call was with
   (`busy_with`, never a number) -- under a summary block that counts every
@@ -2742,21 +2771,26 @@ stay pinned by INV-39, INV-53 and INV-06.
   panel in `.dept-side` gets the button in its header.
   The text below describes the original fold. `#dept-team-direct`, a collapsed `<details>` under Team Outbound in the side
   column: the Direct Calls report's figures for the page's dept and dates,
-  through the report's OWN `getDirectCallReport` (admin-only while vetted), so
-  the card and the report can never disagree -- answered (missed, busy, int /
+  through the report's OWN `getDirectCallReport` (released to
+  managers 2026-12-14, #98), so the card and the report can never disagree -- answered (missed, busy, int /
   ext), answer % (busy excluded), outbound (int / ext), a per-agent table, the
-  D1 coverage note, and a button that opens the report on the same dept and
-  dates, run (`tdcOpenReport_`). LAZY: nothing is fetched until it is opened,
+  D1 coverage note, and a button (`tdcOpenReport_`) that -- MFC-4 -- opens the
+  report modal on the same dept and dates, run, for an ADMIN outside View-as
+  only; for everyone else it reads "Show in the agent table" and switches the
+  agent table to its Direct view on this page (the modal is the admin's, #98,
+  and its dept select is locked to a manager's landing dept). LAZY: nothing is fetched until it is opened,
   then once per dept + window (`TDC_.key`, seq-guarded); `tdcSync_` rides
-  `obViewSync_`, so it follows every render. `data-admin-only` plus
-  `tdcActive_` (admin, not View-as). Pinned by `drive-deptoutbound.js`.
+  `obViewSync_`, so it follows every render. Its client
+  gate is `tdcActive_` (admin or manager, View-as included, not while paused). Pinned by `drive-deptoutbound.js`.
 - **Outbound on the Overview tiles and under the outbound table (owner 2026-10, Batch E; moved by UX-1).**
-  Both admin-only until the 6c release. **Tiles (E2):** `ovBuildOutboundLine_`
+  Both released to managers 2026-12-02 (#63); the direct-line row below stays
+  admin-only. **Tiles (E2):** `ovBuildOutboundLine_`
   (script-3) adds one violet line (`.ov-dir-pill` "Outbound", Placed, Conn +
   connect %) under ATT on every grid tile and expanded sub-queue card, for the
   SAME card window the inbound stats show; a window that starts before outbound
-  capture (YTD) adds "since <capture start>". The server ships `dept.outbound`
-  only to admins and only when its Neon read worked, so "render when present"
+  capture (YTD) adds "since <capture start>". The server strips `dept.outbound`
+  for non-admins only while the switch is held or reporting is paused (#99),
+  and ships it only when its Neon read worked, so "render when present"
   is the whole client gate. **OVD-1 / OVD-2 (owner 2026-11-02): the tile's direct-line row** --
   `ovBuildOutboundLine_` returns `ovBuildObRow_` (the outbound text + chips)
   + `ovBuildDirectLine_` (a blue "Direct lines" pill, the answer rate with an
@@ -2781,8 +2815,8 @@ stay pinned by INV-39, INV-53 and INV-06.
   the table's total (`insObHeadText_` / `insObOwnScope_`'s `scope`). It
   shows wherever `obAllowed_()` holds -- Step 3 (owner 2026-10-16): no longer
   tied to the outbound COLUMNS toggle; for the admin it is mounted in the
-  Insights brief's Outbound ROW (the accordion bullet below) -- so View-as
-  and managers never fetch. A prior window that starts before capture shows
+  Insights brief's Outbound ROW (the accordion bullet below) -- so a viewer
+  it refuses (outbound paused, #99) never fetches. A prior window that starts before capture shows
   no comparison and says why. A repeat sync of the same windows repaints from
   the last result. The fold persists as `ob` in the Insights folds store and
   is open by default. Rendered-gated by `drive-outbound-e.js` (incl. its
@@ -2837,8 +2871,8 @@ stay pinned by INV-39, INV-53 and INV-06.
   screen); a plain My Department landing while the switch is hidden; Step 3: the link
   opens the brief's Callbacks ROW -- `insBriefToggle_('callbacks', true)`, or
   `INS_BRIEF_OPEN_.callbacks` before the brief exists -- and never touches the
-  direction switch). It shows wherever `obAllowed_` holds (admin-only
-  until 6c, hidden in View-as; independent of the direction switch) and
+  direction switch). It shows wherever `obAllowed_` holds (admins and,
+  since 6c, managers; independent of the direction switch) and
   PRELOADS (Step 3 #8, owner 2026-10-16) -- ONLY while My Department is the
   page (`insCbOnDeptPage_`: the dept page also renders under the Overview
   landing, which must fetch nothing for it; entering the page re-syncs via
@@ -2912,8 +2946,9 @@ stay pinned by INV-39, INV-53 and INV-06.
   load at once). The Direct lines table (`obDlTableHtml_` + the delegated
   `obDlWireTable_`) nests people under their department; a person with
   unreturned callers loads `getOutboundDirectRepeats({owner, minAttempts:1})`.
-  Explanations sit in a closed `<details class="ob-howto">`. Still
-  ADMIN-ONLY while vetted (managers get their own department after). Pinned
+  Explanations sit in a closed `<details class="ob-howto">`.
+  Managers have it for their own department since 2026-12-02; the Overview
+  department table stays ADMIN-ONLY. Pinned
   by `drive-callbacks.js` and `drive-cbdept.js`.
 - **Split summaries everywhere a total has parts (SB-1..SB-6, owner
   2026-10-28).** The callback rule above, generalised: where several counts
@@ -3544,6 +3579,27 @@ rules: Operator State #81.
   admin who has switched it on learns the callbacks still leave the day out.
   The heatmap, its cell drill and the insurer daily drill DO follow it (their
   calls go through `excReq_`) and sit under their report's own note.
+- **A second page note: a comparison on mixed bases (QSV-5, owner
+  2026-12-24).** Under `QUEUE_SPLIT_SCOPE=dept` a report counts a
+  department's OWN queues, but an earlier period can still be counted over
+  ALL queues when its raw queue names are not mapped to the department (a
+  renamed queue whose old name was never added, QSV-2). The change figures
+  then compare unlike things, and the page says so in a `.ds-note.qs-basis-note`
+  (caution edge, `role="status"`): `#dept-qs-note` under My Department's
+  exception-day note, and `qsBasisNoteUpsert_` under the exception-day note of
+  `individual-results` / `insights-results`. ONE wording function,
+  `qsBasisNoteText_({ depts, prior, months, admin })` (script-1-core, pure):
+  the earlier period by date, the department(s) by name, the trend months when
+  there are any, and -- only on `isAdminView_()` -- where to fix it. The
+  server decides: `meta.queueSplitPriorFellOpen` (+ `...Depts` in a combined
+  view) on My Department, `meta.queueSplitAllQueue = { prior, months }` on the
+  Individual Report and Insights, both from `Data.gs::qsMixedBasis_`. No note
+  when the SHOWN window itself fell open (everything is all-queue together),
+  and none for a quiet-window zero. The Insights copy is hidden while the
+  brief shows, like the exception-day note there (the page's own note covers
+  the comparison; the trend-month sentence is then not on screen). Pinned by
+  `manager-numbers.test.js` (rule, payloads, wording) and `drive-exceptions.js`
+  (rendered, both roles).
 - **The admin switch.** The note's `[data-exc-toggle]` button carries
   `data-admin-only`, so View-as hides it; the server ignores a non-admin's
   `includeExceptionDays` anyway (`setExceptionIncludeFromReq_`). It flips

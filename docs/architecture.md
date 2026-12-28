@@ -77,7 +77,7 @@ External CDR system (telephony provider)
 
 | Layer | Apps Script project | Files (representative) | This repo path |
 |---|---|---|---|
-| CSV ingest | CDR Import | `autoImport.js`, `importBulkCSVsFromDrive.js` (pending Drive auth), `AbandonedFilter.js` + `AbandonedFilterDialog.html` (the abandoned-call filter dialog, AF-1), `CDR Tools.js`, `DeleteOldSheets.js`, `neonWrite.js`, `inboundCalls.js` (per-call inbound capture -> Neon `inbound_calls` + `backfillInboundCalls`), `outboundCalls.js` (per-call outbound capture -> Neon `outbound_calls` + `backfillOutboundCalls`, Option B), `directCallMetrics.js` (direct-extension call metrics, cdr-import-only), `NeonMirror.js` (the deferred Neon mirror queue drain), `queueSplitSample.js`, `qcdDqeDiagnostic.js` (read-only QCD-vs-DQE gate diagnostic, Operator State #66), `execCeilingProbe.js` (execution-ceiling probe, #70), `propRegistry.js` (the cdr-import Script Property registry), `buildStamp.js`, `appsscript.json` | `apps-script/cdr-import/` |
+| CSV ingest | CDR Import | `autoImport.js`, `importBulkCSVsFromDrive.js` (editor-run; status in Operator State #35), `AbandonedFilter.js` + `AbandonedFilterDialog.html` (the abandoned-call filter dialog, AF-1), `CDR Tools.js`, `DeleteOldSheets.js`, `neonWrite.js`, `inboundCalls.js` (per-call inbound capture -> Neon `inbound_calls` + `backfillInboundCalls`), `outboundCalls.js` (per-call outbound capture -> Neon `outbound_calls` + `backfillOutboundCalls`, Option B), `directCallMetrics.js` (direct-extension call metrics, cdr-import-only), `NeonMirror.js` (the deferred Neon mirror queue drain), `queueSplitSample.js`, `qcdDqeDiagnostic.js` (read-only QCD-vs-DQE gate diagnostic, Operator State #66), `execCeilingProbe.js` (execution-ceiling probe, #70), `bulkNeonFinish.js` (the bulk run's own Neon copy, BM-1 / BRS-1), `historyStatus.js` (the `History Status` tab, HST-1, #105), `finishOwed.js` ("Finish what is owed": the unattended chain that works through it, FWO-1, #106), `runLedger.js` (the `Run Ledger` writer, RLG-1, #107 -- the SAME file is in cdr-report), `historyProbes.js` (two read-only history tools, HPR-1/2), `splitMultiDay.js` (splits a multi-day export into per-day tabs), `transferFilter.js` + `TransferShapesDialog.html` (the read-only transfer-shape probe), `queueSplitTalkProbe.js` (F41-0, #97), `directDialReport.js` (the monthly direct-line report import, DDR-1, #102), `ringCentralAdapter.js` (the RingCentral Call Records -> 8x8 Raw Data converter; step 1, NOT wired into the import -- [ringcentral-migration-plan.md](ringcentral-migration-plan.md)), `historyStatus.js` (publishes the `History Status` tab, HST-1 -- see "History Status" below), `propRegistry.js` (the cdr-import Script Property registry), `buildStamp.js`, `appsscript.json` | `apps-script/cdr-import/` |
 | Per-agent aggregation + downstream tooling | CDR Report | `buildDQEHistoricalData.js`, `DQEdrilldown.js`, `DQEDrilldownSidebar.html`, `dashboardCDR.js`, `dataFilters.js` (extraction sidebar), `dbHistorical.js`, `emailDailyReport.js`, `neonWrite.js`, `neonbackfill.js`, `inboundCallsExport.js` (Neon `inbound_calls` -> "Inbound Calls" fallback tab), `insuranceNumbers.js` (insurer-number hashing -> Neon `insurance_numbers`), `outboundCallsExport.js` (Neon `outbound_calls` -> "Outbound Calls" fallback tab), `sheetRepairs.js` (the DQE coercion repairs, the duplicate merge, the date-column census + Phase 1 normalize, the Phase 2 nightly sort check), `sheetSpace.js` (workbook cell-space trim, Operator State #62), `neonEgress.js`, `queueOverlapAudit.js`, `propRegistry.js` (the cdr-report Script Property registry), `buildStamp.js`, `CDR Tools menu.js`, `appsscript.json` | `apps-script/cdr-report/` |
 | Manager dashboard | Department Dashboard (standalone) | `Code.gs`, `Auth.gs`, `Data.gs`, `DayQuickView.gs` (QV-2: the day quick view's one request), `Config.gs`, `BuildStamp.gs`, `Setup.gs`, `Util.gs`, `Diagnostics.gs`, `MissedCallsReport.gs`, `IndividualReport.gs`, `InsightsReport.gs`, `InboundReport.gs`, `DirectCallReport.gs`, `OutboundReport.gs`, `AgentHome.gs`, `AgentDay.gs` (the 6d agent-day interaction view), `Coaching.gs`, `CallerLookup.gs`, `CompanyOverview.gs`, `QCDReport.gs`, `Alerts.gs`, `Notifications.gs` (Step 5: alert history, test send, the stricter-only manager layer), `AlertReasons.gs` (Step 5c: the admin-trial alert reasons), `Digest.gs`, `OrphanFix.gs`, `DeptConfig.gs`, `Escalations.gs`, `NeonRead.gs`, `NeonKeepWarm.gs`, `CacheWarm.gs`, `IngestWatchdog.gs`, `PipelineWatch.gs`, `NeonBackup.gs`, `NeonCoverage.gs`, `NeonRetention.gs`, `SheetCoverage.gs`, `SystemHealth.gs`, `SmokeCheck.gs`, `QueueReportEmail.gs`, `EmailKit.gs`, `DeptSummaryEmail.gs`, `DqeSilenceWatch.gs`, `dashboard.html`, `styles.html`, `script.html` (an ASSEMBLER -- it splices the `script-N-*.html` fragments into ONE IIFE), `agent.html` + `agentApp.html` (the separate agent-role page), `access_denied.html`, `appsscript.json` | `apps-script/department-dashboard/` |
 | Postgres mirror | shared lib used by both CDR Import and CDR Report | `neonWrite.js` (duplicated across both projects, currently identical) | see [known-issues.md](known-issues.md) |
@@ -144,6 +144,13 @@ several of these — see [known-issues.md](known-issues.md)).
    timezone (in `appsscript.json`) is `America/Chicago`. These don't match
    but the dashboard works around it. See `known-issues.md` if you ever
    touch this.
+7. **The `History Status` tab is a three-project contract (HST-1).**
+   cdr-import writes it, the dashboard's Health row reads it by tab name,
+   `Format` number and column NAMES, and cdr-import reads the export tabs'
+   pending dates back out of cdr-report's Pipeline Health note by the fixed
+   phrase "still to export:". Change one side and the row reads "unknown
+   layout" or the pending dates silently stop showing;
+   `tests/unit/history-status.test.js` pins all three.
 
 ## Pipeline reads the roster for name canonicalization
 
@@ -232,6 +239,66 @@ Operator State #81 has the full list of surfaces, the admin "include them"
 switch and the engines' behaviour on such a day; Regression Scenario S68
 walks it.
 
+## History Status: what each date holds and is owed
+
+Correcting history spans two workbooks, six history sheets, seven Neon tables
+and several pending lists, each with its own signal. cdr-import's
+`historyStatus.js` (HST-1, Operator State #105) gathers them into ONE tab,
+`History Status`, in the CDR Report workbook: a row per date for yesterday
+back 30 days, plus any date still on a list.
+
+- **Reads (nothing else is written):** the six history sheets' date columns,
+  QCD call totals, one grouped count per Neon table, the `Build Ledger`,
+  the last 6000 `Pipeline Health` rows, the `Call_Legs_*` tabs in the CDR
+  Import workbook, and every pending list -- the bulk queue, `Pending
+  Archive`, the import retry ledger, the bulk run's Neon copy (queued, held,
+  failed or stalled), the `Neon Mirror Queue`, both export tabs' pending
+  dates, and `BULK_FAILED_DATES` (bulk dates that failed, kept after the
+  closing alert).
+- **Says, per date:** what it holds, what it is owed (from evidence, never
+  from absence alone -- a weekend's empty sheets are not owed), whether it
+  needs a person (`you`) or is clearing on its own (`auto`), and the next
+  action.
+- **Published by:** the nightly retention prune (the guaranteed refresh), a
+  completed daily import when time is left, a bulk run's close, the bulk Neon
+  copy's finish / stop / give-up, and CDR Tools -> Refresh History Status.
+  The publish never throws into the path it rides on.
+- **Read by:** the dashboard's `history-owed` Health row
+  (`SystemHealth.gs::healthHistoryOwedVerdict_`). The dashboard never writes
+  the tab (INV-01).
+
+It is a status view, not a third ledger: it holds no state of its own beyond
+`BULK_FAILED_DATES`, and the tab is rebuilt whole on every publish. It holds
+dates, counts and list names only -- never a caller's number or hash.
+
+**Acting on it: "Finish what is owed" (`finishOwed.js`, FWO-1, Operator State
+#106).** One menu action shows a plan and then runs, from its own one-shot
+trigger and under one script lock per run, the chain a person used to click
+through: an open bulk queue to its end (the bulk run's headless core,
+`bulkQueueRun_`; `processBulkQueue` is the same core behind UI prompts), one
+retry of the dates a bulk run failed on, Pending Archive, the bulk run's Neon
+copy (a `BULK_HOLD_NEON` hold is respected), the deferred mirror queue, a
+re-mirror of any archive mirror gap, and Make a date whole for each date it
+may fix. It decides from a fresh `historyStatusBuild_` -- never from the
+published tab -- and it is bounded on purpose: three failing bulk dates in a
+row stop it with the queue open, a date is made whole at most twice for the
+same owed codes, and a run the platform kills is picked up by a fallback
+trigger. It ends with one email, one `finishOwed` Pipeline Health row and a
+republished tab.
+
+**The `Run Ledger` tab is the fourth three-project contract (RLG-1, Operator
+State #107).** cdr-import and cdr-report append one row per APPLY run of a
+one-time repair (and each "Finish what is owed" session's start and end) to
+the `Run Ledger` tab of the CDR Report workbook, through `runLedger.js` -- one
+identical file in both projects, with each project's own `runLedgerHome_()`
+saying which project it is and how it reaches the workbook. Columns: Ran At |
+Project | Tool | Outcome | Rows | Notes | Build Stamp. The dashboard reads it
+for two Health rows (`run-ledger`, `finish-owed`) and never writes it
+(INV-01). It exists because a project's Script Properties are invisible to
+the other two: before it, the Health page could not say whether a repair had
+been run. Notes hold counts and dates only -- the writer blanks anything
+shaped like a phone number, a call id or a hash.
+
 ## Cross-project writes from the dashboard
 
 Until OrphanFix.gs shipped, the dashboard had ZERO write paths into
@@ -298,15 +365,15 @@ is canonical and reflects current code.
 | Individual / Peer Comparison | `IndividualReport.gs` | `getIndividualReportInit`, `getIndividualReport`, `sendIndividualReportEmail` | `individual:v16:`, `individual_active:v3:` | no |
 | Performance Report | RETIRED (PR->Insights consolidation; `PerformanceReport.gs` deleted -- `deltaBlock_` moved to `Util.gs`; legacy `#/report/performance` deep links land on Insights) | — | — | — |
 | Compare Ranges | RETIRED (CR->Insights consolidation; `CompareRangesReport.gs` deleted -- Insights custom-prior mode + the vs-Prior chart basis replace it; legacy `#/report/compare` deep links land on Insights) | — | — | — |
-| Company Overview | `CompanyOverview.gs` | `getCompanyOverview` | `companyOverview:v32` | partial (admin-only `companyAggregate`, `pipelineFreshness`, `orphanNag`, `unmappedQcd` fields; plus the tiles' `outbound` line while the 6c gate stands) |
+| Company Overview | `CompanyOverview.gs` | `getCompanyOverview` | `companyOverview:v32` | partial (admin-only `companyAggregate`, `pipelineFreshness`, `orphanNag`, `unmappedQcd` fields; plus the tiles' direct-line row, always; the tiles' `outbound` line only while its release switch is on (released 2026-12-02) or reporting is paused, #99) |
 | Overview YTD chart trend (the chart's own payload when the range control is YTD -- the 90-day series ride the Company Overview blob above; the full series would blow its ~100KB cap) | `CompanyOverview.gs` | `getOverviewChartTrend` | `overviewChartYtd:v5` | partial (admin-only `company` -- the Company aggregate LINE, weighted % answered + abandoned % + (MD2) avg answer time, the last admin-only; this endpoint is manager-or-admin with a SHARED cache, so unlike `companyAggregate` it cannot ride a wholesale strip: `ovStripChartTrend_` removes the field on serve, fail-closed, on all three return paths -- cache hit, degraded, fresh) |
 | DQE-silence watchdog (push twin of the tile badge) | `DqeSilenceWatch.gs` | (trigger-driven; `runDqeSilenceCheckNow` admin RPC) | (no cache; state in `DQE_SILENCE_STREAKS`) | admin-only |
 | QCD (retired as a standalone report -- QCD->Insights consolidation; queue data lives in Insights Queue health) | `QCDReport.gs` | `getQcdAllDepartments` (all-departments daily report, open to all signed-in users; `computeQcdReport_` serves Insights + the snapshots) | `qcdAll:v6:` | no (all-dept report is company-wide read-only) |
 | Insights Report (period comparison: team rollup + per-agent cards) | `InsightsReport.gs` | `getInsightsReportInit`, `getInsightsReport`, `sendInsightsReportEmail` | `insights:v32:` | no (per-dept gate like IR/PR/CR) |
-| Inbound Report (per-call inbound view from Neon `inbound_calls`) | `InboundReport.gs` | `getInboundReport`, `getInboundInsurerDaily`, `getInboundHeatmap` (weekday×hour abandon heatmap; degrades to the `Inbound Calls` SHEET when Neon is unreachable -- mirrored bucketing + two-arm dept attribution, never cached, disclosed via `meta.fallbackSource`, cell drill suppressed), `getCallJourney` (per-call path drill; manager fallback entitlement-gated via the dept's own Missed report, F-4; the inbound arm degrades to the `Inbound Calls` sheet cols 18-22 when Neon is unreachable -- same auth, disclosed, journey cells windowed by INBOUND_EXPORT_JOURNEY_DAYS; the outbound arm has no fallback. `kind:'outbound'` also serves the OUTBOUND call an internal assist was placed from -- the one place a dept sees another dept's customer call, gated by a SERVER-RE-DERIVED capability: an internal record must link to it AND itself be drillable by that manager. Owner ruling in docs/known-issues.md) | `inbound:v18:`, `inboundHeatmap:v5:` | TEMPORARILY admin-only while vetted (per-dept manager path kept intact); `getCallJourney` is manager-reachable for own dept |
-| Direct Call Report (per-agent direct-extension metrics from Neon `direct_call_history`; DC-1: degrades to the `Direct Call History` SHEET when Neon is unreachable -- that sheet is the PRIMARY and Neon the mirror, so the fallback's figures are COMPLETE; shared shaper, never cached) | `DirectCallReport.gs` | `getDirectCallReport` | `directCall:v9:` | TEMPORARILY admin-only while the busy carve-out is vetted (per-dept manager path kept intact) |
-| Outbound Report ("did we call back the ones who abandoned?" + per-agent outbound activity from Neon `outbound_calls`; abandon denominator = the Inbound report's Abandoned population verbatim) | `OutboundReport.gs` | `getOutboundReport`, `getOutboundUncalled` (not-called-back drill, uncached), `getOutboundCalledBack` (the called-back list, CE-2, uncached), `getOutboundDirectCallbacks` + `getOutboundDirectRepeats` (CE-3: unanswered calls to a person's line, misdials out since FO-1; both fall back to the Inbound + Outbound Calls tabs when Neon is unreachable, FO-2), `getDeptOutboundSummary` (the My Department Outbound / Both view, Team Outbound and the Outbound summary under the outbound table (UX-1) -- the report's per-agent half, Batch D), `probeOutboundSourceAgreement` (editor-run, read-only, Operator State #74) | `outboundReport:v12:`, `deptOutbound:v2:`, `outboundDirect:v6:` | TEMPORARILY admin-only while vetted (per-dept manager path kept intact) |
-| Day quick view (QV-1/QV-2: a team-card day bar's pop-up -- up to 3 days per call, the open day or both neighbours) | `DayQuickView.gs` | `getDayQuickView` (wraps `getDepartmentSummary`, `getMissedCallsReport` and, when asked, `getDeptOutboundSummary` for one-day windows in one execution; inner usage rows suppressed, one `dayView` row, none for a prefetch) | (none of its own -- each part uses its endpoint's) | no (per-dept gate up front; SEC-1; the outbound part keeps its vetting gate; the pop-up itself is admin-only client-side with the day bars) |
+| Inbound Report (per-call inbound view from Neon `inbound_calls`) | `InboundReport.gs` | `getInboundReport`, `getInboundInsurerDaily`, `getInboundHeatmap` (weekday×hour abandon heatmap; degrades to the `Inbound Calls` SHEET when Neon is unreachable -- mirrored bucketing + two-arm dept attribution, never cached, disclosed via `meta.fallbackSource`, cell drill suppressed), `getCallJourney` (per-call path drill; manager fallback entitlement-gated via the dept's own Missed report, F-4; the inbound arm degrades to the `Inbound Calls` sheet cols 18-22 when Neon is unreachable -- same auth, disclosed, journey cells windowed by INBOUND_EXPORT_JOURNEY_DAYS; the outbound arm has no fallback. `kind:'outbound'` also serves the OUTBOUND call an internal assist was placed from -- the one place a dept sees another dept's customer call, gated by a SERVER-RE-DERIVED capability: an internal record must link to it AND itself be drillable by that manager. Owner ruling in docs/known-issues.md) | `inbound:v19:`, `inboundHeatmap:v5:` | TEMPORARILY admin-only while vetted (per-dept manager path kept intact); `getCallJourney` is manager-reachable for own dept |
+| Direct Call Report (per-agent direct-extension metrics from Neon `direct_call_history`; DC-1: degrades to the `Direct Call History` SHEET when Neon is unreachable -- that sheet is the PRIMARY and Neon the mirror, so the fallback's figures are COMPLETE; shared shaper, never cached) | `DirectCallReport.gs` | `getDirectCallReport` | `directCall:v10:` | no -- RELEASED to managers 2026-12-14 for their own dept(s) (`DIRECT_VETTING_GATE_` false, Operator State #98; refused while paused, #99). Managers read it on My Department; the Reports-menu modal and the Overview tile row stay admin-only |
+| Outbound Report ("did we call back the ones who abandoned?" + per-agent outbound activity from Neon `outbound_calls`; abandon denominator = the Inbound report's Abandoned population verbatim) | `OutboundReport.gs` | `getOutboundReport`, `getOutboundUncalled` (not-called-back drill, uncached), `getOutboundCalledBack` (the called-back list, CE-2, uncached), `getOutboundDirectCallbacks` + `getOutboundDirectRepeats` (CE-3: unanswered calls to a person's line, misdials out since FO-1; both fall back to the Inbound + Outbound Calls tabs when Neon is unreachable, FO-2), `getDeptOutboundSummary` (the My Department Outbound / Both view, Team Outbound and the Outbound summary under the outbound table (UX-1) -- the report's per-agent half, Batch D), `probeOutboundSourceAgreement` (editor-run, read-only, Operator State #74) | `outboundReport:v12:`, `deptOutbound:v2:`, `outboundDirect:v6:` | no -- RELEASED to managers 2026-12-02 for their own dept(s) (`OUTBOUND_VETTING_GATE_` false, Operator State #63; refused while paused, #99). The Overview's Callbacks by department stays admin-only (`callbackByDept` stripped for every non-admin) |
+| Day quick view (QV-1/QV-2: a team-card day bar's pop-up -- up to 3 days per call, the open day or both neighbours) | `DayQuickView.gs` | `getDayQuickView` (wraps `getDepartmentSummary`, `getMissedCallsReport` and, when asked, `getDeptOutboundSummary` for one-day windows in one execution; inner usage rows suppressed, one `dayView` row, none for a prefetch) | (none of its own -- each part uses its endpoint's) | no (per-dept gate up front; SEC-1; the outbound part goes through the Outbound report's own gate -- released, refused while paused; the pop-up itself is admin-only client-side with the day bars) |
 | Agent Day (one agent's inbound + outbound calls for a day; the inline agent panel's day strip) | `AgentDay.gs` | `getAgentDay` (the modal + the panel's day view, 6d), `getAgentDayStrip` (the agent's days with activity in a window, at most 31, Batch B) | (none -- uncached) | no (per-dept gate on the agent's roster dept, `agentDayAuthorize_`; SEC-1 window cap) |
 | Coaching worklist (weekly answer-rate flags from Neon `coaching_flags`; SEPARATE from Escalations by owner ruling) | `Coaching.gs` | `getCoachingWorklist`, `updateCoachingFlagStatus` (admin Neon write; closes as met / rotated / dismissed), `previewCoachingFlags`, `saveCoachingDeptRule` / `saveCoachingDeptRules` (per-dept gates, Step 5b; Save all + the flat answer-% gate, CO-1), `previewCoachingManagerEmail` (the held manager email, to the caller), trigger RPCs (+ `runCoachingDelivery_` weekly trigger, `COACHING_DELIVERY_ENABLED`-gated) | (uncached) | admin-only until released |
 | Caller Lookup (per-number communication history: inbound per-call from `inbound_calls`, outbound per-call from `outbound_calls`, day-level outbound history from `call_history_phones` -- all the same hash space) | `CallerLookup.gs` | `getCallerLookup` | (intentionally uncached) | yes |
@@ -406,7 +473,7 @@ Neon Postgres is the long-term archive and the future query backend.
   Consumers: the Caller Lookup communication history (which also reads
   `call_history_phones` day-level aggregates for pre-capture dates)
   and the Outbound report (`OutboundReport.gs` -- callback linkage +
-  per-agent activity, admin-only while vetted).
+  per-agent activity; released to managers 2026-12-02, Operator State #63).
 - **Insurer labeling** (`cdr-report/insuranceNumbers.js`): the
   insurance block in `DO NOT EDIT!` (cols X–AG: header = insurer name,
   rows = that insurer's published numbers) is hashed with the same

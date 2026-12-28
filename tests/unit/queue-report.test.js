@@ -1217,6 +1217,46 @@ test('R43: the SELF-SEND email discloses a partial in the message body', functio
     /Incomplete report/, 'a complete report shows no incompleteness bar');
 });
 
+// MFC-9 (cycle 262, scan F23): a manual send of the engine's TARGET day is the
+// repair for a LATE / FAILED-ALL / NO-SUBSCRIBERS morning, and it used to
+// leave that failure standing on the Health page and in the re-send console.
+test('MFC-9: a manual send of the target day replaces the engine\'s failed outcome; any other date leaves it alone', function () {
+  qvInstall_('admin');
+  h.state.spreadsheet = makeFakeSpreadsheet({
+    sheets: { 'Queue Report Subscribers': [['Email', 'Active', 'Notes'], ['s1@x.com', 'TRUE', ''], ['s2@x.com', 'TRUE', '']] },
+  });
+  h.ctx.MailApp = { sendEmail: function () {} };
+  h.ctx.prevBusinessDayIso_ = function () { return '2026-07-20'; };
+  const LATE = 'LATE 2026-07-20 — QCD data was not ready before the window closed';
+  h.state.props.QUEUE_REPORT_LAST_RESULT = LATE;
+  h.state.props.QUEUE_REPORT_LAST = '2026-07-21T16:00:00.000Z';
+  // The Health page's own classifier (SystemHealth.gs), loaded on its own.
+  const hh = loadGas({ files: ['Config.gs', 'Util.gs', 'SystemHealth.gs'] });
+  const bad = function () { return hh.call('healthOutcomeIsBad_', h.state.props.QUEUE_REPORT_LAST_RESULT); };
+  assert.equal(bad(), true);
+
+  // An OLDER date: sent, and the engine's row -- which is about the target day -- is untouched.
+  h.call('sendQcdAllDeptToSubscribers', { date: '2026-07-10' });
+  assert.equal(h.state.props.QUEUE_REPORT_LAST_RESULT, LATE);
+  assert.equal(h.state.props.QUEUE_REPORT_LAST, '2026-07-21T16:00:00.000Z');
+
+  // The TARGET day, delivered: the outcome is the manual send, and reads healthy.
+  const res = h.call('sendQcdAllDeptToSubscribers', { date: '2026-07-20' });
+  assert.equal(res.markerClaimed, true);
+  assert.match(h.state.props.QUEUE_REPORT_LAST_RESULT, /^Sent 2026-07-20 to 2 subscribers \(manual send by admin@x\.com\) at /);
+  assert.notEqual(h.state.props.QUEUE_REPORT_LAST, '2026-07-21T16:00:00.000Z', 'with its own timestamp');
+  assert.equal(bad(), false, 'the Health row and the re-send console stop showing the missed send');
+
+  // Nothing delivered (the send failed): no claim, and the engine's outcome stands.
+  h.state.props.QUEUE_REPORT_LAST_RESULT = LATE;
+  h.ctx.MailApp = { sendEmail: function () { throw new Error('quota'); } };
+  const none = h.call('sendQcdAllDeptToSubscribers', { date: '2026-07-20', force: true });
+  assert.equal(none.markerClaimed, false);
+  assert.equal(h.state.props.QUEUE_REPORT_LAST_RESULT, LATE);
+  delete h.ctx.resolveUser_;
+  delete h.ctx.prevBusinessDayIso_;
+});
+
 // ENG-8 (broad-scan 2026-09-23): the manual subscriber blast reported a
 // refused, subscriber-less or all-failed run as "Sent … to 0 subscribers".
 test('ENG-8: the manual blast flags no-subscribers and all-failed, and refuses a PARTIAL compute', function () {

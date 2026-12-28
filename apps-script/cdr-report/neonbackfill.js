@@ -69,7 +69,10 @@ function nbResumeKey_(row, keyCols) {
   }).join('\u0001');
 }
 
-function nbResumeRead_(props, prop, data, keyCols) {
+// CTL-3 (scan F35): `win` names the date window the run is limited to, for a
+// backfill that has one. Rows the old window skipped sit ABOVE the pointer, so
+// resuming a different window at the same index would leave them out for good.
+function nbResumeRead_(props, prop, data, keyCols, win) {
   var raw = props.getProperty(prop);
   if (!raw) return 0;
   var st = null;
@@ -83,21 +86,23 @@ function nbResumeRead_(props, prop, data, keyCols) {
   var idx = parseInt(st.index, 10);
   if (isNaN(idx) || idx < 0) idx = 0;
   var why = null;
-  if (st.rowCount !== data.length) {
+  if (st.window !== win) {
+    why = 'the date window changed (' + (st.window || 'not recorded') + ' -> ' + (win || 'none') + ')';
+  } else if (st.rowCount !== data.length) {
     why = 'row count changed (' + st.rowCount + ' -> ' + data.length + ')';
   } else if (idx < data.length && nbResumeKey_(data[idx], keyCols) !== st.key) {
     why = 'the row at index ' + idx + ' changed ("' + st.key + '" -> "'
       + nbResumeKey_(data[idx], keyCols) + '")';
   }
   if (why) {
-    Logger.log(prop + ': the sheet changed since the last run -- ' + why
+    Logger.log(prop + ': the last run cannot be continued -- ' + why
       + '. Restarting from 0 so no row is skipped (T-8).');
     return 0;
   }
   return idx;
 }
 
-function nbResumeWrite_(props, prop, idx, data, keyCols) {
+function nbResumeWrite_(props, prop, idx, data, keyCols, win) {
   props.setProperty(prop, JSON.stringify({
     index: idx,
     rowCount: data.length,
@@ -105,6 +110,7 @@ function nbResumeWrite_(props, prop, idx, data, keyCols) {
     // CRT-6: lets the nightly sort tell a live multi-run backfill from an
     // abandoned pointer (nbResumeRead_ ignores it).
     writtenAt: new Date().toISOString(),
+    window: win,   // CTL-3 (absent for a backfill with no window)
   }));
 }
 
@@ -310,6 +316,52 @@ function sanitizeSlotCellForNeon_(raw) {
 }
 
 
+// -- CTL-2 (FO-261-17): fill-only inserts, inline ------------------------------
+//
+// The two DO NOTHING backfills bound every value of every row (37 for DQE, 12
+// for QCD), the slow part of JDBC here. They now go through neonWrite.js's
+// neonInsertInline_ like the upsert (BU-2, INV-68). Its per-row fallback for an
+// oversize row is the daily writer's own bound insert, whose statement ends in
+// DO UPDATE -- so the connection handed to it swaps that tail for the fill-only
+// one, and REFUSES a statement it cannot swap: a fill must never overwrite.
+var NB_DQE_FILL_TAIL_ = ' ON CONFLICT ON CONSTRAINT uq_dqe_history DO NOTHING';
+var NB_QCD_FILL_TAIL_ = ' ON CONFLICT ON CONSTRAINT uq_qcd_history DO NOTHING';
+
+/** Rows newly inserted (skipped conflicts are not counted), or -1 when the driver gives no count. */
+function nbInsertFillOnly_(conn, head, updateTail, fillTail, rows, tupleFn, boundFn) {
+  var inserted = 0, known = true;
+  var counted = function (st, result) {
+    var n = st.getUpdateCount();
+    if (n >= 0) inserted += n; else known = false;
+    return result;
+  };
+  var fillConn = {
+    createStatement: function () {
+      var st = conn.createStatement();
+      return {
+        execute: function (sql) { return counted(st, st.execute(sql)); },
+        close: function () { st.close(); }
+      };
+    },
+    prepareStatement: function (sql) {
+      if (sql.slice(-updateTail.length) !== updateTail) {
+        throw new Error('nbInsertFillOnly_: unexpected statement ending -- refusing, it could overwrite stored rows.');
+      }
+      var st = conn.prepareStatement(sql.slice(0, -updateTail.length) + fillTail);
+      return {
+        setString: function (i, v) { st.setString(i, v); },
+        setInt: function (i, v) { st.setInt(i, v); },
+        setDouble: function (i, v) { st.setDouble(i, v); },
+        execute: function () { return counted(st, st.execute()); },
+        close: function () { st.close(); }
+      };
+    }
+  };
+  neonInsertInline_(fillConn, head, fillTail, rows, tupleFn, boundFn);
+  return known ? inserted : -1;
+}
+
+
 // -- DQE backfill ------------------------------------------------------------
 
 function backfillDQEHistory() {
@@ -339,7 +391,7 @@ function backfillDQEHistory() {
     return;
   }
 
-  var BATCH_SIZE     = 50;
+  var BATCH_SIZE     = 200;   // CTL-2: the commit + resume unit; statements are packed by size
   var TIME_LIMIT_MS  = 240000;
   var startTime      = Date.now();
 
@@ -412,54 +464,8 @@ function backfillDQEHistory() {
       conn.setAutoCommit(false);
 
       try {
-        var placeholderRow  = '(' + new Array(35).fill('?').join(',') + ",NULLIF(?, '')::int,NULLIF(?, '')::int)";   // +queue_split (Phase 1), +after_hours pair (Batch 3)
-        var allPlaceholders = batch.map(function() { return placeholderRow; }).join(',');
-
-        var sql = 'INSERT INTO dqe_history (' +
-          'month_year, call_date, agent_name, queue_extensions, ' +
-          'total_unique, total_rung, total_missed, total_answered, ttt, att, ' +
-          'slot_0800_0830, slot_0830_0900, slot_0900_0930, slot_0930_1000, slot_1000_1030, ' +
-          'slot_1030_1100, slot_1100_1130, slot_1130_1200, slot_1200_1230, slot_1230_1300, ' +
-          'slot_1300_1330, slot_1330_1400, slot_1400_1430, slot_1430_1500, slot_1500_1530, ' +
-          'slot_1530_1600, slot_1600_1630, slot_1630_1700, slot_1700_1730, ' +
-          'abandoned_parent_ids, abandoned_missed_ids, abandoned_missed_times, ' +
-          'avg_abd_wait, csr_avg_abd_wait, queue_split, after_hours_answered, after_hours_ttt' +
-          ') VALUES ' + allPlaceholders +
-          ' ON CONFLICT ON CONSTRAINT uq_dqe_history DO NOTHING';
-
-        var stmt = conn.prepareStatement(sql);
-        var p = 1;
-        for (var b = 0; b < batch.length; b++) {
-          var row = batch[b];
-          stmt.setString(p++, row.monthYear);
-          stmt.setString(p++, row.callDate);
-          stmt.setString(p++, row.agentName);
-          stmt.setString(p++, row.queueExtensions);
-          stmt.setInt(p++,    row.totalUnique);
-          stmt.setInt(p++,    row.totalRung);
-          stmt.setInt(p++,    row.totalMissed);
-          stmt.setInt(p++,    row.totalAnswered);
-          stmt.setString(p++, row.ttt);
-          stmt.setString(p++, row.att);
-          for (var s = 0; s < 19; s++) {
-            stmt.setString(p++, row.slots[s] || null);
-          }
-          stmt.setString(p++, row.abParentIds);
-          stmt.setString(p++, row.abMissedIds);
-          stmt.setString(p++, row.abMissedTimes);
-          stmt.setString(p++, row.avgAbdWait);
-          stmt.setString(p++, row.csrAvgAbdWait);
-          stmt.setString(p++, row.queueSplit ? String(row.queueSplit) : null);
-          stmt.setString(p++, neonBindIntOrNull_(row.afterHoursAnswered));   // Batch 3 (AJ)
-          stmt.setString(p++, neonBindIntOrNull_(row.afterHoursTtt));        // Batch 3 (AK)
-        }
-
-        stmt.execute();
-        // getUpdateCount() reports rows ACTUALLY inserted; ON CONFLICT
-        // DO NOTHING skips aren't counted. Fall back to batch.length only
-        // if the driver returns -1 (no update count available).
-        var dqeAffected = stmt.getUpdateCount();
-        stmt.close();
+        var dqeAffected = nbInsertFillOnly_(conn, DQE_INSERT_HEAD_, DQE_INSERT_TAIL_, NB_DQE_FILL_TAIL_,
+          batch, dqeInlineTuple_, dqeBoundInsert_);
         conn.commit();
 
         var dqeInserted = (dqeAffected >= 0 ? dqeAffected : batch.length);
@@ -535,7 +541,6 @@ function backfillDQEHistoryUpsert() {
 
   var props      = PropertiesService.getScriptProperties();
   var sanTally   = nbNewSanTally_();   // T-7
-  var startIndex = nbResumeRead_(props, 'DQE_UPSERT_RESUME', data, NB_DQE_KEY_COLS_);   // T-8
   // Optional date floor: when DQE_UPSERT_SINCE (YYYY-MM-DD) is set, only
   // rows with call_date >= it are upserted -- so after a bulk rebuild of
   // just a few recent days you can mirror only those instead of the whole
@@ -556,6 +561,8 @@ function backfillDQEHistoryUpsert() {
       + ') -- nothing would match. Nothing was written; fix the two dates and run again.');
     return;
   }
+  var win = (sinceFloor || '') + '..' + (untilCap || '');   // CTL-3
+  var startIndex = nbResumeRead_(props, 'DQE_UPSERT_RESUME', data, NB_DQE_KEY_COLS_, win);   // T-8
   Logger.log('DQE upsert: starting at index ' + startIndex + ' of ' + data.length
     + (sinceFloor ? ' (date floor >= ' + sinceFloor + ')' : '')
     + (untilCap ? ' (date ceiling <= ' + untilCap + ')' : ''));
@@ -581,7 +588,7 @@ function backfillDQEHistoryUpsert() {
   try {
     while (i < data.length) {
       if (Date.now() - startTime > TIME_LIMIT_MS) {
-        nbResumeWrite_(props, 'DQE_UPSERT_RESUME', i, data, NB_DQE_KEY_COLS_);
+        nbResumeWrite_(props, 'DQE_UPSERT_RESUME', i, data, NB_DQE_KEY_COLS_, win);
         Logger.log('Time limit reached. Resume saved at index ' + i +
           '. Upserted: ' + totalUpserted + '. Run again to continue.');
         nbSanTallyLog_('DQE upsert', sanTally);
@@ -678,7 +685,7 @@ function backfillDQEHistoryUpsert() {
           + neonInlineNote_(inlineRes).replace(/^ \(/, ', ').replace(/\)$/, '') + '). Cumulative: ' + totalUpserted);
       } catch (e) {
         try { conn.rollback(); } catch (re) {}
-        nbResumeWrite_(props, 'DQE_UPSERT_RESUME', batchStartIdx, data, NB_DQE_KEY_COLS_);
+        nbResumeWrite_(props, 'DQE_UPSERT_RESUME', batchStartIdx, data, NB_DQE_KEY_COLS_, win);
         Logger.log('Batch failed, rolled back. Resume at ' + batchStartIdx + '. Error: ' + e.message);
         nbPipelineRow_(ss, 'dqeUpsert', 'failure', totalUpserted, startTime,
           'batch starting at index ' + batchStartIdx + ' threw: ' + e.message + ' -- resume pointer saved');
@@ -1115,40 +1122,8 @@ function backfillQCDHistory() {
 
       // Execute the batch on the persistent connection
       try {
-        var placeholderRow  = '(' + new Array(12).fill('?').join(',') + ')';
-        var allPlaceholders = batch.map(function() { return placeholderRow; }).join(',');
-
-        var sql = 'INSERT INTO qcd_history (' +
-          'month_year, week, call_date, call_queue, call_source, ' +
-          'total_calls, total_answered, abandoned, longest_wait, avg_answer, ' +
-          'abandoned_pct, violations' +
-          ') VALUES ' + allPlaceholders +
-          ' ON CONFLICT ON CONSTRAINT uq_qcd_history DO NOTHING';
-
-        var stmt = conn.prepareStatement(sql);
-        var p = 1;
-        for (var b = 0; b < batch.length; b++) {
-          var row = batch[b];
-          stmt.setString(p++, row.monthYear);
-          stmt.setString(p++, row.week);
-          stmt.setString(p++, row.callDate);
-          stmt.setString(p++, row.callQueue);
-          stmt.setString(p++, row.callSource);
-          stmt.setInt(p++,    row.totalCalls);
-          stmt.setInt(p++,    row.totalAnswered);
-          stmt.setInt(p++,    row.abandoned);
-          stmt.setString(p++, row.longestWait);
-          stmt.setString(p++, row.avgAnswer);
-          stmt.setDouble(p++, row.abandonedPct);
-          stmt.setInt(p++,    row.violations);
-        }
-
-        stmt.execute();
-        // getUpdateCount() reports rows ACTUALLY inserted; ON CONFLICT
-        // DO NOTHING skips aren't counted. Fall back to batch.length only
-        // if the driver returns -1 (no update count available).
-        var qcdAffected = stmt.getUpdateCount();
-        stmt.close();
+        var qcdAffected = nbInsertFillOnly_(conn, QCD_INSERT_HEAD_, QCD_INSERT_TAIL_, NB_QCD_FILL_TAIL_,
+          batch, qcdInlineTuple_, qcdBoundInsert_);
         conn.commit();
 
         var qcdInserted = (qcdAffected >= 0 ? qcdAffected : batch.length);

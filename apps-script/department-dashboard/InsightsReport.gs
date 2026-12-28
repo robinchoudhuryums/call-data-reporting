@@ -202,7 +202,7 @@ function getInsightsReport(req) {
   // payload for the TTL.
   const dqeReadSrc = (typeof readSourceCacheTag_ === 'function') ? readSourceCacheTag_() : 'sheet-sheet';
   // Adoption round: + the queue-split scope (S2-0 cross-mode cache rule).
-  const qsScopeKey = (typeof getQueueSplitScope_ === 'function') ? getQueueSplitScope_() : 'off';
+  const qsScopeKey = (typeof queueSplitCacheTag_ === 'function') ? queueSplitCacheTag_() : 'off';
   const cacheKey = INSIGHTS_CACHE_KEY_PREFIX + ':' + dept + ':' + from + ':' + to
                  + ':' + agentsKey + ':' + priorKey + ':' + dqeReadSrc + ':' + qsScopeKey
                  + ':' + reportFreshnessTag_() + ':' + answerRateCacheTag_()   // DD-2
@@ -473,7 +473,15 @@ function computeInsights_(dept, from, to, selectedAgents, roster,
   // surface SHOWS, not the whole fetch -- the fetch reaches back to the
   // 12-month trend start, whose old queue names otherwise "matched" and
   // narrowed a renamed queue's current window to zero (NUM-4's rule).
-  const qsInfo = applyQueueSplitToRows_(srcRows, dept, { assessAgents: roster.names, verdictFromIso: from });
+  // QSV-2 (cycle 262, scan F8): each window this report shows takes its OWN
+  // verdict -- current, prior, and (rows in neither) each trend month -- so a
+  // raw queue name that changed inside the span no longer narrows every
+  // earlier period to zero. The fetch holds every roster row of
+  // fetchFrom..fetchTo (evidenceSpan, QSV-1).
+  const qsInfo = applyQueueSplitToRows_(srcRows, dept, {
+    assessAgents: roster.names,
+    verdictWindows: [{ from: from, to: to }, { from: priorFrom, to: priorTo }],
+    evidenceSpan: { from: fetchFrom, to: fetchTo } });
   if (typeof logDqeReadTiming_ === 'function') {
     logDqeReadTiming_('computeInsights_:' + dept, effectiveSource, _tRead, srcRows.length);
   }
@@ -892,6 +900,9 @@ function computeInsights_(dept, from, to, selectedAgents, roster,
       from: from, to: to,
       agentDailyMaxDays: INSIGHTS_AGENT_DAILY_MAX_DAYS_,   // MD4 (F-b): why a long window has no by-agent Daily view
       exceptionDays: exceptionDaysMeta_(excInfo, from, to).length ? exceptionDaysMeta_(excInfo, from, to) : undefined,   // #81
+      // QSV-5: { prior, months } when the narrowed selected window sits beside
+      // an all-queue prior window or trend months; absent otherwise.
+      queueSplitAllQueue: qsMixedBasis_(qsInfo) || undefined,
       priorFrom: priorFrom, priorTo: priorTo,
       comparisonMode: priorIsCustom ? 'custom' : 'prior',
       // F12: a custom prior window that OVERLAPS the current range silently

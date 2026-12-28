@@ -147,7 +147,9 @@ against `inboundQueuesForDept_`) BEFORE `computeSummary_`'s aggregation loop, so
 every rule inside that loop inherits the narrowing unchanged. **Fails open three
 ways** — an unmapped dept, a row with no split, and unparseable JSON all keep
 the rollup — because showing a department zero calls is far worse than showing
-it too many. Each row carries `queueScoped`, and the client renders a
+it too many. (Since QSV-1, cycle 262, a window whose queues match nothing also
+falls open, unless it can be shown to be a quiet one; the live rule is the
+queue-split bullet in CLAUDE.md and Operator State #41.) Each row carries `queueScoped`, and the client renders a
 warn-tinted "per-queue detail starts `<date>`" note for any range that isn't
 fully split. This also inverts Phase 0: a scoped row is never de-duplicated,
 because two narrowed rows partition the day and summing them is now correct.

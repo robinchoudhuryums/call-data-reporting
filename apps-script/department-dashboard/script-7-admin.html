@@ -464,11 +464,18 @@
     const qd = $('al-resend-qdate');
     if (qd && !qd.value && q.suggestedDate) qd.value = q.suggestedDate;
   }
-  function alResendLoad_() {
-    alResendStatus_('', 'Checking…');
+  // MFC-9 (cycle 262, scan F23): `keep` is the result of the send that asked
+  // for this reload. The reload used to blank the status line as it finished,
+  // so "Sent ..." was on screen for about a second and the admin could not
+  // tell whether the re-send had worked.
+  function alResendLoad_(keep) {
+    const kept = (typeof keep === 'string' && keep) ? keep : '';
+    alResendStatus_('', kept || 'Checking…');
     google.script.run
-      .withSuccessHandler(function (d) { alResendStatus_('', ''); alResendRender_(d); })
-      .withFailureHandler(function (err) { alResendStatus_('error', 'Could not check: ' + ((err && err.message) || err)); })
+      .withSuccessHandler(function (d) { alResendStatus_('', kept); alResendRender_(d); })
+      .withFailureHandler(function (err) {
+        alResendStatus_('error', (kept ? kept + ' The table below could not be refreshed: ' : 'Could not check: ') + ((err && err.message) || err));
+      })
       .getSendRecoveryInit();
   }
   function alResendDigest_(cadence, emails) {
@@ -479,7 +486,7 @@
     const go = function (req) {
       alResendStatus_('', 'Sending…');
       google.script.run
-        .withSuccessHandler(function (out) { alResendStatus_('', (out && out.message) || 'Done.'); alResendLoad_(); })
+        .withSuccessHandler(function (out) { alResendLoad_((out && out.message) || 'Done.'); })
         .withFailureHandler(function (err) { alResendStatus_('error', (err && err.message) || String(err)); })
         .resendDigests(req);
     };
@@ -529,10 +536,9 @@
       alResendStatus_('', 'Sending…');
       google.script.run
         .withSuccessHandler(function (r) {
-          alResendStatus_('', r && r.noRecipients ? 'Nobody subscribes to the queue report.'
+          alResendLoad_(r && r.noRecipients ? 'Nobody subscribes to the queue report.'
             : 'Sent the ' + date + ' report to ' + ((r && r.count) || 0) + ' subscriber(s)'
               + (r && r.failed && r.failed.length ? ', ' + r.failed.length + ' failed' : '') + '.');
-          alResendLoad_();
         })
         .withFailureHandler(function (err) { alResendStatus_('error', (err && err.message) || String(err)); })
         .sendQcdAllDeptToSubscribers({ date: date, force: true });
@@ -2688,6 +2694,13 @@
             + '. Merge those days deliberately with the CDR Report project’s previewDqeDuplicateMerge / '
             + 'repairDqeDuplicateMerge (Operator State #56); the alias already routes future imports.'
           : '';
+        // EGC-5: renamed, but the alias that keeps future imports right was not written.
+        const noAlias = res.ok.filter(function (o) { return o.res && o.res.aliasError; });
+        const aliasText = noAlias.length
+          ? ' ⚠ Renamed, but the alias was NOT saved for ' + noAlias.map(function (o) { return o.item.fromName; }).join(', ')
+            + ' (' + noAlias[0].res.aliasError + '). Until it is, new imports bring the old name back — apply the rename again when it reappears, '
+            + 'or add the alias in the Agent Alias Overrides sheet.'
+          : '';
         const igText = ig.changed ? 'marked ' + ig.changed + ' as not an agent'
           + (ig.skipped ? ' (' + ig.skipped + ' already on a roster)' : '') : '';
         if (res.failed.length || ig.err) {
@@ -2695,16 +2708,16 @@
             + (res.failed.length ? res.failed.length + ' failed: '
               + res.failed.map(function (f) { return f.item.fromName + ' (' + f.err + ')'; }).join('; ') : '')
             + (ig.err ? (res.failed.length ? '; ' : '') + 'marking as not an agent failed (' + ig.err + ')' : '')
-            + collisionText);
+            + collisionText + aliasText);
         } else {
           const bits = [];
           if (igText) bits.push(igText);
           if (okRenames) bits.push('renamed ' + renamedRows + ' row' + (renamedRows === 1 ? '' : 's')
             + ' across ' + okRenames + ' outlier' + (okRenames === 1 ? '' : 's'));
           if (okAdds) bits.push('added ' + okAdds + ' new assignment' + (okAdds === 1 ? '' : 's'));
-          ofSetStatus_(collided.length ? 'warn' : 'success', 'Done — ' + bits.join(' and ')
+          ofSetStatus_((collided.length || noAlias.length) ? 'warn' : 'success', 'Done — ' + bits.join(' and ')
             + '. Overview updates immediately; other views may take up to 6 hours (cache TTL; the rename is already applied -- cached views just lag).'
-            + collisionText);
+            + collisionText + aliasText);
         }
         const nDone = res.ok.length + ig.changed;
         showToast('Applied ' + nDone + ' change' + (nDone === 1 ? '' : 's'),
@@ -3973,6 +3986,16 @@
         + ', so dates before ' + escapeHtml(m.journeyHeldFrom) + ' could not be read'
         + (m.fromAsked ? ' (you asked from ' + escapeHtml(m.fromAsked) + ')' : '') + '.</span>';
     }
+    // PNA-4 (#81): cases on an exception day stay listed (this page lists calls)
+    // and are marked; say how many, and that the reports leave those days out.
+    const trExc = sum.exceptionDays || [];
+    if (trExc.length) {
+      const nExc = trExc.reduce(function (a, e) { return a + (Number(e.cases) || 0) + (Number(e.redirects) || 0); }, 0);
+      $('tr-summary').innerHTML += ' <span class="al-hint tr-exc-hint">' + escapeHtml(fmtNumber(nExc)) + ' of the calls listed here '
+        + (nExc === 1 ? 'is' : 'are') + ' on ' + (trExc.length === 1 ? 'an exception day' : 'exception days') + ' ('
+        + escapeHtml(trExc.map(function (e) { return excDateLabel_(e.date) + (e.reason ? ': ' + e.reason : ''); }).join('; '))
+        + '), which the reports leave out; ' + (nExc === 1 ? 'it is' : 'they are') + ' marked below.</span>';
+    }
     // P10: the availability columns show only when at least one attempt is known.
     const av = sum.avail || null;
     const hasAvail = !!(n && av && Number(av.known) > 0);
@@ -3995,7 +4018,8 @@
     $('tr-cases').style.display = cases.length ? '' : 'none';
     $('tr-tbody').innerHTML = cases.map(function (c) {
       return '<tr>'
-        + '<td>' + escapeHtml(c.date) + ' <span class="al-hint">' + escapeHtml(trWhen_(c.first.t || c.start)) + '</span></td>'
+        + '<td>' + escapeHtml(c.date) + ' <span class="al-hint">' + escapeHtml(trWhen_(c.first.t || c.start)) + '</span>'
+        +   (c.exceptionDay ? ' ' + excMarkChipHtml_(c.exceptionDay) : '') + '</td>'
         + '<td>' + (c.kind === 'outbound' ? '<span class="ov-dir-pill">Outbound</span> ' : '')
         +   parentIdBadge(c.callId, c.date, c.kind === 'outbound' ? 'outbound' : '', { neutral: true }) + '</td>'
         + '<td>' + trSenderHtml_(c) + '</td>'
@@ -4036,7 +4060,8 @@
             ? escapeHtml(c.takenBy) + ' <span class="al-hint">the first person, after all</span>'
             : '<span class="tr-took">' + escapeHtml(c.takenBy) + '</span>');
       return '<tr>'
-        + '<td>' + escapeHtml(c.date) + ' <span class="al-hint">' + escapeHtml(trWhen_(c.first.t || c.start)) + '</span></td>'
+        + '<td>' + escapeHtml(c.date) + ' <span class="al-hint">' + escapeHtml(trWhen_(c.first.t || c.start)) + '</span>'
+        +   (c.exceptionDay ? ' ' + excMarkChipHtml_(c.exceptionDay) : '') + '</td>'
         + '<td>' + (c.kind === 'outbound' ? '<span class="ov-dir-pill">Outbound</span> ' : '')
         +   parentIdBadge(c.callId, c.date, c.kind === 'outbound' ? 'outbound' : '', { neutral: true }) + '</td>'
         + '<td>' + trSenderHtml_(c) + '</td>'

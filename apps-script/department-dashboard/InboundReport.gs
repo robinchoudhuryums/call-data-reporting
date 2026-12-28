@@ -70,7 +70,7 @@
 // v8 (B-4): inboundDeptPredicate_ + callJourneyDeptPredicate_ match queue
 // names case-insensitively (aligning with the Missed report + queue split).
 // v17: EXC-3 (#81 phase 3) -- the insurer daily drill (`:daily:`) leaves out exception days like its parent row.
-const INBOUND_CACHE_KEY_PREFIX = 'inbound:v18';  // v18: RH-1/RH-2 meta.retentionNotes (journey horizon; a prior window before capture) and kpisPrior null when the prior window starts before capture. v17: (see INV-30). v16: PC-9 the R49 06:00 floor for CSR-family entry queues (inboundWindowClause_). v15: S2C-6 kpis.xferUnanswered -- internal transfer attempts into the dept's queues nobody answered, QCD's > 60s rule, linked or not (a separate tile; Abandoned on hold unchanged). v14: S2C-2 counts a transfer abandon only when the CALLER's call ended by the time the transfer attempt did (an agent giving up on a consult and returning to the caller is not a caller abandon). v13: S2C-2 blind-transfer abandons count for the target too (company view gains them). v12: S2C-2 an on-hold abandon during an unanswered transfer counts for the TARGET dept (kpis.onHoldTransferIn/Out). v11: PCR-1/PCR-2 a parent's scope rolls in its children's raw aliases + final-dept labels (v10: P3 is_internal exclusion on priorDr/drOutside (v9: R24 working-day prior windows)
+const INBOUND_CACHE_KEY_PREFIX = 'inbound:v19';  // v19: CNH-1 a dial-in that may not be shown (a caller's own number on an unrepaired hand-over row, or one with no proof) folds into '(none)' on byDialIn / byDialInInsurer. v18: RH-1/RH-2 meta.retentionNotes (journey horizon; a prior window before capture) and kpisPrior null when the prior window starts before capture. v17: (see INV-30). v16: PC-9 the R49 06:00 floor for CSR-family entry queues (inboundWindowClause_). v15: S2C-6 kpis.xferUnanswered -- internal transfer attempts into the dept's queues nobody answered, QCD's > 60s rule, linked or not (a separate tile; Abandoned on hold unchanged). v14: S2C-2 counts a transfer abandon only when the CALLER's call ended by the time the transfer attempt did (an agent giving up on a consult and returning to the caller is not a caller abandon). v13: S2C-2 blind-transfer abandons count for the target too (company view gains them). v12: S2C-2 an on-hold abandon during an unanswered transfer counts for the TARGET dept (kpis.onHoldTransferIn/Out). v11: PCR-1/PCR-2 a parent's scope rolls in its children's raw aliases + final-dept labels (v10: P3 is_internal exclusion on priorDr/drOutside (v9: R24 working-day prior windows)
 const INBOUND_TOP_N = 50;
 // Cap the requested window so an over-wide range can't trigger an
 // unbounded Neon aggregation (mirrors CallerLookup's range guard). A
@@ -456,7 +456,11 @@ function callJourneyDeptPredicate_(dept, deptQueues) {
  *
  * So the reachable set is exactly "outbound calls that a queue in my dept was
  * asked to help with" -- never an arbitrary outbound call, never another
- * dept's outbound activity at large. Admins are entitled to everything and
+ * dept's outbound activity at large. CNH-7 adds one more linking record of the
+ * same kind: a call a colleague PLACED and handed to someone in my dept links
+ * to ITSELF as an outbound call (Util.gs::isPlacedHandOverRow_), so the dept
+ * that can already drill its inbound record can open the outbound record of
+ * that same call -- the same legs, nothing wider. Admins are entitled to everything and
  * skip the derivation. Fails CLOSED on any error.
  *
  * What comes back carries NO caller identity: `callee_hash` and the write
@@ -541,7 +545,7 @@ function getOutboundCallJourney_(callId, date, dept, user) {
                          journeyPrunedMeta_(ocall, date));   // OD-5
   } catch (e) {
     Logger.log('getOutboundCallJourney_ failed: ' + (e && e.message ? e.message : e));
-    return outboundCallJourneySheetFallback_(callId, date, dept, user);
+    return journeyFallbackWhy_(outboundCallJourneySheetFallback_(callId, date, dept, user), e);
   } finally {
     try { conn.close(); } catch (ce) {}
   }
@@ -776,7 +780,7 @@ function getCallJourneyImpl_(req) {
     // way as no-conn: try the sheet copy before reporting unavailable.
     Logger.log('getCallJourney failed (trying sheet fallback): '
       + (e && e.message ? e.message : e));
-    return inboundCallJourneySheetFallback_(callId, date, dept, user);
+    return journeyFallbackWhy_(inboundCallJourneySheetFallback_(callId, date, dept, user), e);
   } finally {
     try { conn.close(); } catch (ce) {}
   }
@@ -905,6 +909,13 @@ function callIdInDeptMissedReport_(dept, date, callId) {
 // Pinned by tests/unit/journey-fallback.test.js.
 var INBOUND_JOURNEY_FALLBACK_TAIL_ROWS_ = 4000;   // F-20 widening tail, heatmap discipline
 
+/** SIG-8: Neon was reached and the call-path read failed -- counted, and named on a tab-copy reply. */
+function journeyFallbackWhy_(res, e) {
+  var why = (typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('journey', e) : null;
+  if (why && res && res.fallbackSource) res.fallbackReason = why;
+  return res;
+}
+
 /**
  * SHEET FALLBACK for the call-path drill's OUTBOUND arm (kind:'outbound').
  *
@@ -942,7 +953,8 @@ function outboundCallJourneySheetFallback_(callId, date, dept, user) {
     // This arm used to treat an all-departments manager as admin AND skipped
     // the check whenever dept was blank -- the company view -- so during a Neon
     // outage that manager could open ANY outbound call by id, data that is
-    // otherwise admin-only while the Outbound report is vetted. A blank dept
+    // outside what a manager may read (a manager reads their own department's
+    // outbound only, #63). A blank dept
     // now mirrors the Neon path's empty predicate: entitled iff ANY internal
     // record links the call.
     var isAdmin = !!(user && user.role === 'admin');
@@ -1199,6 +1211,7 @@ function inboundCallJourneySheetFallback_(callId, date, dept, user) {
       // a join to insurance_numbers, shown only in the admin-gated Inbound
       // report and Caller Lookup), so the fallback must not disclose one.
       insurer:           null,
+      caller_hash:       cell(3) || null,   // CNH-1: the guard's proof; never shipped
       dial_in_number:    cell(4) || null,
       disposition:       cell(5) || null,
       abandon_stage:     cell(6) || null,
@@ -1977,7 +1990,10 @@ function computeInboundReport_(scope) {
             "SELECT COALESCE(dial_in_number,'(none)') AS label, count(*) AS calls, " +
               "count(*) FILTER (WHERE disposition='answered') AS answered, " +
               "count(*) FILTER (WHERE disposition='abandoned') AS abandoned, " +
-              "COALESCE(round(avg(wait_seconds))::int, 0) AS avg_wait" +
+              "COALESCE(round(avg(wait_seconds))::int, 0) AS avg_wait, " +
+              // CNH-1: the dial-in guard's proof (Util.gs::dialInVerdict_) -- the
+              // group's two extreme caller hashes; dropped before the payload.
+              "min(caller_hash) AS ph1, max(caller_hash) AS ph2" +
               // R5: dominant first-rung person per line -- labels an agent's
               // direct DID with its owner (post-parse: DIAL_IN_LABELS map
               // wins for the main lines).
@@ -2004,7 +2020,8 @@ function computeInboundReport_(scope) {
             "SELECT COALESCE(c.dial_in_number,'(none)') AS dial_in, " +
               "i.insurance_name AS insurer, count(*) AS calls, " +
               "count(*) FILTER (WHERE c.disposition='answered') AS answered, " +
-              "count(*) FILTER (WHERE c.disposition='abandoned') AS abandoned " +
+              "count(*) FILTER (WHERE c.disposition='abandoned') AS abandoned, " +
+              "min(c.caller_hash) AS ph1, max(c.caller_hash) AS ph2 " +   // CNH-1
             "FROM inbound_calls c JOIN insurance_numbers i ON i.phone_hash=c.caller_hash " +
             "WHERE " + dr + " AND c.caller_hash IS NOT NULL " +
             "GROUP BY 1, 2 ORDER BY calls DESC LIMIT " + (INBOUND_TOP_N + 1) + ") t), " +
@@ -2047,7 +2064,15 @@ function computeInboundReport_(scope) {
     // is read, so the cut is KNOWN; the top N by calls are kept (sorted here,
     // not left to json_agg's order).
     const topTruncated = {};
+    // CNH-1: a dial-in that may not be shown (a caller's own number on a
+    // hand-over row the #104 repair has not reached, or one with no proof)
+    // folds into that cut's '(none)' row BEFORE anything else reads the rows.
+    // The cut is judged on what the query returned, so a fold cannot hide it.
+    const rawLen = { byDialIn: (obj.byDialIn || []).length, byDialInInsurer: (obj.byDialInInsurer || []).length };
+    obj.byDialIn = inboundGuardDialInRows_(obj.byDialIn, 'label', null);
+    obj.byDialInInsurer = inboundGuardDialInRows_(obj.byDialInInsurer, 'dial_in', 'insurer');
     ['byInsurer', 'byDialIn', 'byQueue', 'byDialInInsurer'].forEach(function (k) {
+      if (Array.isArray(obj[k]) && rawLen[k] > INBOUND_TOP_N) topTruncated[k] = true;
       if (Array.isArray(obj[k]) && obj[k].length > INBOUND_TOP_N) {
         topTruncated[k] = true;
         obj[k] = obj[k].slice().sort(function (a, b) { return (Number(b.calls) || 0) - (Number(a.calls) || 0); })
@@ -2182,6 +2207,42 @@ function inboundDialInLabels_() {
     if (num && label) map[num] = label;
   });
   return map;
+}
+
+/**
+ * CNH-1 (cycle 262 Batch 2, scan F3). Folds every row whose dial-in may not be
+ * shown into the '(none)' row of the same cut (and, for the cross-cut, the
+ * same `groupField` value): counts add, avg_wait is re-weighted by calls, and
+ * the two proof hashes are removed from EVERY row. Rows come back sorted by
+ * calls, as the query returned them. PURE apart from the guard's own reads.
+ */
+function inboundGuardDialInRows_(rows, field, groupField) {
+  if (!Array.isArray(rows)) return rows;
+  const out = [], fold = [], noneAt = {};
+  const gk = function (r) { return groupField ? String(r[groupField] == null ? '' : r[groupField]) : ''; };
+  rows.forEach(function (r) {
+    const hashes = [r.ph1, r.ph2];
+    delete r.ph1; delete r.ph2;
+    const v = r[field];
+    if (v === '(none)') { noneAt[gk(r)] = r; out.push(r); return; }
+    if (dialInVerdict_(v, hashes) === 'line') { out.push(r); return; }
+    fold.push(r);
+  });
+  if (!fold.length) return out;
+  fold.forEach(function (r) {
+    const t = noneAt[gk(r)];
+    if (!t) { r[field] = '(none)'; delete r.agent_label; noneAt[gk(r)] = r; out.push(r); return; }
+    const c0 = Number(t.calls) || 0, c1 = Number(r.calls) || 0;
+    if (t.avg_wait != null || r.avg_wait != null) {
+      t.avg_wait = (c0 + c1) ? Math.round(((Number(t.avg_wait) || 0) * c0 + (Number(r.avg_wait) || 0) * c1) / (c0 + c1)) : 0;
+    }
+    ['calls', 'answered', 'abandoned'].forEach(function (k) {
+      if (t[k] != null || r[k] != null) t[k] = (Number(t[k]) || 0) + (Number(r[k]) || 0);
+    });
+  });
+  return out.map(function (r, i) { return { r: r, i: i }; })
+    .sort(function (a, b) { return ((Number(b.r.calls) || 0) - (Number(a.r.calls) || 0)) || (a.i - b.i); })
+    .map(function (x) { return x.r; });
 }
 
 function emptyInboundReport_(scope) {
@@ -2747,7 +2808,7 @@ function getInboundHeatmap(req) {
     // typeof-guarded like every other cross-file call here).
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'heatmap');
     rs.close(); stmt.close();
-    if (json == null) return inboundHeatmapSheetFallback_(scope, out);
+    if (json == null) return inboundHeatmapSheetFallback_(scope, out, (typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('heatmap', null) : null);
 
     const arr = JSON.parse(json);
     out.cells = Array.isArray(arr) ? arr.map(function (c) {
@@ -2761,7 +2822,7 @@ function getInboundHeatmap(req) {
     return out;
   } catch (e) {
     Logger.log('getInboundHeatmap failed (best-effort): ' + (e && e.message ? e.message : e));
-    return inboundHeatmapSheetFallback_(scope, out);
+    return inboundHeatmapSheetFallback_(scope, out, (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('heatmap', e) : null);   // SIG-8
   } finally {
     if (conn) { try { conn.close(); } catch (ce) {} }
   }
@@ -2914,7 +2975,7 @@ function ihSheetHeatmapCells_(scope) {
  * behavior (available=false, panel hides). Never caches (see the block
  * comment above).
  */
-function inboundHeatmapSheetFallback_(scope, out) {
+function inboundHeatmapSheetFallback_(scope, out, why) {
   try {
     var res = ihSheetHeatmapCells_(scope);
     if (!res) { out.meta.available = false; return out; }
@@ -2922,6 +2983,7 @@ function inboundHeatmapSheetFallback_(scope, out) {
     out.meta.rows = res.cells.reduce(function (s, c) { return s + c.calls; }, 0);
     out.meta.fallbackSource = 'sheet';
     out.meta.fallbackThrough = res.through || null;
+    if (why) out.meta.fallbackReason = why;   // SIG-8
     return out;
   } catch (e) {
     Logger.log('inboundHeatmapSheetFallback_ failed (best-effort): '

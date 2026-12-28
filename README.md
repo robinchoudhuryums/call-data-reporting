@@ -46,10 +46,10 @@ If you're new to this codebase or chasing a bug, start with the docs:
 `CLAUDE.md` holds the rules you must follow when changing code. Six of its
 reference sections live in their own files (it got too big to read); **each is
 still LIVE TRUTH, and CLAUDE.md carries a one-line index for each entry** —
-[`docs/invariants.md`](docs/invariants.md) (`INV-01`…`INV-75`),
+[`docs/invariants.md`](docs/invariants.md) (`INV-01`…`INV-76`),
 [`docs/operator-state.md`](docs/operator-state.md) (the numbered operator
 checklist), [`docs/regression-scenarios.md`](docs/regression-scenarios.md)
-(`S1`…`S61`),
+(`S1`…`S80`),
 [`docs/client-ui-conventions.md`](docs/client-ui-conventions.md) (client /
 presentation layer), [`docs/neon-layer.md`](docs/neon-layer.md) (the Neon
 mirror + read-back layer) and
@@ -275,10 +275,10 @@ ships both, and the stamp says `+dirty`) or the branch is not `main`;
   for the prior Mon&ndash;Fri window; monthly fires on the 1st for
   the prior calendar month.
 - When `DASHBOARD_URL` is set, every digest's button deep-links into
-  the **Insights report pre-primed to that digest's exact view**
-  (window, full roster, and — for weekly/monthly — the matching
-  custom prior window, via the state-in-URL share format), so the
-  recipient lands one Generate click from the full breakdown.
+  the **Insights report on that department and window** (it runs
+  by itself). The page always compares with the preceding period of the
+  same number of workdays, so a monthly digest, which compares with the
+  calendar month before, can show slightly different changes.
 
 **Optional (orphan fix):**
 
@@ -608,8 +608,9 @@ the deployed web-app URL to land on that view (the list mirrors `ROUTES` in
   delta cards; lives as an expandable section on the My Department page —
   the deep link opens that page, expands it, and scrolls to it)
 - `#/report/inbound` — Inbound Report (admin-only menu item; Neon-backed)
-- `#/report/direct` — Direct Call Report (admin-only while the busy
-  carve-out numbers are vetted; Neon-backed, falling back to the Direct Call
+- `#/report/direct` — Direct Call Report (an admin-only menu item; since
+  2026-12-14 managers read the same figures for their own department on My
+  Department, Operator State #98; Neon-backed, falling back to the Direct Call
   History sheet (DC-1); a window ends at the last imported day and names any
   missing workday, D1)
 - `#/report/agent-day` — Agent Day (one agent's calls on one day; admins and
@@ -637,8 +638,8 @@ the deployed web-app URL to land on that view (the list mirrors `ROUTES` in
 - `#/report/qcd` — the QCD modal → lands on Insights Queue health
 - `#/report/outbound` — the Outbound report modal (G3) → lands on My
   Department with the Callbacks section open (the agent table on its default
-  Inbound + outbound view); admin-only until the 6c release, a plain My
-  Department landing for anyone else
+  Inbound + outbound view); open to managers for their own department since
+  2026-12-02 (Operator State #63)
 
 Each report view (the Insights page and each report modal) also
 carries a small `↗` button — clicking it opens the same view in a
@@ -647,10 +648,11 @@ you can OS-tile two windows side-by-side for comparison. Requires
 the `DASHBOARD_URL` Script Property to be set (see Alerts setup
 above); the button silently hides when unset.
 
-For the two agent reports (Individual / Insights), the `↗` button also serializes the
+For the Individual Report, the `↗` button also serializes the
 modal's **current form state** — dates, compare mode, custom prior
 window, and agent selection — into the link as `#/route?from=...&
-agents=a|b`, so the new tab (or a pasted link) restores the exact
+agents=a|b` (an Insights link carries its department and dates only: it always
+covers the whole department against the preceding period), so the new tab (or a pasted link) restores the exact
 form primed for a one-click Generate. Generation is intentionally
 not auto-triggered (the agent roster loads asynchronously). The
 simpler forms (QCD / Missed / Inbound) still deep-link to the modal
@@ -740,6 +742,17 @@ keep it fresh, in order of preference:
 INV-16 keeps the two `buildDQEHistoricalData.js` copies
 (cdr-import + cdr-report) byte-identical -- any edit to one is
 a two-file edit.
+
+**What is a date missing?** cdr-import publishes a `History Status` tab in
+the CDR Report workbook -- one row per recent date with what it holds, what it
+is still owed and what to run next -- and the dashboard's Health page reads it
+(the "History: dates owed something" row). Start there before re-importing
+anything; Operator State #105 describes every column, #56 the re-import
+itself. **CDR Tools -> Finish what is owed…** then does what it can of that
+list by itself -- an open bulk run, its archive, the Neon copy, the mirror
+queue, the dates it can make whole -- and emails what is left for you (#106).
+Which one-time repairs were run, and how each ended, is in the `Run Ledger`
+tab of the same workbook, also read by the Health page (#107).
 
 **Extending history backwards (older pre-pipeline data).** The trend
 charts only reach as far back as `DQE Historical Data` does. To extend

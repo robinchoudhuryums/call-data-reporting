@@ -282,3 +282,44 @@ test('F42: compareDeptConfigSources fails a duplicated dept by name', function (
   deepEqual(JSON.parse(JSON.stringify(cmp.duplicates)), ['CSR (sheet x2)']);
   equal(cmp.compared, LOGICAL.length);
 });
+
+// ── EGC-8 (cycle 262, scan F62): the DDL is not sent with every read ─────────
+test('EGC-8: the schema statements run once, not on every request; a failed read brings them back', function () {
+  const ddl = [];
+  let broken = false;
+  const conn = function () {
+    const c = fakeDeptConfigConn(LOGICAL.map(neonRow));
+    const real = c.createStatement;
+    c.createStatement = function () {
+      const st = real();
+      st.execute = function (sql) { ddl.push(sql.slice(0, 11)); return true; };
+      if (broken) st.executeQuery = function () { throw new Error('column "final_dept_labels" does not exist'); };
+      return st;
+    };
+    return c;
+  };
+  installNeon(conn);
+  h.state.cache.clear();
+  const read = function () { h.ctx.DEPT_CONFIG_ROWS_MEMO_ = null; return h.call('neonReadDeptConfigRows_'); };
+  equal(read().length, 3);
+  deepEqual(ddl, ['CREATE TABL', 'ALTER TABLE']);
+  equal(read().length, 3); read(); read();
+  equal(ddl.length, 2, 'was: two statements, one of them an exclusive lock, on every request');
+  broken = true;
+  equal(read(), null, 'falls back to the sheet');
+  broken = false;
+  read();
+  equal(ddl.length, 4, 'and the next read puts a missing column back');
+  // A failed DDL never sets the flag.
+  h.state.cache.clear();
+  ddl.length = 0;
+  const bad = function () { const c = conn(); c.createStatement = function () { return { execute: function () { throw new Error('denied'); }, close: function () {} }; }; return c; };
+  h.ctx.getDashboardNeonConn_ = bad;
+  equal(read(), null);
+  h.ctx.getDashboardNeonConn_ = conn;
+  read();
+  equal(ddl.length, 2);
+  // The writers still run it themselves.
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'apps-script', 'department-dashboard', 'DeptConfig.gs'), 'utf8');
+  equal((src.match(/^    ensureDeptConfigTable_\(conn\);/gm) || []).length, 2);
+});

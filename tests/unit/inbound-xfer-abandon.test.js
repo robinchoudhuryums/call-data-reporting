@@ -21,7 +21,7 @@ const { loadGas } = require('../harness/loadGas');
 // The SQL itself was executed against Postgres 16 on a fixture before it
 // shipped (fix-history S2C-2); these pins keep its shape from drifting.
 
-const h = loadGas({ files: ['Config.gs', 'InboundReport.gs'] });
+const h = loadGas({ files: ['Config.gs', 'Util.gs', 'InboundReport.gs'] });   // Util.gs: the CNH-1 dial-in guard
 
 function fakeConn(payload) {
   const cap = { sqls: [] };
@@ -231,7 +231,10 @@ test('S2C-6 sample tool: same threshold and wait rule; names what it did not cou
 // per-call data's last loaded day.
 test('RC-6 / RC-4: a capped breakdown keeps its top rows and is flagged; a window past the data is noted', function () {
   const many = [];
-  for (let i = 0; i < 51; i++) many.push({ label: 'Line ' + i, calls: i + 1, answered: 0, abandoned: 0 });
+  // CNH-1: a breakdown row is a stored dial-in, shown only with proof it is not
+  // the caller's own number -- so each carries a party hash, and the project a secret.
+  h.state.props.HMAC_SECRET = 'sekret';
+  for (let i = 0; i < 51; i++) many.push({ label: '2145550' + ('00' + i).slice(-3), calls: i + 1, answered: 0, abandoned: 0, ph1: 'aa' + i, ph2: 'bb' + i });
   install(Object.assign({}, PAYLOAD, { byDialIn: many, dataThrough: '2026-06-14' }));
   const r = JSON.parse(JSON.stringify(h.call('computeInboundReport_', DEPT)));
   assert.equal(r.byDialIn.length, 50);
@@ -244,4 +247,24 @@ test('RC-6 / RC-4: a capped breakdown keeps its top rows and is flagged; a windo
   const f = install(PAYLOAD);
   h.call('computeInboundReport_', DEPT);
   assert.match(f.cap.sqls.join('\n'), /ORDER BY calls DESC LIMIT 51\) t\)/, 'one row past the cap is read');
+});
+
+// CNH-1 (cycle 262 Batch 2, scan F3), through the REAL report: a dial-in the
+// guard will not show never reaches the payload, and neither does its proof.
+test('CNH-1: the Inbound report folds a caller\'s own number out of "by advertised line" before anything reads it', function () {
+  h.state.props.HMAC_SECRET = 'sekret';
+  const own = h.call('dialInHashHex_', '+19039167672', 'sekret');
+  install(Object.assign({}, PAYLOAD, {
+    byDialIn: [
+      { label: '2145550101', calls: 9, answered: 9, abandoned: 0, avg_wait: 10, ph1: 'aa', ph2: 'bb', agent_label: 'Anna' },
+      { label: '9039167672', calls: 2, answered: 2, abandoned: 0, avg_wait: 40, ph1: own, ph2: own, agent_label: 'Bob' },
+    ],
+    byDialInInsurer: [{ dial_in: '9039167672', insurer: 'Acme', calls: 2, answered: 2, abandoned: 0, ph1: own, ph2: own }],
+  }));
+  const r = JSON.parse(JSON.stringify(h.call('computeInboundReport_', DEPT)));
+  assert.deepEqual(r.byDialIn.map(function (x) { return [x.label, x.calls]; }), [['2145550101 · Anna', 9], ['(none)', 2]]);
+  assert.deepEqual(r.byDialInInsurer.map(function (x) { return [x.dial_in, x.insurer, x.calls]; }), [['(none)', 'Acme', 2]]);
+  const text = JSON.stringify(r);
+  assert.ok(!text.includes('9039167672'), 'the caller\'s number is nowhere in the report');
+  assert.ok(!/ph1|ph2/.test(text) && !text.includes(own), 'nor the proof');
 });

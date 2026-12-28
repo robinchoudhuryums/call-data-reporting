@@ -220,7 +220,17 @@ function retentionOwedIsos_() {
       });
     }
   }
+  // BRS-2 (broad-scan 2026-12-18): a date still queued (or failed) in the bulk
+  // run's Neon copy reads this tab for its inbound / outbound rows and its
+  // per-call Direct list. Only the manual "Remove Split Tabs" knew that; the
+  // nightly prune did not, and deleted the source of a copy still owed.
+  Object.keys(retentionBulkNeonPending_()).forEach(function (iso) { owed[iso] = true; });
   return owed;
+}
+
+/** BRS-2: the bulk Neon queue's dates ({} when that file is not loaded). Throws on an unreadable queue. */
+function retentionBulkNeonPending_() {
+  return (typeof bulkNeonPendingDatesStrict_ === 'function') ? bulkNeonPendingDatesStrict_() : {};
 }
 
 function deleteOldCDRSheets() {
@@ -312,13 +322,31 @@ function deleteOldCDRSheets() {
     }
   };
   // FO-261-14 (owner 2026-12-02, SPL-1's option a): a tab the multi-day split
-  // wrote is for a past date whose per-call data the owner chose NOT to
-  // backfill. Once its hold ends it is judged by the split's own rule -- gone
-  // when the build ledger shows a DQE rebuild after the split, kept (with no
-  // catch-up) until then -- and never by the F9 / OFB-4 checks below, whose
-  // catch-up would write that date's per-call capture to Neon.
+  // wrote is for a past date, and the PRUNE never backfills its per-call data.
+  // Once its hold ends it is judged by the split's own rule -- gone when the
+  // build ledger shows a DQE rebuild after the split, kept (with no catch-up)
+  // until then -- and never by the F9 / OFB-4 checks below, whose catch-up
+  // would write that date's per-call capture from here. The bulk run's own
+  // Neon copy DOES write it since BM-1 (2026-12-08); the owner ruled on
+  // 2026-12-28 to keep it that way (FO-262-58).
   var splitRec = (typeof splitCreatedRead_ === 'function') ? splitCreatedRead_() : {};
   var splitRemoved = [], splitWaiting = [], splitLedger;   // splitLedger: undefined = not read yet
+  // BRS-2: a split tab still queued for the bulk run's Neon copy is kept, as
+  // "Remove Split Tabs" keeps it (BM-1). Read once; a failed read keeps the
+  // tab and fails the row (no proof, no delete).
+  var bulkPendingIsos = null, bulkPendingErr = false;
+  /** null = not waiting on the bulk copy; else why the tab is kept. */
+  var bulkPending = function (iso) {
+    if (bulkPendingIsos === null && !bulkPendingErr) {
+      try { bulkPendingIsos = retentionBulkNeonPending_(); }
+      catch (e) {
+        bulkPendingErr = true;
+        if (historyError === null) historyError = 'bulk Neon queue check: ' + ((e && e.message) ? e.message : String(e));
+      }
+    }
+    if (bulkPendingErr) return 'the bulk run\'s Neon queue could not be read';
+    return (bulkPendingIsos && bulkPendingIsos[iso]) ? 'waiting for the bulk run\'s Neon copy (it reads this tab)' : null;
+  };
   var splitVerdict = function (name) {
     if (splitLedger === undefined) {
       splitLedger = null;
@@ -376,7 +404,8 @@ function deleteOldCDRSheets() {
       Logger.log('Kept held recovery sheet: ' + name);
     } else if (dayDiff > RETENTION_CUTOFF_DAYS && splitRec[name] != null
                && typeof splitTabsRebuilt_ === 'function') {
-      var sWhy = splitVerdict(name);   // FO-261-14: the split's rule, no per-call catch-up
+      // FO-261-14: the split's rule, no per-call catch-up -- after BRS-2's check.
+      var sWhy = bulkPending(dateMatch[1] + '-' + dateMatch[2] + '-' + dateMatch[3]) || splitVerdict(name);
       if (sWhy === null) {
         ss.deleteSheet(sheet);
         deleted++;
@@ -464,8 +493,8 @@ function runRetentionPrune_() {
                 + res.unimported.join(', ') + ' -- import (Manual Processing) or delete by hand'
               : '')
             + (res.owed && res.owed.length
-              ? ', KEPT ' + res.owed.length + ' still owed a per-call capture (F9: Neon Mirror Queue or the '
-                + 'catch-up ledger): ' + res.owed.join(', ')
+              ? ', KEPT ' + res.owed.length + ' still owed a per-call capture (F9: Neon Mirror Queue, the '
+                + 'catch-up ledger, or the bulk run\'s Neon copy): ' + res.owed.join(', ')
               : '')
             // OFB-4: named, not failed -- the build or capture that failed
             // logged its own failure row on the day.
@@ -503,6 +532,9 @@ function runRetentionPrune_() {
       }
     } catch (logErr) { /* best-effort */ }
   }
+  // HST-1: the nightly run is the History Status tab's guaranteed refresh (the
+  // prune's own catch-ups just changed what several dates are owed). Never throws.
+  if (typeof historyStatusPublishSafe_ === 'function') historyStatusPublishSafe_('nightly prune');
 }
 
 /** Menu/editor wrapper (the runNeonMirrorNow naming precedent). */

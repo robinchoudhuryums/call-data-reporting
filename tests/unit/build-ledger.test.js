@@ -185,7 +185,7 @@ test('ST3 hook: the per-call writers open the target workbook once per run (they
   const ss = makeFakeSpreadsheet({ sheets: {} });
   hp.state.spreadsheet = ss;
   const ids = [];
-  hp.ctx.getTargetSsId_ = function () { ids.push('t'); return 'target'; };
+  hp.ctx.getTargetSsId_ = function () { ids.push('t'); return 'fake'; };   // STH-1: the fake workbook's own id
   try {
     hp.inExecution(function () {
       assert.equal(hp.fn('buildLedgerTargetSs_')(), ss);
@@ -257,12 +257,16 @@ test('ST3 row: no ledger tab yet reads muted with the operator item, never a war
   assert.match(rows[0].hint, /#96/);
 });
 
+// The version the build stamps today (v2 since CNH-3): a fixture row that means
+// "built on the current rules" carries it, not a literal.
+const CUR = String(hb.ctx.BUILD_LEDGER_RULES_VERSION_);
+
 test('ST3 row: an empty ledger is muted; one on the current rules is ok and names the ledger\'s start', function () {
   assert.equal(healthRows(makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD] } }))[0].status, 'muted');
   const ok = healthRows(makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD,
-    ['2026-11-27', 'DQE', '2026-11-28T08:00:00Z', '1', '40', '']] } }))[0];
+    ['2026-11-27', 'DQE', '2026-11-28T08:00:00Z', CUR, '40', '']] } }))[0];
   assert.equal(ok.status, 'ok');
-  assert.match(ok.value, /1 date\(s\) recorded since 2026-11-27, all on the current rules \(v1\)/);
+  assert.match(ok.value, new RegExp('1 date\\(s\\) recorded since 2026-11-27, all on the current rules \\(v' + CUR + '\\)'));
   assert.match(ok.hint, /Dates before 2026-11-27 were built before the ledger began/);
 });
 
@@ -274,6 +278,78 @@ test('ST3 row: a date below a newer rule warns, naming the rule, the date and ho
   assert.match(row.hint, /XX-1 \(v2\): a DQE change/);
   assert.match(row.hint, /Make a date whole/);
   assert.match(row.hint, /#56/);
+});
+
+// ── BRS-9 (scan F34, FO-261-11): DQE dates the ledger never recorded ────────
+// A ledger write is best-effort and a failure is only logged, so a date built
+// since the ledger began but missing from it read like pre-ledger history.
+test('BRS-9 register: a DQE date after the ledger began with no DQE row is named; older and recorded dates are not', function () {
+  const ledger = [
+    ['2026-09-01', 'DQE', '2026-12-02T15:00:00.000Z', '1', '40', ''],   // an OLD date re-imported after the ledger began
+    ['2026-12-01', 'DQE', '2026-12-02T08:00:00.000Z', '1', '40', ''],   // the ledger's first write
+    ['2026-12-03', 'DQE', '2026-12-04T08:00:00.000Z', '1', '40', ''],
+    ['2026-12-04', 'Inbound', '2026-12-05T08:00:00.000Z', '1', '9', ''], // 12-04: another output landed, DQE's did not
+  ];
+  const dqe = ['2026-09-01', '2026-09-02', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-03',
+    '2026-12-04', '2026-12-07', '', 'junk'];
+  const res = plain(register(ledger, RULES_V2.slice(0, 1), dqe));
+  assert.equal(res.first, '2026-09-01', 'the earliest call DATE recorded');
+  assert.equal(res.began, '2026-12-02', 'the earliest WRITE -- not the same thing');
+  assert.equal(res.unrecordedChecked, true);
+  assert.deepEqual(res.unrecorded, ['2026-12-07', '2026-12-04'],
+    'newest first; 09-02 and 11-30 predate the ledger, 12-02 is its own first day (a same-day build could precede the first write)');
+  // No DQE dates supplied (the sheet could not be read here): nothing is claimed.
+  const blind = plain(register(ledger, RULES_V2.slice(0, 1)));
+  assert.deepEqual(blind.unrecorded, []);
+  assert.equal(blind.unrecordedChecked, false);
+  // A ledger whose Built At cells are not timestamps has no known start.
+  assert.equal(plain(register([['2026-12-01', 'DQE', 'x', '1', '', '']], RULES_V2.slice(0, 1), dqe)).unrecordedChecked, false);
+});
+
+test('BRS-9 row: unrecorded dates turn an otherwise-ok register to a warning that names them and says why', function () {
+  const hd = loadGas({ files: ['Config.gs', 'Util.gs', 'Data.gs', 'SystemHealth.gs'] });
+  const dqeHead = new Array(37).fill('h');
+  const dqeRow = function (m, d) { const r = new Array(37).fill(''); r[1] = new Date(2026, m - 1, d, 12); r[2] = 'Anna'; return r; };
+  function rowsFor(ledgerRows, dqeRows, rules) {
+    const ss = makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD].concat(ledgerRows),
+      'DQE Historical Data': [dqeHead].concat(dqeRows) } });
+    const out = [];
+    const saved = hd.ctx.IMPORT_RULE_CHANGES_;
+    hd.state.spreadsheet = ss;
+    hd.ctx.openSpreadsheet_ = function () { return ss; };
+    if (rules) hd.ctx.IMPORT_RULE_CHANGES_ = rules;
+    try {
+      hd.inExecution(function () {
+        hd.ctx.healthRuleRegisterRow_(function (section, key, label, status, value, hint) {
+          out.push({ key: key, status: status, value: value, hint: hint || '' });
+        });
+      });
+    } finally { hd.ctx.IMPORT_RULE_CHANGES_ = saved; }
+    return out[0];
+  }
+  const ledger = [['2026-12-01', 'DQE', '2026-12-02T08:00:00.000Z', CUR, '40', ''],
+    ['2026-12-03', 'DQE', '2026-12-04T08:00:00.000Z', CUR, '40', '']];
+  const clean = rowsFor(ledger, [dqeRow(11, 30), dqeRow(12, 1), dqeRow(12, 3)]);
+  assert.equal(clean.status, 'ok', 'every DQE date since the ledger began is recorded');
+  assert.doesNotMatch(clean.value, /no ledger row/);
+
+  const gap = rowsFor(ledger, [dqeRow(11, 30), dqeRow(12, 1), dqeRow(12, 3), dqeRow(12, 4), dqeRow(12, 4)]);
+  assert.equal(gap.status, 'warn');
+  assert.match(gap.value, new RegExp('all on the current rules \\(v' + CUR + '\\); 1 DQE date\\(s\\) with no ledger row -- 2026-12-04$'));
+  assert.match(gap.hint, /after the ledger began \(2026-12-02\)/);
+  assert.match(gap.hint, /re-import each to record it \(#56\)/);
+
+  // Beside dates on an older rule, both are listed.
+  const onV1 = ledger.map(function (r) { const c = r.slice(); c[3] = '1'; return c; });   // built before XX-1
+  const both = rowsFor(onV1, [dqeRow(12, 1), dqeRow(12, 3), dqeRow(12, 4)], RULES_V2);
+  assert.equal(both.status, 'warn');
+  assert.match(both.value, /XX-1: 2 date\(s\)/);
+  assert.match(both.value, /1 DQE date\(s\) with no ledger row -- 2026-12-04/);
+
+  // Without the DQE reader in scope (this file's selective load) the row says nothing either way.
+  const noReader = healthRows(makeFakeSpreadsheet({ sheets: { 'Build Ledger': [LEDGER_HEAD].concat(ledger),
+    'DQE Historical Data': [dqeHead, dqeRow(12, 4)] } }))[0];
+  assert.equal(noReader.status, 'ok');
 });
 
 // ── the pin: one version, one list ─────────────────────────────────────────

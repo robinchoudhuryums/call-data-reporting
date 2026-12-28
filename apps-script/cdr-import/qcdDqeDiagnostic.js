@@ -11,7 +11,8 @@
  *
  *   QCD rows 35/36/37 (calcQcdReport)     | DQE per-agent (buildDQEHistoricalData)
  *   --------------------------------------|---------------------------------------
- *   callee ∈ csr_team named range         | canonicalized callee, any dept roster
+ *   canonicalized callee ∈ csr_team       | canonicalized callee, any dept roster
+ *     (PNA-1: the roster rule, both sides) |
  *   NO queue gate — status/type only      | caller-ID must carry an A_Q_ or
  *                                         |   "Backup CSR" token, or CALLER
  *                                         |   must read "CallQueue (ext)"
@@ -77,6 +78,8 @@ const QDD_SIBLING_CAP_ = 8;
  *        header row, sliced to MAX_COLS — exactly what calcQcdReport is fed.
  * @param {Object} ctx
  *        - canonicalize {function(string):string}  DQE name canonicalization
+ *        - nameKey {function(*):string}     calcQcdReport's csrNameKeyer_ (PNA-1);
+ *                                          absent = the raw lowercased cell
  *        - csrTeamSet {Set<string>}        lowercased `csr_team` names
  *        - csrExceptionsSet {Set<string>}  lowercased `csr_exceptions` names
  *        - deptOfAgent {Object}            canonical name -> [dept, ...]
@@ -169,9 +172,13 @@ function qddAnalyzeDay_(grid, ctx) {
     // calcQcdReport's global guard — legs failing it reach NO row counter.
     const qcdEligible = !(startDec <= time600AM || startDec === -1 || endDec === -1);
 
-    const isCSR   = ctx.csrTeamSet.has(callerName);
-    const isCsrQ  = ctx.csrTeamSet.has(calleeLc);
-    const isExcQ  = ctx.csrExceptionsSet.has(calleeLc);
+    // PNA-1: calcQcdReport matches the csr lists on the ROSTER-canonical name
+    // (ctx.nameKey = its csrNameKeyer_); without one, the raw lowercased cell.
+    const callerKey = ctx.nameKey ? ctx.nameKey(row[9]) : callerName;
+    const calleeKey = ctx.nameKey ? ctx.nameKey(row[11]) : calleeLc;
+    const isCSR   = ctx.csrTeamSet.has(callerKey);
+    const isCsrQ  = ctx.csrTeamSet.has(calleeKey);
+    const isExcQ  = ctx.csrExceptionsSet.has(calleeKey);
 
     // Answered (col D) predicates, verbatim from calcQcdReport's r*_D_* /
     // r37_C_p3 counters. Reconciled against the real function every run.
@@ -295,7 +302,7 @@ function qddAnalyzeDay_(grid, ctx) {
         abandonedFlag: String(row[DQE_C.ABANDONED]).trim(),
         answeredFlag: String(row[DQE_C.ANSWERED]).trim()
       });
-    } else if (dqeCountsIt && ctx.csrTeamSet.has(calleeLc)) {
+    } else if (dqeCountsIt && ctx.csrTeamSet.has(calleeKey)) {
       // The mirror image: a CSR-roster agent's answered queue leg that the CSR
       // block does NOT count. This is the term that pushes the table UP.
       const q = queueName || '(unknown)';
@@ -432,10 +439,14 @@ function qddParentKeyOf_(row) {
 }
 
 /**
- * PHI: the orphan rows carry the raw caller fields, which is safe on the DETAIL
- * TAB -- it lives in the same workbook as Raw Data, so nothing new is exposed.
- * The execution LOG is different: it gets copied into tickets and chats, so a
- * phone-shaped value is reduced to its shape there. Never widen this.
+ * PHI: a phone-shaped caller field is reduced to its SHAPE wherever this tool
+ * writes it -- the execution log (copied into tickets and chats) AND, since
+ * CNH-4 (cycle 262 Batch 2, scan F51), the detail and census TABS. The tabs
+ * used to hold the numbers verbatim on the argument that the same workbook
+ * holds the raw legs; but the raw legs are pruned at ~14 days (#43) and these
+ * tabs are not, so the numbers outlived their source. Nothing is lost: every
+ * row names its Call_Legs sheet row, where the caller can be read while the
+ * tab exists. Never widen this.
  */
 function qddLogSafe_(v) {
   const str = String(v == null ? '' : v);
@@ -662,15 +673,18 @@ function diagnoseQcdVsDqeForDate(iso, opts) {
   if (!csrTeamRange) {
     throw new Error('diagnoseQcdVsDqe: the "csr_team" named range is missing — the QCD side cannot be reproduced.');
   }
+  // PNA-1: list entries and feed cells go through calcQcdReport's own keyer.
+  const nameKey = (typeof csrNameKeyer_ === 'function') ? csrNameKeyer_(targetSS)
+    : function (n) { return String(n == null ? '' : n).trim().toLowerCase(); };
   const csrTeamSet = new Set();
   csrTeamRange.getValues().forEach(function (r) {
-    if (r[0]) csrTeamSet.add(String(r[0]).split(',')[0].trim().toLowerCase());
+    if (r[0]) csrTeamSet.add(nameKey(String(r[0]).split(',')[0]));
   });
   const csrExceptionsSet = new Set();
   const excRange = targetSS.getRangeByName('csr_exceptions');
   if (excRange) {
     excRange.getValues().forEach(function (r) {
-      if (r[0]) csrExceptionsSet.add(String(r[0]).split(',')[0].trim().toLowerCase());
+      if (r[0]) csrExceptionsSet.add(nameKey(String(r[0]).split(',')[0]));
     });
   }
 
@@ -682,6 +696,7 @@ function diagnoseQcdVsDqeForDate(iso, opts) {
 
   const res = qddAnalyzeDay_(grid, {
     canonicalize: canonicalize,
+    nameKey: nameKey,   // PNA-1
     csrTeamSet: csrTeamSet,
     csrExceptionsSet: csrExceptionsSet,
     deptOfAgent: roster.deptOfAgent,
@@ -923,8 +938,8 @@ function qddWriteReportTab_(ss, rep) {
     out.push(pad(['  no-DQE-leg', o.agent, o.parentKey, o.parentRaw, o.callId,
       o.sheetRow, o.qcdRow, o.status, o.direction, o.start, o.cause,
       o.callIdSeenToday ? 'yes' : 'NO', o.legsOnThisCall]));
-    out.push(pad(['    identity', 'caller: ' + o.caller, 'caller name: ' + o.callerName,
-      'caller-ID (col W): ' + o.callerId, 'callee: ' + o.calleeName + ' (' + o.calleeExt + ')',
+    out.push(pad(['    identity', 'caller: ' + qddLogSafe_(o.caller), 'caller name: ' + qddLogSafe_(o.callerName),
+      'caller-ID (col W): ' + qddLogSafe_(o.callerId), 'callee: ' + o.calleeName + ' (' + o.calleeExt + ')',
       'talk: ' + o.talk, 'wait: ' + o.wait,
       'flags: ' + [o.answeredFlag, o.missedFlag, o.abandonedFlag].join('/')]));
     if (!o.siblings.length) {
@@ -935,8 +950,8 @@ function qddWriteReportTab_(ss, rep) {
         'Caller', 'Caller name', 'Caller-ID (col W)', 'Direction', 'Status', 'Start',
         'Talk', 'Answered', 'Missed']));
       o.siblings.forEach(function (sib) {
-        out.push(pad(['      leg', sib.sheetRow, sib.callee, sib.calleeExt, sib.caller,
-          sib.callerName, sib.callerId, sib.direction, sib.status, sib.start, sib.talk,
+        out.push(pad(['      leg', sib.sheetRow, qddLogSafe_(sib.callee), sib.calleeExt, qddLogSafe_(sib.caller),
+          qddLogSafe_(sib.callerName), qddLogSafe_(sib.callerId), sib.direction, sib.status, sib.start, sib.talk,
           sib.answeredFlag, sib.missedFlag]));
       });
     }
@@ -967,8 +982,8 @@ function qddWriteReportTab_(ss, rep) {
     'Caller name', 'Caller-ID (col W)', 'Direction', 'Status', 'Start', 'End',
     'Answered flag', 'DQE gate that dropped it', 'Same call already counted?']));
   rep.detail.forEach(function (d) {
-    out.push(pad([d.sheetRow, d.qcdRow, d.agent, d.rawCallee, d.caller, d.callerName,
-      d.callerId, d.direction, d.status, d.start, d.end, d.answeredFlag, d.reason,
+    out.push(pad([d.sheetRow, d.qcdRow, d.agent, qddLogSafe_(d.rawCallee), qddLogSafe_(d.caller), qddLogSafe_(d.callerName),
+      qddLogSafe_(d.callerId), d.direction, d.status, d.start, d.end, d.answeredFlag, d.reason,
       d.sibling]));
   });
 
@@ -1508,7 +1523,7 @@ function qddCensusWriteTab_(ss, rep) {
     const isFinding = u.shape !== 'not-a-queue-leg';
     if (isFinding) lostLegs += u.legs;
     out.push(pad([u.shape, u.bucket, u.legs, isFinding ? 'YES -- queue name lost' : 'no -- expected']
-      .concat(u.samples)));
+      .concat(u.samples.map(qddLogSafe_))));   // CNH-4
   });
   if (Object.keys(rep.lostByExt).length) {
     out.push(pad([]));

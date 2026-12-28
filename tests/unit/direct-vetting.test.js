@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 const { rosterGrid } = require('../harness/fixtures');
 
@@ -144,7 +145,7 @@ function perCallConn(perCall, samples) {
     sql: [],
     createStatement: function () {
       return {
-        setQueryTimeout: function () {},
+        setQueryTimeout: queryTimeout(),
         executeQuery: function (sql) {
           conn.sql.push(sql);
           const body = sql.indexOf("'busy', (SELECT") !== -1 ? samples : perCall;

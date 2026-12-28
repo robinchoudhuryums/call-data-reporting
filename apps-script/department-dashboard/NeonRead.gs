@@ -1386,6 +1386,55 @@ function clearNeonReadFailure_() {
   } catch (e) { /* best-effort */ }
 }
 
+// ── SIG-8 (cycle 262, scan F57): per-call reads that Neon did not answer ────
+//
+// The per-call surfaces (Outbound, My Department outbound, direct lines, the
+// Direct Calls report, the heatmap, the call path, Caller Lookup) catch a
+// failed Neon read and serve a sheet copy. When the CONNECTION is down the
+// Health page already says so. When Neon is up but one query runs past the
+// 30-second statement limit, nothing did: NEON_READ_LAST_ERROR is DQE-only
+// (NEO-3), the page said "Neon is unreachable", which was wrong, and every
+// load paid the 30 seconds again. Each such failure is now counted per surface
+// in one property for the Health page's `percall-read` row, and the payload
+// carries `meta.fallbackReason` so the caption can say what happened.
+// (The property name, window and surface labels are in Config.gs; the row's
+// verdict is perCallReadVerdict_, SystemHealth.gs.)
+
+/** PURE. 'timeout' for a statement the 30 s limit stopped, else 'error'. */
+function neonReadFailKind_(err) {
+  var m = String((err && err.message) ? err.message : (err || ''));
+  return /cancell?ing statement|statement timeout|timed? ?out|57014/i.test(m) ? 'timeout' : 'error';
+}
+
+/**
+ * Records that `surface` had a connection but its read failed, and returns the
+ * kind for the payload. Never throws. The error text is deliberately NOT kept:
+ * a database message can quote the statement, and some of these statements
+ * carry a caller hash -- the execution log has it.
+ */
+function perCallReadFailed_(surface, err) {
+  var kind = neonReadFailKind_(err);
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var now = Date.now(), all = {}, keep = {};
+    try { all = JSON.parse(props.getProperty(PERCALL_READ_FAILS_PROP_) || '{}') || {}; } catch (e) { all = {}; }
+    Object.keys(all).forEach(function (k) {
+      if (now - (Number(all[k] && all[k].at) || 0) <= PERCALL_READ_WINDOW_MS_) keep[k] = all[k];
+    });
+    var cur = keep[surface] || { timeouts: 0, errors: 0 };
+    keep[surface] = { at: now, timeouts: (Number(cur.timeouts) || 0) + (kind === 'timeout' ? 1 : 0),
+                      errors: (Number(cur.errors) || 0) + (kind === 'timeout' ? 0 : 1) };
+    props.setProperty(PERCALL_READ_FAILS_PROP_, JSON.stringify(keep));
+  } catch (e2) { /* best-effort: never blocks the fallback */ }
+  return kind;
+}
+
+/** PURE. Why a payload came from the sheet copy, for server-written text (the client twin is neonWhy_). */
+function perCallFallbackWhy_(meta) {
+  var r = meta && meta.fallbackReason;
+  return r === 'timeout' ? 'Neon took too long to answer' : (r === 'error' ? 'Neon could not complete the read' : 'Neon was unreachable');
+}
+
 /**
  * F3: surfaces the durable Neon READ-failure signal (NEON_READ_LAST_ERROR,
  * written by recordNeonReadFailure_) so an admin can SEE that the read-back is

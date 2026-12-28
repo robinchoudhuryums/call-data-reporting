@@ -371,6 +371,20 @@ function applyOrphanRename(req) {
 
   let affected = 0;
   let aliasAdded = false;
+  // EGC-5 (cycle 262, scan F45): the alias write comes AFTER the irreversible
+  // rename and BEFORE its audit row, so a throw there (a Sheets timeout) left
+  // a bulk rewrite with no Orphan Fix Log row, no cache bust and no Neon
+  // mirror, and told the admin it had failed. It is recorded instead: the
+  // audit row says the alias is missing, and so does the response.
+  let aliasError = '';
+  const addAlias = function () {
+    try { upsertAgentAlias_(fromName, toName, admin, notes); aliasAdded = true; }
+    catch (ae) {
+      aliasError = String((ae && ae.message) || ae).slice(0, 200);
+      Logger.log('applyOrphanRename: the rename stands but the alias was not written: ' + aliasError);
+    }
+  };
+  const aliasNote = function () { return aliasError ? ' | ALIAS NOT ADDED (' + aliasError + ') -- add it, or future imports use the old name' : ''; };
   let neonRename = null;
   const neonConfigured = !!PropertiesService.getScriptProperties().getProperty('NEON_HOST');
   let collisionDates = [];
@@ -405,13 +419,15 @@ function applyOrphanRename(req) {
                         + (neonConfigured && !retry ? ' (The Neon mirror could not be reached either -- try again later.)' : ''));
       }
       if (alsoAddAlias) {
-        upsertAgentAlias_(fromName, toName, admin, notes);
-        aliasAdded = true;
+        addAlias();
+        // Nothing was changed anywhere: the alias WAS the request, so its
+        // failure is the request's.
+        if (aliasError && !neonDid) throw new Error(aliasError);
       }
       if (neonDid) {
         appendOrphanFixLog_({
           admin: admin, action: 'neon-rename', fromName: fromName, toName: toName, affected: 0,
-          notes: notes + orphanNeonNote_(retry, true) + (aliasAdded ? ' | alias added' : '') + collisionNote,
+          notes: notes + orphanNeonNote_(retry, true) + (aliasAdded ? ' | alias added' : '') + aliasNote() + collisionNote,
         });
       } else if (aliasAdded) {
         // Nothing renamed (only colliding days remain) -- the alias still
@@ -423,10 +439,7 @@ function applyOrphanRename(req) {
       }
       neonRename = retry;
     } else {
-      if (alsoAddAlias) {
-        upsertAgentAlias_(fromName, toName, admin, notes);
-        aliasAdded = true;
-      }
+      if (alsoAddAlias) addAlias();
       // S2B-3: the audit row lands BEFORE the Neon mirror. The mirror opens a
       // connection that can hang past the execution ceiling (the open
       // hanging-connect problem), and a kill skips every catch -- so the
@@ -435,11 +448,11 @@ function applyOrphanRename(req) {
       // `neon-rename` row (INV-47), so nothing is overwritten.
       appendOrphanFixLog_({
         admin:    admin,
-        action:   alsoAddAlias ? 'rename+alias' : 'rename',
+        action:   aliasAdded ? 'rename+alias' : 'rename',
         fromName: fromName,
         toName:   toName,
         affected: affected,
-        notes:    notes + (neonConfigured ? ' | Neon: mirror follows (see the neon-rename row)' : '') + collisionNote,
+        notes:    notes + aliasNote() + (neonConfigured ? ' | Neon: mirror follows (see the neon-rename row)' : '') + collisionNote,
       });
       // Best-effort: mirror the rename into Neon's dqe_history so it isn't
       // lost once aged rows drop from the sheet. Never throws -- the sheet
@@ -467,6 +480,7 @@ function applyOrphanRename(req) {
   return {
     renamed: affected,
     aliasAdded: aliasAdded,
+    aliasError: aliasError || undefined,   // EGC-5: the rename stands, the alias does not (absent when fine)
     // Forward-looking Neon mirror result (null when Neon isn't configured
     // on this project). neonSkipped > 0 = conflict rows left for later
     // reconciliation (see renameAgentInNeon_).

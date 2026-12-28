@@ -132,7 +132,7 @@ test('P8: queueToPendingArchive returns per-type queued counts (zero CSR is visi
   const rows = { appended: [] };
   const pending = {
     getLastRow: function () { return 1; },
-    getRange: function () { return { setValues: function (v) { rows.appended = v; }, getValues: function () { return []; } }; },
+    getRange: function () { return { clearFormat: function () { return this; }, setValues: function (v) { rows.appended = v; }, getValues: function () { return []; } }; },
     deleteRow: function () {},
   };
   const fakeSS = {
@@ -324,6 +324,7 @@ test('P-13: clearPendingArchive REFUSES while a bulk run is paused (bulkIndex se
 test('ING-7: the CSR repair keys on the MAJORITY date, drops stray legs, and writes only matched rows', function () {
   const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
   const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'autoImport.js'] });
+  hw.state.props.TARGET_SS_ID = 'fake';   // STH-1
   const raw = [['CALL ID', 'LEG', 'START'],
     ['0', '1', '03/08/2026 23:59:00'],                 // D-1 carry-over, sorts FIRST
     ['1', '1', '03/09/2026 10:00:00'], ['2', '1', '03/09/2026 11:00:00'], ['3', '1', '03/09/2026 12:00:00']];
@@ -366,6 +367,7 @@ test('ING-7: the CSR repair keys on the MAJORITY date, drops stray legs, and wri
 test('PCC-3: the CSR repair sets the CR-5 marker and aborts, writing nothing, when its rows moved', function () {
   const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
   const hw = loadGas({ project: 'cdr-import', files: ['neonWrite.js', 'autoImport.js'] });
+  hw.state.props.TARGET_SS_ID = 'fake';   // STH-1
   const raw = [['CALL ID', 'LEG', 'START'], ['1', '1', '03/09/2026 10:00:00'], ['2', '1', '03/09/2026 11:00:00']];
   const hdr = ['Month', 'Week', 'Date', 'Agent', 'Trans %', 'Total Calls', 'Transferred',
     'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8', 'Q9', 'Q10', 'Q11'];
@@ -681,3 +683,55 @@ test('F64: the daily CSR compute drops other-day legs exactly as the repair does
     'the daily path feeds the engine that grid');
   assert.match(src, /function csrRepairApply_[\s\S]{0,200}calcCsrReport\(rawDisp, ss\)/, 'as the repair does (rawDisp = split.rows)');
 });
+
+// ── PNA-1 (cycle 262, scan F49): calcCsrReport keys people by ROSTER name ───
+// The csr_team list holds roster spellings; the feed often does not. Matched
+// raw, "Roman Robin Paulose" (roster: "Roman (Robin) Paulose") had NO row in
+// CSR Transfer Historical Data at all.
+test('PNA-1: calcCsrReport credits an agent 8x8 spells differently, under their roster name', function () {
+  const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
+  const hc = loadGas({ project: 'cdr-import', files: ['buildDQEHistoricalData.js', 'autoImport.js'] });
+  const roster = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': [
+    ['Queue', 'Ext', '', '', '', 'CSR'],
+    ['A_Q_CSR', '900', '', '', '', 'Roman (Robin) Paulose, 301'],
+    ['', '', '', '', '', 'Cara, 401'],
+  ] } });
+  const ss = {
+    getSheetByName: function (name) {
+      if (name === 'QCDR Output') return { getRange: function () { return { getValues: function () {
+        return [['A_Q_Sales', 'A_Q_Billing', '', '', '', '', '', '', '', '', '']]; } }; } };
+      return name === 'DO NOT EDIT!' ? roster.getSheetByName(name) : null;
+    },
+    getRangeByName: function (name) {
+      return name === 'csr_team' ? { getValues: function () { return [['Roman (Robin) Paulose, 301'], ['Cara, 401']]; } } : null;
+    },
+  };
+  const leg = function (id, caller, callee, talk) {
+    const r = new Array(28).fill('');
+    r[0] = id; r[14] = 'N/A'; r[2] = '12/30/2024 10:00:00 AM'; r[4] = '12/30/2024 10:05:00 AM';
+    r[6] = talk || ''; r[9] = caller; r[11] = callee;
+    return r;
+  };
+  const data = [new Array(28).fill('h'),
+    leg('c1', 'Outside', 'Roman Robin Paulose', '0:02:00'),     // answered, the nickname un-parenthesized
+    leg('c2', 'Outside', 'Roman Paulose', '0:01:00'),           // answered, the nickname left out
+    leg('c3', 'Outside', 'Roman (Robin) Paulose', '0:01:00'),   // answered, the roster spelling
+    leg('c4', 'Roman Robin Paulose', 'A_Q_Sales', ''),          // a transfer he made
+    leg('c5', 'Outside', 'Cara', '0:03:00'),
+  ];
+  const out = JSON.parse(JSON.stringify(hc.fn('calcCsrReport')(data, ss)));
+  assert.deepEqual(out.agents, [['Roman (Robin) Paulose'], ['Cara']], 'one row each, under the roster name');
+  assert.deepEqual(out.totalCalls, [[3], [1]], 'his three answered calls are one agent\'s');
+  assert.deepEqual(out.totalTransferred, [[1], [0]]);
+  assert.deepEqual(out.queues[0].slice(0, 2), [1, 0], 'the queue he sent the call to still matches its header');
+  // A csr_team list that spells him as 8x8 does: still one row, named as the list names him.
+  const ss2 = { getSheetByName: ss.getSheetByName, getRangeByName: function (name) {
+    return name === 'csr_team' ? { getValues: function () { return [['Roman Paulose, 301'], ['Cara, 401']]; } } : null; } };
+  const out2 = JSON.parse(JSON.stringify(hc.fn('calcCsrReport')(data, ss2)));
+  assert.deepEqual([out2.agents, out2.totalCalls, out2.totalTransferred], [[['Roman Paulose'], ['Cara']], [[3], [1]], [[1], [0]]]);
+  // The raw match (no roster rule in reach) is what the sheet held before: only the exactly-spelled call.
+  const before = JSON.parse(JSON.stringify(h.fn('calcCsrReport')(data, ss)));
+  assert.deepEqual(before.totalCalls, [[1], [1]]);
+  assert.deepEqual(before.totalTransferred, [[0], [0]]);
+});
+

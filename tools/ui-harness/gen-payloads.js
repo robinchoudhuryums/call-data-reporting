@@ -8,6 +8,7 @@
  *
  * Run: node gen-payloads.js  (cwd = this dir; repo path resolved below)
  */
+require('./clock.js');   // STH-7: pins today -- before loadGas
 const fs = require('fs');
 const path = require('path');
 
@@ -44,8 +45,8 @@ function hms(sec) {
 let seed = 42;
 function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
 
-// Weekdays for the last N calendar days ending YESTERDAY (real clock: the
-// Overview windows are computed from the live clock server-side).
+// Weekdays for the last N calendar days ending YESTERDAY (the harness's pinned
+// today, clock.js: the Overview windows are computed from the same clock).
 const today = new Date(); today.setHours(12, 0, 0, 0);
 const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
 // If yesterday is a weekend, walk back to Friday (latest DQE date).
@@ -528,7 +529,7 @@ dump('summary-30d', h.call('getDepartmentSummary', { department: 'CSR', from: s3
   const d = JSON.parse(JSON.stringify(ad.call('agentDayDirect_', cap, 'Test Agent', '2026-08-19')));
   dump('agentday-direct', { rows: d.rows, summary: d.summary });
 }
-const yStart = iso(new Date(today.getFullYear(), 0, 1));
+const yStart = LATEST.slice(0, 4) + '-01-01';   // the LATEST day's year, as the app reads it
 dump('summary-ytd', h.call('getDepartmentSummary', { department: 'CSR', from: yStart, to: LATEST }));
 // Sub-queue scopes. The fixture roster already nests Spanish under CSR (the
 // OVERVIEW_PARENT_OF constant), so the DEFAULT CSR payload above is already the

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 // CR-6 (broad-scan 2026-10-01): cdr-report's shared reader factory,
 // dbHistorical.js::getNeonConn() -- behind the 9 AM Inbound / Outbound exports,
@@ -17,7 +18,7 @@ const h = loadGas({ project: 'cdr-report', files: ['dbHistorical.js'] });
 
 test('CR-6: every statement from getNeonConn() carries setQueryTimeout(30) (NTQ-2: the platform maximum)', function () {
   const timeouts = [];
-  const stmt = function () { return { setQueryTimeout: function (s) { timeouts.push(s); } }; };
+  const stmt = function () { return { setQueryTimeout: queryTimeout(function (s) { timeouts.push(s); }) }; };
   const raw = { prepareStatement: stmt, createStatement: stmt, setAutoCommit: function () {},
                 commit: function () {}, rollback: function () {}, close: function () { raw.closed = true; } };
   h.state.props = { NEON_HOST: 'h', NEON_DB: 'd', NEON_USER: 'u', NEON_PASS: 'p' };

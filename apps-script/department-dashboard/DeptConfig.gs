@@ -200,6 +200,23 @@ function ensureDeptConfigTable_(conn) {
   ddl.close();
 }
 
+// EGC-8 (cycle 262, scan F62): under CONFIG_SOURCE=neon this reader runs in
+// nearly every request, and each one sent the CREATE and the ALTER first --
+// two round trips, and an ALTER ... ADD COLUMN IF NOT EXISTS takes an
+// exclusive lock even when the column is there. The AC-5 shape: once per
+// DC_SCHEMA_TTL_S_ across requests, through a cache flag set only after the
+// DDL succeeded. Bump the version when a column is added. The WRITE paths
+// (a save, a deactivate, the backfill) still run it every time.
+var DC_SCHEMA_KEY_ = 'dcSchema:v1:final_dept_labels';
+var DC_SCHEMA_TTL_S_ = 6 * 3600;
+function ensureDeptConfigTableOnce_(conn) {
+  var cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
+  try { if (cache && cache.get(DC_SCHEMA_KEY_)) return; } catch (e) { /* re-check */ }
+  ensureDeptConfigTable_(conn);
+  try { if (cache) cache.put(DC_SCHEMA_KEY_, '1', DC_SCHEMA_TTL_S_); } catch (e) { /* best-effort */ }
+}
+
 /**
  * Neon reader: one json_agg fetch from dept_config, normalized to the SAME
  * shape sheetReadDeptConfigRows_ returns (list cols stored as the same
@@ -210,7 +227,7 @@ function neonReadDeptConfigRows_() {
   const conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
   if (!conn) return null;
   try {
-    ensureDeptConfigTable_(conn);
+    ensureDeptConfigTableOnce_(conn);
     const sql = "SELECT COALESCE(json_agg(t ORDER BY t.department), '[]')::text AS j FROM ("
       + "SELECT department, qcd_queues, overview_parent, team_avg_excludes, queue_ext_overrides, "
       + "active, updated_by, to_char(updated_at, 'YYYY-MM-DD HH24:MI') AS updated_at, "
@@ -238,6 +255,8 @@ function neonReadDeptConfigRows_() {
     }).filter(function (r) { return r.dept; });
   } catch (e) {
     Logger.log('neonReadDeptConfigRows_ failed (falling back to the sheet): ' + (e && e.message ? e.message : e));
+    // EGC-8: a table or column that went missing is put back on the next read.
+    try { CacheService.getScriptCache().remove(DC_SCHEMA_KEY_); } catch (ce0) { /* the TTL re-checks */ }
     return null;   // fall back to the sheet
   } finally {
     try { conn.close(); } catch (ce) {}

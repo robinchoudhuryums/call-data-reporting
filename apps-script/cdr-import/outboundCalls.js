@@ -79,7 +79,10 @@ function buildOutboundCallRecords_(rawRows, opts) {
   var keepTransferTargets = !!(opts && opts.keepTransferTargets);
 
   // Group legs by ROOT call id (Parent if present, else own) -- identical to
-  // the inbound stitching so a call can never land in both tables.
+  // the inbound stitching, so a call lands in one table only. The ONE
+  // exception is a call an employee placed and handed to a colleague (CNH-3,
+  // Gate 1): the placer's dial is kept here, and the inbound capture keeps the
+  // group too, MARKED internal and linked to this record (CNH-7, owner ruling).
   var groups = {};
   var rootOf = {};
   for (var i = 0; i < rawRows.length; i++) {
@@ -113,8 +116,14 @@ function buildOutboundCallRecords_(rawRows, opts) {
     // 'Outgoing' talk legs belong to the inbound journey, not here). NX-2: an
     // Incoming CALL-RECORDING leg is not one -- 8x8 marks it Incoming "from" the
     // dialled number, and this gate used to drop those outbound calls.
+    // CNH-3 (scan F4): EXCEPT a call an employee PLACED and then handed to a
+    // colleague -- 8x8 writes the hand-over leg with the dialed party as an
+    // Incoming caller, and this gate used to drop the whole call, so the
+    // placer had no outbound record (icPlacedHandOverCutoff_ is the rule).
+    // Only the legs before the hand-over are the placer's dial.
     var hasIncoming = legs.some(icIsCallerIncoming_);
-    if (hasIncoming) return;
+    var handOverAt = hasIncoming ? icPlacedHandOverCutoff_(legs) : null;
+    if (hasIncoming && handOverAt == null) return;
 
     // Gate 1b (OBX-1): a transfer's continuation is not a new outbound call.
     if (transferFrom[root] && !keepTransferTargets) {
@@ -125,9 +134,11 @@ function buildOutboundCallRecords_(rawRows, opts) {
     // Gate 2: external Outgoing legs (agent dialing out to a real number).
     var extLegs = legs.filter(function (l) {
       return String(l[IC_COL.DIRECTION] == null ? '' : l[IC_COL.DIRECTION]).trim() === 'Outgoing'
-        && icExternalNumber_(l[IC_COL.CALLEE]);
+        && icExternalNumber_(l[IC_COL.CALLEE])
+        && (handOverAt == null || icParseTs_(l[IC_COL.START]) < handOverAt);   // CNH-3
     });
     if (!extLegs.length) return;
+    if (handOverAt != null) records._handOverKept = (records._handOverKept || 0) + 1;
 
     var first = extLegs[0];
     var calleeNumber = icExternalNumber_(first[IC_COL.CALLEE]);
@@ -414,26 +425,9 @@ function writeOutboundCallsToNeon(rawRows, opts) {
 
 // ---- Historical backfill (editor-run; mirrors backfillInboundCalls) ---------
 
-function ocFetchMirroredDates_() {
-  var out = {};
-  var conn = null;
-  try {
-    conn = getReachableNeonConn_();
-    if (!conn) return out;
-    var stmt = conn.createStatement();
-    var rs = stmt.executeQuery(
-      "SELECT COALESCE(json_agg(DISTINCT call_date::text), '[]')::text AS j FROM outbound_calls");
-    var json = rs.next() ? rs.getString('j') : '[]';
-    rs.close(); stmt.close();
-    if (json && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(json.length, 'backfill:outbound-dates');   // EG-1
-    JSON.parse(json || '[]').forEach(function (d) { out[String(d)] = true; });
-  } catch (e) {
-    Logger.log('ocFetchMirroredDates_: ' + (e && e.message ? e.message : e)
-      + ' — treating no dates as mirrored.');
-  } finally {
-    if (conn) { try { conn.close(); } catch (ce) {} }
-  }
-  return out;
+/** The dates outbound_calls already holds; `strict` as icFetchMirroredDates_ (BRS-4). */
+function ocFetchMirroredDates_(strict) {
+  return icMirroredDatesOf_('outbound_calls', 'backfill:outbound-dates', strict, 'ocFetchMirroredDates_');
 }
 
 /** Editor-run FORCE variant (the Run picker can't pass arguments). */
@@ -487,9 +481,13 @@ function backfillOutboundCalls(fromIso, toIso, force) {
   // run with no secret REFUSES each already-mirrored date (a FAILED entry,
   // which keeps a deferred-mirror date queued and loud) and still writes a
   // date Neon has never seen, exactly as the PC-10 daily path does.
-  var hashlessGuard = {};
+  // BRS-4: "could not check" is not "not mirrored" (see backfillInboundCalls).
+  var hashlessGuard = {}, hashlessUnknown = null;
   if (force && !PropertiesService.getScriptProperties().getProperty('HMAC_SECRET')) {
-    hashlessGuard = ocFetchMirroredDates_();
+    var mirroredNow = ocFetchMirroredDates_(true);
+    if (mirroredNow === false) hashlessUnknown = 'unreachable';
+    else if (!mirroredNow) hashlessUnknown = 'error';
+    else hashlessGuard = mirroredNow;
     Logger.log('backfillOutboundCalls: HMAC_SECRET not set -- force will NOT rewrite already-mirrored dates '
       + '(their stored callee hashes would become NULL). Set HMAC_SECRET (Operator State #17) and re-run.');
   }
@@ -516,6 +514,15 @@ function backfillOutboundCalls(fromIso, toIso, force) {
     }
     var c = candidates[i];
     if (doneDates[c.iso]) { skippedDone++; continue; }
+    if (hashlessUnknown === 'unreachable') {   // BRS-4
+      unreachable = true;
+      stoppedEarly = 'Neon unreachable at ' + c.iso + ' — re-run once Neon is up';
+      break;
+    }
+    if (hashlessUnknown) {   // BRS-4
+      failures.push(c.iso + ' (refused without HMAC_SECRET: could not check whether it is already mirrored)');
+      continue;
+    }
     if (hashlessGuard[c.iso]) {   // PIPE-15
       failures.push(c.iso + ' (already mirrored; refused without HMAC_SECRET -- it would NULL the stored callee hashes)');
       continue;

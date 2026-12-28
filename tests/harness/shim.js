@@ -32,7 +32,6 @@ function createShim() {
     spreadsheetsById: {},             // 1b: SpreadsheetApp.create() registry, keyed by id
     createdSpreadsheets: [],          // 1b: every fake SpreadsheetApp.create() call, in order
     createdTriggers: [],              // ING-4: handler names of ScriptApp.newTrigger(...).create() calls
-    strictOpenById: false,            // 1b: true -> openById THROWS for an unknown id (real API)
     sentEmails: [],                   // MailApp.sendEmail captures
     locks: 0,                         // LockService.tryLock call count
     lockBusy: false,                  // A-6: true -> tryLock/waitLock report the lock as held
@@ -111,6 +110,31 @@ function createShim() {
             state.props[k] = val;
             return this;
           },
+          // BRS-1 (broad-scan 2026-12-18): several keys in ONE call, as the real
+          // store takes them -- each value under the same 9 KB cap, the store
+          // under the same 500 KB quota, and nothing written if any is refused.
+          setProperties: function (obj, deleteAllOthers) {
+            const next = deleteAllOthers ? {} : Object.assign({}, state.props);
+            Object.keys(obj || {}).forEach(function (k) {
+              const val = String(obj[k]);
+              if (Buffer.byteLength(val, 'utf8') > PROP_MAX_VALUE_BYTES) {
+                state.propLimitHits.push({ kind: 'value', key: k });
+                throw new Error('Argument too large: value');
+              }
+              next[k] = val;
+            });
+            let total = 0;
+            Object.keys(next).forEach(function (pk) {
+              total += Buffer.byteLength(pk, 'utf8') + Buffer.byteLength(String(next[pk]), 'utf8');
+            });
+            if (total > PROP_MAX_STORE_BYTES) {
+              state.propLimitHits.push({ kind: 'store', key: Object.keys(obj || {})[0], bytes: total });
+              throw new Error('You have exceeded the property storage quota. Please remove some properties and try again.');
+            }
+            Object.keys(state.props).forEach(function (pk) { delete state.props[pk]; });
+            Object.keys(next).forEach(function (pk) { state.props[pk] = next[pk]; });
+            return this;
+          },
           deleteProperty: function (k) { delete state.props[k]; return this; },
           // prop-registry batch: the Health inventory reads the whole store.
           getProperties: function () {
@@ -158,11 +182,15 @@ function createShim() {
 
     SpreadsheetApp: {
       openById: function (id) {
-        // 1b: a spreadsheet this run CREATED resolves by id; anything else is
-        // the test's one fake workbook (the historical behaviour), unless a
-        // suite opts into the real API's throw for an unknown id.
+        // 1b: a spreadsheet this run CREATED (or a suite registered) resolves
+        // by id. STH-1 (scan F29): the test's one main workbook answers ONLY to
+        // its own id ('fake') or to the id the code under test is configured
+        // with; any other id THROWS like the real API. It used to answer to
+        // every id, so code reading the WRONG workbook found what it wanted.
         if (id && Object.prototype.hasOwnProperty.call(state.spreadsheetsById, id)) return state.spreadsheetsById[id];
-        if (state.strictOpenById) throw new Error('Requested entity was not found. (openById: ' + id + ')');
+        const own = (state.spreadsheet && typeof state.spreadsheet.getId === 'function') ? state.spreadsheet.getId() : null;
+        const home = ['fake', own, state.props.SPREADSHEET_ID, state.props.TARGET_SS_ID];
+        if (!id || home.indexOf(id) === -1) throw new Error('Requested entity was not found. (openById: ' + id + ')');
         if (!state.spreadsheet) throw new Error('No fake spreadsheet set on shim.state.spreadsheet');
         return state.spreadsheet;
       },

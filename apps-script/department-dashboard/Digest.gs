@@ -125,7 +125,7 @@ function sendPreviewDigest(req) {
   let staleLatest;
   try {
     const latest = digestLatestDqeIso_();
-    if (!(latest && latest >= lastBusinessDayOnOrBeforeIso_(window.toIso))) staleLatest = latest || '';
+    if (!digestDayLanded_(lastBusinessDayOnOrBeforeIso_(window.toIso), latest)) staleLatest = latest || '';
   } catch (fe) { /* unknown freshness: preview as before */ }
   sendDigestEmail_({
     to:         adminEmail,
@@ -215,6 +215,33 @@ function digestLatestDqeIso_() {
   return '';
 }
 
+/**
+ * EGC-3 (cycle 262, scan F16). Has the EXPECTED day landed? `latest` is the
+ * newest DQE date. Newer than the day is not proof: one failed or skipped
+ * import followed by a good one leaves a hole, and the digest then sent zeros
+ * for that day, blamed the roster for them and recorded `ok`. So when a later
+ * date exists the day itself is looked up, on the source the digest will read
+ * (Neon, else the sheet -- the LM2 rule). An unreadable check keeps the old
+ * answer (the date test alone) rather than holding a digest back.
+ */
+function digestDayLanded_(expectedIso, latest) {
+  if (!latest || latest < expectedIso) return false;
+  if (latest === expectedIso) return true;
+  if (typeof sheetFetchDqeRows_ !== 'function') return true;
+  try {
+    let rows = null;
+    if (typeof getDqeReadSource_ === 'function' && getDqeReadSource_() === 'neon' && typeof neonFetchDqeRows_ === 'function') {
+      const neon = neonFetchDqeRows_(expectedIso, expectedIso);
+      if (neonDqeRowsUsable_(neon)) rows = neon;
+    }
+    if (!rows) rows = sheetFetchDqeRows_(expectedIso, expectedIso);
+    return (rows || []).length > 0;
+  } catch (e) {
+    Logger.log('digestDayLanded_(%s): lookup failed (%s) -- judging by the latest date alone.', expectedIso, (e && e.message) || e);
+    return true;
+  }
+}
+
 /** R31. The daily attempt (name kept for readers/tests; see digestGatedAttempt_). */
 function digestDailyAttempt_(now, source) {
   return digestGatedAttempt_('daily', now, source);
@@ -263,7 +290,8 @@ function digestGatedAttempt_(cadence, now, source) {
     // complete window (next: Mon 2026-11-02 for October; Christmas 2026 is
     // a Friday).
     const expectedIso = lastBusinessDayOnOrBeforeIso_(window.toIso);
-    const fresh = !!latest && latest >= expectedIso;
+    const fresh = digestDayLanded_(expectedIso, latest);   // EGC-3
+    const hole = !fresh && !!latest && latest > expectedIso;
     const decision = digestDailyDecision_(hour, fresh, alreadySent);
     Logger.log('digestGatedAttempt_(%s, %s): window=%s..%s latestDqe=%s hour=%s -> %s',
       cadence, source, window.fromIso, window.toIso, latest || '(none)', hour, decision);
@@ -274,8 +302,11 @@ function digestGatedAttempt_(cadence, now, source) {
       if (scheduled) {
         try {
           digestRecordResult_(props, cadence,
-            'DEFERRED ' + window.toIso + ': DQE data is through ' + (latest || '(none)')
-            + ' at ' + hhmm + ' -- the import has not landed yet; retrying in '
+            'DEFERRED ' + window.toIso + ': ' + (hole
+              ? 'there is no DQE data for ' + expectedIso + ', although later days have landed (through ' + latest + ') at ' + hhmm
+                + ' -- re-import that day; retrying in '
+              : 'DQE data is through ' + (latest || '(none)')
+                + ' at ' + hhmm + ' -- the import has not landed yet; retrying in ')
             + DIGEST_DAILY_RETRY_MINUTES + ' min (sends regardless at '
             + DIGEST_DAILY_CUTOFF_HOUR + ':00 with a data-not-available note). At ' + now);
         } catch (pe) { /* best-effort */ }
@@ -861,10 +892,10 @@ function sendDigestEmail_(opts) {
       { stale: opts.staleLatest !== undefined });
   }
 
-  // Deep link into the dashboard pre-primed to this digest's exact view
-  // (the state-in-URL share format): the Insights report with this
-  // window, the full roster selected, and -- for weekly/monthly -- the
-  // cadence-appropriate custom prior window. The intimidation hurdle is
+  // Deep link into the dashboard pre-primed to this digest's department and
+  // window (the state-in-URL share format). The page compares against its
+  // own preceding period (CA-2), so the link carries no comparison (MFC-6).
+  // The intimidation hurdle is
   // highest at an empty report form; this link skips it entirely. Falls
   // back to the bare dashboard URL ('' when DASHBOARD_URL is unset, in
   // which case no button renders -- same degradation as before).
@@ -890,7 +921,18 @@ function sendDigestEmail_(opts) {
   // (the gate checks the last business day), so its tiles already carry the
   // earlier days -- "the tiles below are empty" was false there.
   const multiDay = opts.fromIso !== opts.toIso;
-  const staleRow = (opts.staleLatest !== undefined)
+  // EGC-3: later days are in, this one is not -- "has not landed yet" would
+  // send the reader waiting for an import that already ran.
+  const holeDay = (opts.staleLatest !== undefined && opts.staleLatest)
+    ? lastBusinessDayOnOrBeforeIso_(opts.toIso) : '';
+  const staleRow = (holeDay && opts.staleLatest > holeDay)
+    ? ekRow_(ekCalloutHtml_('No data on file for ' + holeDay,
+        'There is no call data for ' + ekEsc_(holeDay) + ', although later days have been imported (data is through '
+        + ekEsc_(opts.staleLatest) + '). That day\u2019s import failed or was skipped, and an admin needs to run it again. '
+        + (multiDay ? 'The figures below leave that day out.'
+          : 'The tiles below are empty for that reason, not because the team took no calls.'),
+        'warn'), '16px 26px 0')
+    : (opts.staleLatest !== undefined)
     ? ekRow_(ekCalloutHtml_(multiDay ? ('Latest day not yet available for ' + rangeLabel)
                                      : ('Data not yet available for ' + rangeLabel),
         'The morning import had not landed for ' + ekEsc_(multiDay ? ('the end of ' + rangeLabel) : rangeLabel)
@@ -1040,11 +1082,17 @@ function digestInsightsPrior_(cadence, fromIso, toIso) {
 
 /**
  * Builds the state-in-URL deep link this digest's button targets: the
- * Insights report primed with the digest window, the dept's full
- * roster selected, and (weekly/monthly) the cadence-appropriate custom
- * prior window -- the same `#/route?from=...&agents=a|b` format the
- * dashboard's SHARE_STATE_ registry reads. Returns '' when
- * DASHBOARD_URL is unset (caller falls back to the old generic link).
+ * Insights report primed with the digest's department and window -- the
+ * `#/route?dept=...&from=...&to=...` format the dashboard's SHARE_STATE_
+ * registry reads. Returns '' when DASHBOARD_URL is unset (caller falls back
+ * to the old generic link).
+ *
+ * MFC-6 (cycle 262, scan F46): the link used to add `mode=custom&pfrom&pto`
+ * for the weekly / monthly cadence. Since CA-2 the page ignores a link's
+ * comparison and always compares against the preceding period (INV-28), so
+ * those parameters promised a comparison the page never showed. The email's
+ * own deltas still use digestInsightsPrior_ (the previous calendar month for
+ * the monthly digest), which can differ from the page's by a few days.
  */
 function digestDeepLink_(dept, fromIso, toIso, cadence) {
   const base = String(PropertiesService.getScriptProperties()
@@ -1058,10 +1106,6 @@ function digestDeepLink_(dept, fromIso, toIso, cadence) {
   const parts = ['dept=' + encodeURIComponent(dept), 'from=' + fromIso, 'to=' + toIso];
   if (roster.names.length) {
     parts.push('agents=' + encodeURIComponent(roster.names.join('|')));
-  }
-  const prior = digestInsightsPrior_(cadence, fromIso, toIso);
-  if (prior) {
-    parts.push('mode=custom', 'pfrom=' + prior.from, 'pto=' + prior.to);
   }
   return base.split('#')[0] + '#/report/insights?' + parts.join('&');
 }
@@ -1247,7 +1291,9 @@ function neonDigestConfigRawValues_() {
   if (!conn) return null;
   try {
     ensureDigestConfigTable_(conn);
-    const sql = "SELECT COALESCE(json_agg(t ORDER BY t.email, t.department), '[]')::text AS j FROM ("
+    // EGC-7: the lower-case row first -- the one the editor writes -- so a
+    // mixed-case twin left by an older backfill cannot be the row that counts.
+    const sql = "SELECT COALESCE(json_agg(t ORDER BY lower(t.email), t.department, (t.email = lower(t.email)) DESC), '[]')::text AS j FROM ("
       + 'SELECT email, department, cadence, active, notes, format FROM digest_config) t';
     const stmt = conn.createStatement();
     const rs = stmt.executeQuery(sql);
@@ -1329,8 +1375,13 @@ function neonUpsertDigestConfigRow_(rec) {
     const sql = 'INSERT INTO digest_config (email, department, cadence, active, notes, format) '
       + 'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (email, department) DO UPDATE SET '
       + 'cadence=EXCLUDED.cadence, active=EXCLUDED.active, notes=EXCLUDED.notes, format=EXCLUDED.format';
+    // EGC-7 (cycle 262, scan F61): the key is the lower-cased address (R8-B4),
+    // whoever writes it. The backfill kept the sheet's case and ON CONFLICT is
+    // exact, so the first edit of "Bob@x.com" made a second row and the old
+    // one could stay the live one -- a deactivation that did not take.
+    const email = String(rec.email || '').trim().toLowerCase();
     const st = conn.prepareStatement(sql);
-    st.setString(1, rec.email);
+    st.setString(1, email);
     st.setString(2, rec.department);
     st.setString(3, rec.cadence || '');
     st.setBoolean(4, !!rec.active);
@@ -1338,6 +1389,13 @@ function neonUpsertDigestConfigRow_(rec) {
     st.setString(6, rec.format || '');
     st.executeUpdate();
     st.close();
+    // AFTER the upsert, so a failure here leaves a spare row, never none.
+    const old = conn.prepareStatement('DELETE FROM digest_config WHERE lower(email)=? AND department=? AND email<>?');
+    old.setString(1, email);
+    old.setString(2, rec.department);
+    old.setString(3, email);
+    old.executeUpdate();
+    old.close();
   } finally {
     try { conn.close(); } catch (e) {}
   }
@@ -1350,9 +1408,13 @@ function backfillDigestConfigToNeon() {
   let n = 0;
   if (sheet && sheet.getLastRow() >= 2) {
     const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, DIGEST_CONFIG_HEADERS.length).getValues();
+    const seen = {};   // EGC-7: FIRST row wins on a duplicated key, as parseDigestConfigValues_ reads the sheet
     values.forEach(function (r) {
       const email = String(r[0] || '').trim(), dept = String(r[1] || '').trim();
       if (!email || !dept) return;
+      const key = email.toLowerCase() + '\u0001' + dept;
+      if (seen[key]) return;
+      seen[key] = true;
       neonUpsertDigestConfigRow_({
         email: email, department: dept, cadence: String(r[2] || '').trim(),
         active: !(r[3] === false || r[3] === 'FALSE' || r[3] === 'false' || r[3] === 0 || r[3] === 'no' || r[3] === 'No'),

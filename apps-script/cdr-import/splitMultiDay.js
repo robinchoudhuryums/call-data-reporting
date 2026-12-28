@@ -37,9 +37,12 @@
  *   "Remove split tabs already rebuilt" deletes a split tab once the build
  *   ledger (ST3, Operator State #96) shows a DQE rebuild after the split. The
  *   nightly prune applies the SAME rule once a split tab's hold ends
- *   (FO-261-14): it never runs its per-call catch-up for a recorded split tab,
- *   which would write an old date's per-call capture to Neon -- the owner
- *   chose not to (2026-12-02, option a). The menu item just does it sooner.
+ *   (FO-261-14): it never runs its own per-call catch-up for a recorded split
+ *   tab (owner 2026-12-02, option a). The menu item just does it sooner.
+ *   That is about the PRUNE only: since BM-1 (2026-12-08) the bulk run's Neon
+ *   copy writes the per-call records of every date it rebuilt, split dates
+ *   included (bulkNeonFinish.js) -- kept on the owner's ruling of 2026-12-28
+ *   (FO-262-58), so those days have no gap in the per-call reports.
  *
  * Cell values: a number cell is written as its number (a 13-digit call id
  * would otherwise come back as whatever the scratch sheet DISPLAYS, possibly
@@ -374,7 +377,20 @@ function removeRebuiltSplitTabs() {
   // BM-1: a tab whose date is still waiting for the bulk run's Neon copy stays
   // -- the inbound / outbound copy reads it, and neither table can be rebuilt
   // without it.
-  var neonPending = (typeof bulkNeonPendingDates_ === 'function') ? bulkNeonPendingDates_() : {};
+  // BRS-10 (FO-262-1): read the queue STRICTLY. The lenient reader answers {}
+  // when the queue cannot be read, which here meant "nothing is waiting" and
+  // the tabs were deleted anyway -- the only source the inbound / outbound
+  // copy has. The prune refuses on the same fault (BRS-2); so does this.
+  var neonPending = {};
+  if (typeof bulkNeonPendingDatesStrict_ === 'function') {
+    try { neonPending = bulkNeonPendingDatesStrict_(); }
+    catch (eQ) {
+      ui.alert('Not removed', 'The bulk run\'s Neon copy queue could not be read (' + (eQ && eQ.message ? eQ.message : eQ)
+        + '), so nothing can show which of these tabs it still needs. No tab was removed. Run CDR Tools → '
+        + '"Finish Neon copy for the last bulk run" (or fix the queue it reports), then retry.', ui.ButtonSet.OK);
+      return;
+    }
+  }
   res.remove = res.remove.filter(function (n) {
     var m = String(n).match(/(\d{4}-\d{2}-\d{2})$/);
     if (m && neonPending[m[1]]) {

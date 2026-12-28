@@ -359,6 +359,70 @@ test('PIPE-15: force backfills without HMAC_SECRET refuse already-mirrored dates
   }
 });
 
+// BRS-4 (broad-scan 2026-12-18): the PIPE-15 guard used a best-effort read, so
+// "could not check" read as "nothing is mirrored" and the refusal vanished
+// exactly when it could not be proven safe.
+test('BRS-4: without HMAC_SECRET, a force backfill that cannot tell what is mirrored writes NOTHING', function () {
+  const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
+  const saved = { conn: h.ctx.getReachableNeonConn_, iw: h.ctx.writeInboundCallsToNeon, ow: h.ctx.writeOutboundCallsToNeon,
+                  log: h.ctx.logPipelineHealthWithFallback_ };
+  const written = [];
+  h.ctx.writeInboundCallsToNeon = function (legs, o) { written.push('in ' + o.expectedDateIso); return { inserted: 1 }; };
+  h.ctx.writeOutboundCallsToNeon = function (legs, o) { written.push('out ' + o.expectedDateIso); return { inserted: 1 }; };
+  h.ctx.logPipelineHealthWithFallback_ = function () {};
+  const sheets = () => makeFakeSpreadsheet({ sheets: {
+    'Call_Legs_2026-09-01': [['CALL ID'], ['1']], 'Call_Legs_2026-09-02': [['CALL ID'], ['2']] } });
+  const connThat = (onQuery) => function () {
+    return { createStatement: function () { return { executeQuery: onQuery, close: function () {} }; }, close: function () {} };
+  };
+  const rsOf = (json) => { let i = 0; return { next: function () { return i++ === 0; }, getString: function () { return json; }, close: function () {} }; };
+  try {
+    delete h.state.props.HMAC_SECRET;
+    for (const fn of ['backfillInboundCalls', 'backfillOutboundCalls']) {
+      // Neon unreachable: the run stops as unreachable (a deferred-mirror date stays queued).
+      h.ctx.getReachableNeonConn_ = function () { return null; };
+      h.state.spreadsheet = sheets();
+      let res = h.call(fn, null, null, true);
+      assert.equal(res.unreachable, true, fn + ': unreachable is reported as unreachable');
+      assert.match(res.stoppedEarly, /Neon unreachable/);
+
+      // The read itself failed: every date is refused, by name.
+      h.ctx.getReachableNeonConn_ = connThat(function () { throw new Error('canceling statement due to statement timeout'); });
+      h.state.spreadsheet = sheets();
+      res = h.call(fn, null, null, true);
+      assert.equal(res.failures, 2, fn + ': both dates refused');
+      assert.deepEqual(written, [], fn + ': nothing written while the check is unknown');
+
+      // The table does not exist yet: nothing can be mirrored, so the dates are written (the PC-10 path).
+      h.ctx.getReachableNeonConn_ = connThat(function () { throw new Error('ERROR: relation "x_calls" does not exist'); });
+      h.state.spreadsheet = sheets();
+      res = h.call(fn, null, null, true);
+      assert.equal(written.length, 2, fn + ': a missing table is a known "no dates"');
+      written.length = 0;
+
+      // A good read still refuses only the mirrored date (PIPE-15 unchanged).
+      h.ctx.getReachableNeonConn_ = connThat(function () { return rsOf('["2026-09-01"]'); });
+      h.state.spreadsheet = sheets();
+      res = h.call(fn, null, null, true);
+      assert.equal(res.failures, 1);
+      assert.equal(written.length, 1);
+      assert.match(written[0], /2026-09-02/);
+      written.length = 0;
+    }
+    // The non-strict read (the dry-run / skip list) keeps its best-effort contract.
+    h.ctx.getReachableNeonConn_ = function () { return null; };
+    assert.deepEqual(JSON.parse(JSON.stringify(h.call('icFetchMirroredDates_'))), {});
+    assert.equal(h.call('icFetchMirroredDates_', true), false);
+    h.ctx.getReachableNeonConn_ = connThat(function () { throw new Error('boom'); });
+    assert.deepEqual(JSON.parse(JSON.stringify(h.call('ocFetchMirroredDates_'))), {});
+    assert.equal(h.call('ocFetchMirroredDates_', true), null);
+  } finally {
+    delete h.state.props.HMAC_SECRET;
+    h.ctx.getReachableNeonConn_ = saved.conn; h.ctx.writeInboundCallsToNeon = saved.iw; h.ctx.writeOutboundCallsToNeon = saved.ow;
+    h.ctx.logPipelineHealthWithFallback_ = saved.log;
+  }
+});
+
 // F8 (broad-scan 2026-10-14): PC-10 made a capture written WITHOUT phone
 // hashes (no HMAC_SECRET) a failure on the inline daily path only. The
 // backfills -- which the deferred mirror, the PIPE-7 catch-up and editor runs

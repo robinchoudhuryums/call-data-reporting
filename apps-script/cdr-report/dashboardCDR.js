@@ -5,25 +5,13 @@
  * Changelog from v8:
  *   • ATT Totals row now correctly uses dept TTT / dept Answered (not sum of per-agent ATTs)
  *   • Per-agent "Contacts" columns: collapsed name(count) lists per category
- *   • 🔍 Diagnostics panel written to column L on each run for data verification
+ *   • 🔍 Diagnostics panel written to the right of the report on each run, for data verification
  *   • Pie charts: agent share of Total calls per selected category
  *   • Menu item for standalone diagnostics run
  * -------------------------------------------------------------------------
  */
 
-/* ═══════════════════════════════════════════
-   MENU
-   ═══════════════════════════════════════════ */
-
-/**function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('⭐ Admin Tools')
-    .addItem('📊 Run Dashboard Report', 'generateCustomReport')
-    .addSeparator()
-    .addItem('🔍 Run Diagnostics Only', 'runDiagnosticsOnly')
-    .addItem('🛠️ Reset Dashboard UI', 'createCustomReportDashboard')
-    .addToUi();
-}*/
+// The menu is built in 'CDR Tools menu.js' (one onOpen per project).
 
 /* ═══════════════════════════════════════════
    PALETTE & CONSTANTS
@@ -178,7 +166,7 @@ function createCustomReportDashboard() {
   sheet.getRange(2, 4, categories.length, 1).insertCheckboxes();
 
   sheet.getRange('D8')
-    .setValue("ℹ️  'Compare End' auto-calculated  |  🔍 Diagnostics → column L")
+    .setValue("ℹ️  'Compare End' auto-calculated  |  🔍 Diagnostics → right of the report")
     .setFontStyle('italic')
     .setFontSize(8)
     .setFontColor(THEME.labelFg);
@@ -864,8 +852,16 @@ function writeDiagnostics(dashSheet, diag, cats, agents, start1, end1, reportWid
   // doesn't leave a stale panel behind, and the panel can't ratchet
   // rightward run over run).
   const props = PropertiesService.getScriptProperties();
-  const prevCol = parseInt(props.getProperty('CRB_DIAG_COL') || String(DIAG_COL), 10);
-  if (prevCol >= 1) {
+  // CTL-4 (scan F21): the remembered column is only a memo of where the last
+  // panel sat, and the sheet may have changed since (columns deleted, or the
+  // property edited). It was used unchecked and BEFORE being rewritten, so one
+  // past the sheet's edge made every later run throw, and one left of DIAG_COL
+  // cleared the input cells. A value no panel can have had falls back to
+  // DIAG_COL; the clear never reaches past the last column.
+  const stored = String(props.getProperty('CRB_DIAG_COL') || '').trim();
+  const prevCol = (/^\d{1,5}$/.test(stored) && Number(stored) >= DIAG_COL) ? Number(stored) : DIAG_COL;
+  const prevWidth = Math.min(3, dashSheet.getMaxColumns() - prevCol + 1);
+  if (prevWidth >= 1) {
     // T-7: clear the previous panel's FULL height, not just rows 1..11 -- a
     // wide (4-category, ~45-col) report parks the panel past col 47, where a
     // later narrower run's render clear never reaches, stranding a stale
@@ -884,12 +880,12 @@ function writeDiagnostics(dashSheet, diag, cats, agents, start1, end1, reportWid
     // its beyond-the-edge columns cleared).
     const renderClearCols = Math.max(45, (reportWidth || 0) + 1);   // mirrors step 7
     const stripRows = REPORT_ANCHOR_ROW - 1;
-    dashSheet.getRange(1, prevCol, stripRows, 3).clearContent().clearFormat();
+    dashSheet.getRange(1, prevCol, stripRows, prevWidth).clearContent().clearFormat();
     const belowStart = Math.max(prevCol, renderClearCols + 1);
-    if (belowStart <= prevCol + 2) {
+    if (belowStart < prevCol + prevWidth) {
       const lastR = Math.max(REPORT_ANCHOR_ROW, dashSheet.getLastRow());
       dashSheet.getRange(REPORT_ANCHOR_ROW, belowStart,
-        lastR - REPORT_ANCHOR_ROW + 1, prevCol + 3 - belowStart)
+        lastR - REPORT_ANCHOR_ROW + 1, prevCol + prevWidth - belowStart)
         .clearContent().clearFormat();
     }
   }
@@ -1006,13 +1002,11 @@ function writeDiagnostics(dashSheet, diag, cats, agents, start1, end1, reportWid
     });
 }
 
-/**
- * Standalone diagnostics runner (from menu).
- */
+/** Menu item: says where the diagnostics are -- every report run writes them. */
 function runDiagnosticsOnly() {
   SpreadsheetApp.getUi().alert(
     '🔍 Diagnostics are generated automatically with each report run.\n\n' +
-    'Run "📊 Run Dashboard Report" and check column L for the diagnostics panel.'
+    'Run "CDR Tools → 📊 Custom Report → Update Dashboard (Run Report)" and look to the right of the report table.'
   );
 }
 

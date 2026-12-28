@@ -274,7 +274,11 @@ test('5 / DV-1: together is the default; the four views are kept as saved; anyth
   assert.match(extractFn(S5, 'obWire_'), /closest\('\[data-dir-pick\]'\)/, 'the control is the segmented picker');
   const sw = HTML.match(/<div id="dept-dir-switch"[^>]*>[\s\S]*?<\/div>/);
   assert.ok(sw, '#dept-dir-switch is missing');
-  assert.match(sw[0], /data-admin-only/, 'still the admin-only permission container (obAllowed_)');
+  // RDX-1: read the markup with its comments removed. This pin used to ask for
+  // data-admin-only and passed after the release only because a stale COMMENT
+  // inside the switch still said it. Released 2026-12-02 / 2026-12-14 (#63, #98).
+  const swTags = sw[0].replace(/<!--[\s\S]*?-->/g, '');
+  assert.ok(!/data-admin-only/.test(swTags), 'released: neither the switch nor its Direct button is admin-only');
   const picks = (sw[0].match(/data-dir-pick="(\w+)"/g) || []).map(function (x) { return x.replace(/.*="(\w+)"/, '$1'); });
   assert.deepEqual(picks, ['in', 'out', 'both', 'direct'], 'Inbound, Outbound, Inbound + outbound, Direct -- in that order');
   assert.match(sw[0], /data-dir-pick="both" aria-pressed="true"/, 'together is pressed before the client runs');
@@ -292,7 +296,7 @@ test('AT-1: the Outbound / Both / Direct explainers are the table\'s ⓘ; a stat
   const r = extractFn(S5, 'obViewRender_');
   assert.ok(!/notes\.push\('Connected means/.test(r), 'the Connected definition is no longer a visible note');
   assert.match(r, /info = data\.meta\.offRosterAgents/, 'the off-roster count goes to the tooltip');
-  assert.match(r, /notes\.push\('Neon is unreachable/, 'the fallback note stays visible');
+  assert.match(r, /notes\.push\(neonWhy_\(data\.meta\) \+ ', so these figures/, 'the fallback note stays visible');
   assert.match(r, /notes\.push\('Outbound capture began/, 'the capture-start note stays visible');
   assert.match(r, /note\.style\.display = notes\.length \? '' : 'none'/, 'no empty note box');
   const info = extractFn(S5, 'obInfoSync_');
@@ -314,9 +318,13 @@ test('3: the brief sits under the team cards and above the agent table (who sees
 test('3: sections move into the rows and back home on every rebuild; the store is untouched', function () {
   const r = extractFn(S8, 'insRenderBrief_');
   assert.ok(r.indexOf('insBriefUnmountAll_();') < r.indexOf('var rows = ['), 'every section goes home before the rows are rebuilt');
-  assert.ok(r.indexOf("box.style.display = 'none'") > r.indexOf('insBriefUnmountAll_();'), 'including when the brief hides');
+  // MFC-5: the hide is one helper (insBriefHide_), shared with a failed run.
+  const hide = extractFn(S8, 'insBriefHide_');
+  assert.ok(r.indexOf('insBriefHide_();') > r.indexOf('insBriefUnmountAll_();'), 'including when the brief hides');
+  assert.match(hide, /box\.style\.display = 'none'; box\.innerHTML = '';/);
   assert.ok(r.indexOf('insBriefMountAll_();') > r.indexOf('box.innerHTML = '), 'mounted after the rows exist');
-  assert.match(r, /if \(!insBriefActive_\(\) \|\| !data \|\| !data\.teamStats\) \{\s*insBriefRestoreFolds_\(\);/,
+  assert.match(r, /if \(!insBriefActive_\(\) \|\| !data \|\| !data\.teamStats\) \{\s*insBriefHide_\(\);\s*return;/);
+  assert.match(hide, /insBriefRestoreFolds_\(\);/,
     'a section going home for good takes the viewer\'s saved fold state again (Agents open for a manager)');
   assert.match(extractFn(S8, 'insBriefActive_'), /document\.body\.getAttribute\('data-view-as'\) === 'manager'/,
     'View-as gets the manager layout (BRF-1: with or without the brief, as released)');
@@ -400,7 +408,7 @@ test('IC-1: the two Callbacks list buttons share one row; the sub-queue line mov
   const r = extractFn(S8, 'insCbRender_');
   assert.ok(!/notes\.push\('Includes the abandoned callers/.test(r), 'the scope line is not a visible note');
   assert.match(r, /scope\.textContent = subDepts\.length \?/);
-  assert.match(r, /notes\.push\('Neon was unreachable/, 'the fallback note stays visible');
+  assert.match(r, /notes\.push\(neonWhy_\(meta, true\) \+ ': these figures/, 'the fallback note stays visible');
 });
 
 test('IC-2: Direct lines reads as a disclosure -- a chevron that turns when open', function () {
@@ -461,7 +469,8 @@ test('TT-1: the Team row opens the chart on Team total, and never writes the sav
 
 test('MD3: with no brief the viewer\'s own scope comes back; the draw-on-open gate follows the fold holding the chart', function () {
   const r = extractFn(S8, 'insRenderBrief_');
-  const gone = r.slice(r.indexOf('if (!insBriefActive_()'), r.indexOf("box.style.display = 'none'"));
+  const gone = extractFn(S8, 'insBriefHide_');   // MFC-5: what the no-brief branch of the render calls
+  assert.match(r, /if \(!insBriefActive_\(\) \|\| !data \|\| !data\.teamStats\) \{\s*insBriefHide_\(\);/);
   assert.match(gone, /insTrendScope = insTrendScopePref_;/, 'a manager / View-as sees the scope the viewer chose, not the one the row left');
   assert.match(extractFn(S8, 'insTrendChartOpen_'), /insFoldOpen_\(\(f && f\.getAttribute\('data-fold'\)\) \|\| 'trend'\)/);
   assert.ok(!/insFoldOpen_\('trend'\)/.test(S8), 'no draw gate asks about the Trends fold by name');

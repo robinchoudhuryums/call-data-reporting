@@ -119,3 +119,95 @@ test('HT-5: Script Properties refuse a value over 9 KB and a store over 500 KB',
   props.setProperty('K0', 'small');   // overwriting an existing key counts its NEW size, not both
   assert.deepEqual(shim.state.propLimitHits.map(function (x) { return x.kind; }), ['value', 'store']);
 });
+
+// STH-1 (broad-scan 262, F29): three shapes the platform refuses that the fakes
+// used to accept -- an empty or negative range, a second tab of one name, and
+// a workbook id nobody configured.
+test('STH-1: getRange refuses an empty, negative or out-of-origin range; an absent size is still one cell', function () {
+  const sh = makeFakeSpreadsheet({ sheets: { S: [['h1', 'h2']] } }).getSheetByName('S');
+  assert.throws(function () { sh.getRange(2, 1, sh.getLastRow() - 1, 2); }, /number of rows in the range must be at least 1/,
+    'the header-only-sheet read, the shape that threw live and passed here');
+  assert.throws(function () { sh.getRange(1, 1, 1, 0); }, /number of columns in the range must be at least 1/);
+  assert.throws(function () { sh.getRange(1, 1, -3); }, /number of rows/);
+  assert.throws(function () { sh.getRange(0, 1); }, /starting row of the range is too small/);
+  assert.throws(function () { sh.getRange(1, 0, 1, 1); }, /starting column of the range is too small/);
+  assert.throws(function () { sh.getRange('A1:B2'); }, /A1 notation is not modelled/);
+  assert.equal(sh.getRange(1, 2).getValue(), 'h2');
+  assert.equal(sh.getRange(1, 1, 1).getValues().length, 1);
+});
+
+test('STH-1: insertSheet refuses a name that is taken and leaves the first tab alone', function () {
+  const ss = makeFakeSpreadsheet({ sheets: { S: [['keep']] } });
+  assert.throws(function () { ss.insertSheet('S'); }, /A sheet with the name "S" already exists/);
+  assert.equal(ss.getSheetByName('S').getRange(1, 1).getValue(), 'keep');
+  assert.ok(ss.insertSheet('T'));
+});
+
+test('STH-1: openById answers only to a configured, own, created or registered id', function () {
+  const { createShim } = require('../harness/shim');
+  const shim = createShim();
+  const main = makeFakeSpreadsheet({ sheets: {}, id: 'main-id' });
+  const other = makeFakeSpreadsheet({ sheets: {} });
+  shim.state.spreadsheet = main;
+  const open = shim.globals.SpreadsheetApp.openById;
+  assert.equal(open('main-id'), main);
+  shim.state.props.SPREADSHEET_ID = 'dash';
+  shim.state.props.TARGET_SS_ID = 'tgt';
+  assert.equal(open('dash'), main);
+  assert.equal(open('tgt'), main);
+  shim.state.spreadsheetsById.reg = other;
+  assert.equal(open('reg'), other);
+  ['someone-elses-id', '', null, undefined].forEach(function (id) {
+    assert.throws(function () { open(id); }, /Requested entity was not found/, String(id));
+  });
+});
+
+// STH-2 (broad-scan 262, F30): the 30 s statement limit, enforced where the
+// call RUNS. The source regex (neon-timeout-probe, NTQ-2) reads only literals.
+test('STH-2: the timeout double refuses what the platform refuses, and an unclaimed refusal fails the FILE even when swallowed', function () {
+  const { queryTimeout, takeRefusedTimeouts } = require('../harness/fakeJdbc');
+  const seen = [];
+  const st = { setQueryTimeout: queryTimeout(function (s) { seen.push(s); }) };
+  [0, 1, 30].forEach(function (s) { st.setQueryTimeout(s); });
+  [31, 120, -1, 2.5, NaN, '30', undefined].forEach(function (s) {
+    assert.throws(function () { st.setQueryTimeout(s); }, /Invalid argument/, String(s));
+  });
+  assert.deepEqual(seen, [0, 1, 30]);
+  assert.equal(takeRefusedTimeouts().length, 7, 'claimed here, or this file would exit red');
+
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const { spawnSync } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sth2-'));
+  const env = Object.assign({}, process.env); delete env.NODE_TEST_CONTEXT;
+  const run = function (seconds) {
+    const f = path.join(dir, 's' + seconds + '.test.js');
+    fs.writeFileSync(f, "const { queryTimeout } = require(" + JSON.stringify(path.join(__dirname, '../harness/fakeJdbc.js')) + ");\n"
+      + "require('node:test').test('swallows', function () { try { queryTimeout()(" + seconds + "); } catch (e) { /* as production does */ } });\n");
+    return spawnSync(process.execPath, ['--test', f], { encoding: 'utf8', env: env });
+  };
+  try {
+    assert.equal(run(30).status, 0);
+    const r = run(45);
+    assert.notEqual(r.status, 0, 'the test itself passed; the file must not');
+    assert.match(r.stdout + r.stderr, /STH-2: 1 setQueryTimeout call\(s\) the platform would refuse/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('STH-2: every setQueryTimeout double in the suites is the strict one, or refuses on purpose', function () {
+  const fs = require('fs'); const path = require('path');
+  const bad = [];
+  let strict = 0;
+  fs.readdirSync(__dirname).filter(function (f) { return /\.test\.js$/.test(f); }).forEach(function (f) {
+    if (f === path.basename(__filename)) return;
+    fs.readFileSync(path.join(__dirname, f), 'utf8').split('\n').forEach(function (line, i) {
+      // A double is a property (`setQueryTimeout: ...`) or a method (`setQueryTimeout(...) {`).
+      const m = line.match(/setQueryTimeout\s*(:|\([^)]*\)\s*\{)/);
+      if (!m) return;
+      if (/setQueryTimeout:\s*queryTimeout\(/.test(line)) { strict++; return; }
+      if (/throw new Error\('Invalid argument'\)/.test(line)) return;
+      bad.push(f + ':' + (i + 1) + ' ' + line.trim().slice(0, 80));
+    });
+  });
+  assert.deepEqual(bad, [], 'use queryTimeout() from tests/harness/fakeJdbc.js: a no-op double hides a refused timeout');
+  assert.ok(strict >= 20, 'the sweep still finds the doubles (' + strict + ')');
+});

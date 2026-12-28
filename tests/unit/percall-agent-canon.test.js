@@ -14,6 +14,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 const { rosterGrid } = require('../harness/fixtures');
 
@@ -118,7 +119,7 @@ function rewriteConn(log, distinctByQuery) {
     prepareStatement: function (q) {
       const binds = [];
       return {
-        setQueryTimeout: function (s) { log.timeouts.push(s); },
+        setQueryTimeout: queryTimeout(function (s) { log.timeouts.push(s); }),
         setString: function (i, v) { binds[i - 1] = v; },
         executeQuery: function () {
           let rows = [];

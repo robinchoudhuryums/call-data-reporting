@@ -192,7 +192,22 @@ function previewDqeSlotTimestampRepair() {
 
 /** Apply the repair: recover coerced slot timestamps and store them as text. */
 function repairDqeSlotTimestamps() {
-  return repairDqeSlotTimestamps_(/*dryRun=*/false);
+  return hrLedgered_('repairDqeSlotTimestamps', function () { return repairDqeSlotTimestamps_(/*dryRun=*/false); });
+}
+
+/**
+ * RLG-1 (cycle 262, H3 / G3): every APPLY entry point below records its run in
+ * the `Run Ledger` tab (runLedger.js) -- when it ran and how it ended -- which
+ * the dashboard's Health page reads (Operator State #107). Previews record
+ * nothing. Guarded, so a suite that loads this file alone still runs it.
+ */
+/** RLG-1: where runLedger.js writes from THIS project -- the workbook it is bound to. */
+function runLedgerHome_() {
+  return { project: 'cdr-report', ss: SpreadsheetApp.getActiveSpreadsheet() };
+}
+
+function hrLedgered_(tool, fn) {
+  return (typeof runLedgered_ === 'function') ? runLedgered_(tool, fn) : fn();
 }
 
 function repairDqeSlotTimestamps_(dryRun) {
@@ -422,7 +437,7 @@ function previewDqeAbandonedIdRepair() {
  * comma-joined TIMES column, is formatted/recovered by the slot repair).
  */
 function repairDqeAbandonedIds() {
-  return repairDqeAbandonedIds_(/*dryRun=*/false);
+  return hrLedgered_('repairDqeAbandonedIds', function () { return repairDqeAbandonedIds_(/*dryRun=*/false); });
 }
 
 function repairDqeAbandonedIds_(dryRun) {
@@ -569,7 +584,7 @@ function previewDqeOldPstTimestampShift() {
 
 /** Apply the +2h PST->CST shift to old-dataset K-AC slot + AF timestamps. */
 function repairDqeOldPstTimestampShift() {
-  return repairDqeOldPstTimestampShift_(/*dryRun=*/false);
+  return hrLedgered_('repairDqeOldPstTimestampShift', function () { return repairDqeOldPstTimestampShift_(/*dryRun=*/false); });
 }
 
 function repairDqeOldPstTimestampShift_(dryRun) {
@@ -834,7 +849,9 @@ function repairDqeOldPstTimestampShift_(dryRun) {
 function previewDqeDuplicateMerge() { return mergeDqeDuplicateRows_(/*dryRun=*/true); }
 
 /** Apply the merge: collapse each duplicate (date, agent) group to one row. */
-function repairDqeDuplicateMerge() { return mergeDqeDuplicateRows_(/*dryRun=*/false); }
+function repairDqeDuplicateMerge() {
+  return hrLedgered_('repairDqeDuplicateMerge', function () { return mergeDqeDuplicateRows_(/*dryRun=*/false); });
+}
 
 function scHmsToSec_(s) {
   var t = String(s == null ? '' : s).trim();
@@ -1511,7 +1528,7 @@ function previewDqeDateNormalize() {
 
 /** Apply: convert every "M/D/YYYY" text cell in col B to a Date, then sort by col B. */
 function repairDqeDateNormalize() {
-  return normalizeDqeDateColumn_(/*dryRun=*/false);
+  return hrLedgered_('repairDqeDateNormalize', function () { return normalizeDqeDateColumn_(/*dryRun=*/false); });
 }
 
 // The instant is midnight in the SPREADSHEET's timezone -- the writer's own
@@ -1992,7 +2009,9 @@ var QCD_VIOL_SHEET_ = 'QCD Historical Data';
 var QCD_VIOL_COL_ = 12;   // L
 
 function previewQcdViolationFlags() { return repairQcdViolationFlags_(/*dryRun=*/true); }
-function repairQcdViolationFlags() { return repairQcdViolationFlags_(/*dryRun=*/false); }
+function repairQcdViolationFlags() {
+  return hrLedgered_('repairQcdViolationFlags', function () { return repairQcdViolationFlags_(/*dryRun=*/false); });   // #73
+}
 
 /** Pure: is this QCD row an in-scope exactly-4.00% day? (display values A..L) */
 function qcdViolExactBoundary_(r) {

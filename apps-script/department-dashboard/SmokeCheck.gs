@@ -211,6 +211,15 @@ function liveSmokeChecks_() {
     if (!qcdIso) throw new Error('no QCD date on record (QCD Historical Data empty?)');
     var q = computeQcdAllDepartments_(qcdIso, qcdIso);
     if (!q || !Array.isArray(q.depts)) throw new Error('qcd-all payload has no depts array');
+    // SIG-4 (cycle 262, scan F58): a compute stopped by the R43 time budget
+    // returns the departments it reached. That is a failed read path here, as
+    // it is for the subscriber email -- one department used to read PASS.
+    if (q.meta && q.meta.partial) {
+      throw new Error('PARTIAL: the all-departments report for ' + qcdIso + ' stopped at its time budget'
+        + (q.meta.partialBudgetMs ? ' (' + Math.round(q.meta.partialBudgetMs / 1000) + ' s)' : '') + ' after '
+        + q.depts.length + (q.meta.partialDeptsMapped ? ' of ' + q.meta.partialDeptsMapped : '') + ' department(s)'
+        + ' -- the reads behind it are slow (Operator State #31)');
+    }
     if (!q.depts.length) throw new Error('no dept had QCD activity on ' + qcdIso + ' — queue mappings? (Operator State #14)');
     return qcdIso + ': ' + q.depts.length + ' dept section(s), '
       + q.grandTotals.totalCalls + ' calls company-wide';

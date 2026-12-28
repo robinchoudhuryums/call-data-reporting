@@ -61,9 +61,9 @@
     '/report/direct':      { kind: 'modal', modalId: 'direct-call-modal', buttonId: 'direct-call-report-btn' },
     // G3: the Outbound report MODAL is retired; its content lives on My
     // Department. Legacy links land there with the direction on Outbound and
-    // the Insights Callbacks fold open (insCbDeepLink_, script-8). Admin-only
-    // until the 6c release: for anyone else the switch is hidden, so it is a
-    // plain My Department landing.
+    // the Insights Callbacks fold open (insCbDeepLink_, script-8). Managers
+    // too since the 6c release; while outbound is paused for the viewer it is
+    // a plain My Department landing.
     '/report/outbound':    { kind: 'page',  page: 'dept', callbacks: true },
     // 6d: NOT admin-only -- the server admits a manager of the agent's
     // roster dept, so the F11 non-admin no-op must not swallow this one.

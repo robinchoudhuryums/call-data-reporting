@@ -107,7 +107,6 @@ function install(email, opts) {
   tabs['Notes'] = [['x']];
   h.state.spreadsheetsById = {};
   h.state.spreadsheetsById[IMPORT_ID] = makeFakeSpreadsheet({ sheets: tabs });
-  h.state.strictOpenById = false;
   h.state.cache.clear();
   h.ctx.DEPT_CONFIG_ROWS_MEMO_ = null;
   h.ctx.OUTBOUND_VETTING_GATE_ = opts.released ? false : true;

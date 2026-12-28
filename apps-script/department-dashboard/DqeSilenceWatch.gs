@@ -34,7 +34,9 @@
  *    assesses the PREVIOUS BUSINESS DAY (prevBusinessDayIso_), so a Monday
  *    run judges Friday.
  *  - An unreadable QCD grid or DQE read is INCONCLUSIVE: state untouched,
- *    result property says so, never a false alarm.
+ *    result property says so, never a false alarm. The day is kept in
+ *    DQE_SILENCE_RECHECK and read again on the next run, BEFORE that run's own
+ *    day, so days are always assessed in order (SIG-5).
  *  - Best-effort: the trigger entry point never throws.
  *
  * DQE read goes through the DAL (neonFetchDqeRows_/sheetFetchDqeRows_ per
@@ -50,11 +52,14 @@
  *   DQE_SILENCE_HOUR       (0-23, default 11 Central -- after ingest + DQE build)
  * Outcome state (written by the engine, read by the Health page):
  *   DQE_SILENCE_WATCH_LAST / DQE_SILENCE_WATCH_LAST_RESULT / DQE_SILENCE_STREAKS
+ *   / DQE_SILENCE_RECHECK
  */
 
 var DQE_SILENCE_DEFAULT_HOUR = 11;
 var DQE_SILENCE_DEFAULT_MIN_DAYS = 2;
 var DQE_SILENCE_DEFAULT_MIN_CALLS = 5;
+var DQE_SILENCE_RECHECK_MAX_ = 5;          // waiting days read again per run (two reads each)
+var DQE_SILENCE_RECHECK_MAX_AGE_DAYS_ = 14; // the Call_Legs window: older cannot be rebuilt anyway
 
 // ── Public (admin-gated) API ──────────────────────────────────────────
 
@@ -103,16 +108,31 @@ function runDqeSilenceWatch_() {
     if (typeof isCompanyHoliday_ === 'function' && isCompanyHoliday_(todayIso)) return;
 
     var targetIso = prevBusinessDayIso_(new Date());
-    var read = dqeSilenceReadDay_(targetIso);
+    // SIG-5 (cycle 262, scan F59): the days an earlier run could not read,
+    // oldest first, then this run's own. The run used to look at the previous
+    // business day only, so a day that read INCONCLUSIVE was skipped for good
+    // -- while its message said "the next run re-checks" -- and a two-day dark
+    // spell with one unreadable day never reached the two-day threshold.
+    var plan = dqeSilencePlan_(dqeSilenceDays_(props.getProperty('DQE_SILENCE_RECHECK'), targetIso)
+      .map(function (iso) { return { iso: iso, read: dqeSilenceReadDay_(iso) }; }));
     var stamp = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
     props.setProperty('DQE_SILENCE_WATCH_LAST', stamp);
-    if (read.inconclusive) {
-      // A flaky read must not mutate streaks or alert -- next run re-checks.
+    if (plan.waiting.length) props.setProperty('DQE_SILENCE_RECHECK', plan.waiting.map(function (d) { return d.iso; }).join(','));
+    else props.deleteProperty('DQE_SILENCE_RECHECK');
+    // What this run could not settle, said in every outcome below.
+    var lostNote = plan.lost.length
+      ? '; ' + plan.lost.map(function (d) { return d.iso; }).join(', ') + ' could not be read on the re-check either and is NOT assessed ('
+        + plan.lost[plan.lost.length - 1].read.reason + ')' : '';
+    var waitNote = plan.waiting.length
+      ? '; ' + plan.waiting.map(function (d) { return d.iso; }).join(', ') + ' could not be read ('
+        + plan.waiting[plan.waiting.length - 1].read.reason + ') and will be re-checked on the next run' : '';
+    if (!plan.assess.length) {
+      // A flaky read must not mutate streaks or alert -- the next run re-checks.
       // O-7: prefix-coded INCONCLUSIVE, not "ok (inconclusive ...)": a check
       // that could not read its source is not a healthy check, and the Health
       // classifier paints the `ok` prefix green.
       props.setProperty('DQE_SILENCE_WATCH_LAST_RESULT',
-        'INCONCLUSIVE — ' + read.reason + '; state untouched, the next run re-checks');
+        'INCONCLUSIVE — nothing assessed, state untouched' + waitNote);
       return;
     }
 
@@ -121,10 +141,13 @@ function runDqeSilenceWatch_() {
     catch (e) { prev = {}; }
     var minDays  = parseInt(props.getProperty('DQE_SILENCE_MIN_DAYS'), 10);
     var minCalls = parseInt(props.getProperty('DQE_SILENCE_MIN_CALLS'), 10);
-    var res = dqeSilenceAssess_(read.perDept, prev, {
+    var res = dqeSilenceAssessDays_(plan.assess, prev, {
       minDays:  isNaN(minDays)  ? DQE_SILENCE_DEFAULT_MIN_DAYS  : minDays,
       minCalls: isNaN(minCalls) ? DQE_SILENCE_DEFAULT_MIN_CALLS : minCalls,
-    }, targetIso);
+    });
+    var last = plan.assess[plan.assess.length - 1];
+    var asOf = last.iso;
+    var openNote = lostNote + waitNote;
 
     if (res.alerts.length) {
       // OPS-1 (the IngestWatchdog/PipelineWatch discipline): mark an episode
@@ -135,7 +158,7 @@ function runDqeSilenceWatch_() {
       // emails sent, while LAST_RESULT claimed "alert emailed". This engine
       // guards the 14-day Call_Legs window, so a silently dropped alert is
       // unrecoverable data loss.
-      var sent = dqeSilenceSendAlert_(res.alerts, targetIso);
+      var sent = dqeSilenceSendAlert_(res.alerts, asOf);
       if (!sent) {
         res.alerts.forEach(function (a) {
           if (res.streaks[a.dept]) res.streaks[a.dept].alerted = false;
@@ -143,10 +166,11 @@ function runDqeSilenceWatch_() {
       }
       props.setProperty('DQE_SILENCE_STREAKS', JSON.stringify(res.streaks));
       props.setProperty('DQE_SILENCE_WATCH_LAST_RESULT',
-        'SILENT ' + res.alerts.length + ' dept(s) as of ' + targetIso + ' — '
+        'SILENT ' + res.alerts.length + ' dept(s) as of ' + asOf + ' — '
         + res.alerts.map(function (a) { return a.dept + ' (' + a.days + 'd, ' + a.calls + ' queue calls)'; }).join(', ')
         + (sent ? ' — alert emailed'
-                : ' — ALERT EMAIL NOT SENT (no recipients or send failed); will retry next run'));
+                : ' — ALERT EMAIL NOT SENT (no recipients or send failed); will retry next run')
+        + openNote);
     } else {
       props.setProperty('DQE_SILENCE_STREAKS', JSON.stringify(res.streaks));
       // B2/ENG-2 (broad-scan 2026-10-12): an ALERTED streak that is still open
@@ -159,16 +183,18 @@ function runDqeSilenceWatch_() {
       var watching = Object.keys(res.streaks).length - dark.length;
       if (dark.length) {
         props.setProperty('DQE_SILENCE_WATCH_LAST_RESULT',
-          'SILENT (already alerted) ' + dark.length + ' dept(s) still dark as of ' + targetIso + ' — '
+          'SILENT (already alerted) ' + dark.length + ' dept(s) still dark as of ' + asOf + ' — '
           + dark.map(function (d) {
               var s = res.streaks[d];
               return d + ' (' + s.days + 'd since ' + s.since + ', ' + s.calls + ' queue calls)';
             }).join(', ')
-          + (watching ? '; ' + watching + ' under-threshold streak(s) watched' : ''));
+          + (watching ? '; ' + watching + ' under-threshold streak(s) watched' : '') + openNote);
       } else {
+        // A day still waiting, or one given up on, is not a clean run.
         props.setProperty('DQE_SILENCE_WATCH_LAST_RESULT',
-          'ok ' + targetIso + ' (' + read.perDept.length + ' depts checked'
-          + (watching ? ', ' + watching + ' under-threshold streak(s) watched' : '') + ')');
+          (plan.waiting.length ? 'INCONCLUSIVE — ' : (plan.lost.length ? 'WARN — ' : 'ok '))
+          + plan.assess.map(function (d) { return d.iso; }).join(', ') + ' (' + last.read.perDept.length + ' depts checked'
+          + (watching ? ', ' + watching + ' under-threshold streak(s) watched' : '') + ')' + openNote);
       }
     }
   } catch (e) {
@@ -181,6 +207,67 @@ function runDqeSilenceWatch_() {
 }
 
 // ── Pure decision core (unit-tested: tests/unit/dqe-silence-watch.test.js) ──
+
+/**
+ * PURE (SIG-5). The days to read this run, oldest first, ending in `targetIso`:
+ * the ones waiting in DQE_SILENCE_RECHECK, without anything malformed, not
+ * before the target, or past the rebuild window. Newest waiting days win the cap.
+ */
+function dqeSilenceDays_(raw, targetIso) {
+  var p = String(targetIso).split('-');
+  var floor = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]) - DQE_SILENCE_RECHECK_MAX_AGE_DAYS_, 12))
+    .toISOString().slice(0, 10);
+  var seen = {};
+  var waiting = String(raw || '').split(',').map(function (s) { return s.trim(); }).filter(function (iso) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso >= targetIso || iso < floor || seen[iso]) return false;
+    seen[iso] = true;
+    return true;
+  }).sort();
+  return waiting.slice(-DQE_SILENCE_RECHECK_MAX_).concat([targetIso]);
+}
+
+/**
+ * PURE (SIG-5). Splits the days read (oldest first) into
+ *   assess  - readable, in date order;
+ *   waiting - unreadable with nothing later readable: read again next run;
+ *   lost    - unreadable, but a LATER day was readable. The streaks move past
+ *             it this run, and adding it afterwards could restart or end an
+ *             episode out of order, so it is given up on and named.
+ */
+function dqeSilencePlan_(days) {
+  var out = { assess: [], waiting: [], lost: [] };
+  var lastReadable = -1;
+  days.forEach(function (d, i) { if (!d.read.inconclusive) lastReadable = i; });
+  days.forEach(function (d, i) {
+    if (!d.read.inconclusive) out.assess.push(d);
+    else if (i > lastReadable) out.waiting.push(d);
+    else out.lost.push(d);
+  });
+  return out;
+}
+
+/**
+ * PURE (SIG-5). dqeSilenceAssess_ over several days in order. An alert is
+ * reported once, with the episode's FINAL figures, and only while the episode
+ * is still open: a department that went dark and came back within the days
+ * read this run is not an alert.
+ */
+function dqeSilenceAssessDays_(days, prevStreaks, opts) {
+  var streaks = prevStreaks || {};
+  var fired = {};
+  days.forEach(function (d) {
+    var r = dqeSilenceAssess_(d.read.perDept, streaks, opts, d.iso);
+    streaks = r.streaks;
+    r.alerts.forEach(function (a) { fired[a.dept] = a.since; });
+  });
+  var alerts = Object.keys(fired).filter(function (dept) {
+    return streaks[dept] && streaks[dept].alerted && streaks[dept].since === fired[dept];
+  }).map(function (dept) {
+    var s = streaks[dept];
+    return { dept: dept, since: s.since, days: s.days, calls: s.calls };
+  });
+  return { streaks: streaks, alerts: alerts };
+}
 
 /**
  * perDept: [{ dept, qcdCalls, dqeRows }] for ONE assessed day.

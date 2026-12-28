@@ -386,17 +386,47 @@ function ncNeonMinDate_(conn, table) {
 // a few days but can never call a pruned date recoverable.
 var NC_RETENTION_DAYS_ = 14;
 
-/** Sorted ISO dates of the surviving Call_Legs_YYYY-MM-DD sheets. */
-function ncSurvivingCallLegsDates_(ss) {
-  var out = [];
-  try {
-    var sheets = ss.getSheets();
-    for (var i = 0; i < sheets.length; i++) {
-      var m = /^Call_Legs_(\d{4}-\d{2}-\d{2})/.exec(sheets[i].getName());
-      if (m) out.push(m[1]);
+/**
+ * BRS-8: the surviving Call_Legs dates, read from the workbook that HOLDS the
+ * tabs. That is the CDR Import workbook (`CDR_IMPORT_SS_ID`, Operator State
+ * #95 -- the same id the callback worklist uses), NOT the CDR Report workbook
+ * this project opens with openSpreadsheet_(): the Health page's two retention
+ * rows read the wrong one, found no tabs there, and said "no Call_Legs_*
+ * sheets found" / "no surviving Call_Legs sheets to check" -- a muted row for
+ * a check that had looked at nothing.
+ *
+ * Returns { state, dates, error }:
+ *   'ok'       -- the workbook was read; `dates` is the sorted ISO list (it
+ *                 may be empty: a new install, or the prune removed them all);
+ *   'unset'    -- CDR_IMPORT_SS_ID is not set, so nothing was read;
+ *   'unopened' -- it is set but the workbook could not be opened or listed.
+ * Never "no sheets" for a workbook that was not read. Memoized per execution
+ * (the two Health rows ask the same question; opening a second workbook is
+ * the cost).
+ */
+var NC_LEGS_HORIZON_MEMO_ = null;
+function ncCallLegsHorizon_() {
+  if (NC_LEGS_HORIZON_MEMO_) return NC_LEGS_HORIZON_MEMO_;
+  var out = { state: 'ok', dates: [], error: '' };
+  var id = '';
+  try { id = String(PropertiesService.getScriptProperties().getProperty('CDR_IMPORT_SS_ID') || '').trim(); } catch (e) { id = ''; }
+  if (!id) {
+    out.state = 'unset';
+  } else {
+    try {
+      var sheets = SpreadsheetApp.openById(id).getSheets();
+      for (var i = 0; i < sheets.length; i++) {
+        var m = /^Call_Legs_(\d{4}-\d{2}-\d{2})/.exec(sheets[i].getName());
+        if (m) out.dates.push(m[1]);
+      }
+      out.dates.sort();
+    } catch (e2) {
+      out.state = 'unopened';
+      out.dates = [];
+      out.error = String(e2 && e2.message ? e2.message : e2).slice(0, 200);
     }
-  } catch (e) { /* best-effort -- an unreadable workbook reports no horizon */ }
-  out.sort();
+  }
+  NC_LEGS_HORIZON_MEMO_ = out;
   return out;
 }
 

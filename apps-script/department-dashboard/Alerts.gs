@@ -682,6 +682,15 @@ function alertsOutcomeString_(dateIso, results, opts) {
   // RUN-2: a reason that could not be CHECKED (its data was unreachable or not
   // loaded) is not an ok run -- the row says `skipped`, which read green.
   var reasonUnchecked = reasonRows.filter(function (r) { return r.unevaluated === true; }).length;
+  // SIG-7 (cycle 262, scan F18): a reason whose window holds a day with no
+  // agent data logs `no-data` ("not assessed"), so it is not a check that
+  // passed. It is named on its own and does NOT turn the run amber: a small
+  // department with a quiet weekday reads this way for days, and a missing
+  // import already leads LATE or EMPTY.
+  var reasonNoData = reasonRows.filter(function (r) { return r.status === 'no-data' && r.unevaluated !== true; }).length;
+  // SIG-6 (cycle 262, scan F17): below its threshold, and nobody to email.
+  var unsent = deptRows.filter(function (r) { return r && r.status === 'no-recipients'; })
+    .map(function (r) { return String(r.department || '?'); });
   var n = deptRows.length;
   var errors = counts.error || 0;
   var fired = counts.sent || 0;
@@ -699,6 +708,14 @@ function alertsOutcomeString_(dateIso, results, opts) {
   // was recorded `ok` and Health stayed green.
   else if (n - (counts.skipped || 0) > 0 && (counts['no-data'] || 0) === n - (counts.skipped || 0)) {
     lead = 'EMPTY ' + dateIso + ': every dept had no data; ';
+  }
+  // SIG-6: the alert that should have gone out reached no one. The interim
+  // record (RUN-4) keeps its own lead; the final one replaces it with this.
+  else if (unsent.length && !opts.reasonsPending) {
+    lead = 'WARN ' + dateIso + ': ' + unsent.length + ' dept(s) below the threshold had NO ONE to email ('
+      + unsent.join(', ') + ') -- add a manager in Access Control, an Extra Recipient, or list the ALL manager in '
+      + 'ALL_DEPT_NOTIFY_OPT_IN; '
+      + (opts.configFellBack ? 'the rules were read from the Alert Config SHEET because Neon was unreachable; ' : '');
   }
   else if (reasonUnchecked) {
     lead = 'INCONCLUSIVE ' + dateIso + ': ' + reasonUnchecked + ' alert reason(s) could not be checked (see the Alert Log); ';
@@ -718,8 +735,9 @@ function alertsOutcomeString_(dateIso, results, opts) {
   else lead = 'ok ' + dateIso + ': ';
   var head = lead + n + ' dept(s) assessed, ' + fired + ' fired'
     + (detail ? ' (' + detail + ')' : '')
-    + (reasonRows.length ? '; reasons: ' + (reasonRows.length - reasonUnchecked) + ' checked, ' + reasonFired + ' fired'
-        + (reasonUnchecked ? ', ' + reasonUnchecked + ' not checked' : '') : '');
+    + (reasonRows.length ? '; reasons: ' + (reasonRows.length - reasonUnchecked - reasonNoData) + ' checked, ' + reasonFired + ' fired'
+        + (reasonUnchecked ? ', ' + reasonUnchecked + ' not checked' : '')
+        + (reasonNoData ? ', ' + reasonNoData + ' not assessed (no agent data on a day in the window)' : '') : '');
   return head + '. At ' + new Date();
 }
 
@@ -1419,7 +1437,26 @@ function sheetAlertConfigRawValues_() {
   // where setup() ran before the schema bump -- safe to read without
   // re-running setup, because the sheet's maxColumns default (26) is
   // larger than 6.
-  return sheet.getRange(2, 1, lastRow - 1, 6).getValues();
+  let tz = null;
+  try { tz = ss.getSpreadsheetTimeZone(); } catch (e) { tz = null; }
+  return sheet.getRange(2, 1, lastRow - 1, 6).getValues().map(function (r) {
+    const row = r.slice();
+    row[5] = alertSkipDatesCell_(row[5], tz);
+    return row;
+  });
+}
+
+/**
+ * SIG-1 (cycle 262, scan F44). A Skip Dates cell holding ONE date is a Date
+ * value, not text: Sheets coerces a lone `2026-12-25` on entry (a range or a
+ * comma list stays text). Its String() form does not parse, so the department
+ * was alerted on the very day it was told to skip. Read back as ISO in the
+ * SPREADSHEET's timezone (a date cell is midnight there), as the Company
+ * Holidays and Exception Days readers do. Text passes through untouched.
+ */
+function alertSkipDatesCell_(v, tz) {
+  if (v instanceof Date || (typeof v === 'number' && isFinite(v))) return rowDateIso_(v, tz);
+  return v;
 }
 
 /** Lazily create alert_config (no setup() change). */
@@ -1540,6 +1577,15 @@ function neonUpsertAlertConfigRow_(rec) {
     st.setString(6, rec.skipDatesRaw || '');
     st.executeUpdate();
     st.close();
+    // EGC-7 (cycle 262, scan F61): the primary key is exact-case, the readers
+    // are not. A hand-typed `csr` backfilled from the sheet and `CSR` saved in
+    // the editor were two rows, either of which could be the live one. After
+    // the upsert, so a failure here leaves a spare row, never none.
+    const old = conn.prepareStatement('DELETE FROM alert_config WHERE lower(department)=lower(?) AND department<>?');
+    old.setString(1, rec.department);
+    old.setString(2, rec.department);
+    old.executeUpdate();
+    old.close();
   } finally {
     try { conn.close(); } catch (e) {}
   }
@@ -1549,23 +1595,22 @@ function backfillAlertConfigToNeon() {
   assertAdmin_();
   // Read the SHEET explicitly (not the flag-aware reader) so the backfill
   // always copies sheet -> Neon regardless of CONFIG_SOURCE.
-  const ss = openSpreadsheet_();
-  const sheet = ss.getSheetByName(SHEETS.ALERT_CONFIG);
+  // SIG-1: through the one sheet reader, so a coerced single skip date is
+  // copied as its ISO text rather than as "Fri Dec 25 2026 ...".
   let n = 0;
-  if (sheet && sheet.getLastRow() >= 2) {
-    const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues();
-    values.forEach(function (r) {
-      const dept = String(r[0] || '').trim();
-      if (!dept) return;
-      neonUpsertAlertConfigRow_({
-        department: dept, thresholdRaw: String(r[1] == null ? '' : r[1]).trim(),
-        extraRecipients: String(r[2] || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean),
-        active: !(r[3] === false || r[3] === 'FALSE' || r[3] === 'false' || r[3] === 0 || r[3] === 'no' || r[3] === 'No'),
-        notes: String(r[4] || '').trim(), skipDatesRaw: String(r[5] || '').trim(),
-      });
-      n++;
+  const seen = {};   // EGC-7: FIRST row wins on a duplicated department, as parseAlertConfigValues_ reads the sheet
+  sheetAlertConfigRawValues_().forEach(function (r) {
+    const dept = String(r[0] || '').trim();
+    if (!dept || seen[dept.toLowerCase()]) return;
+    seen[dept.toLowerCase()] = true;
+    neonUpsertAlertConfigRow_({
+      department: dept, thresholdRaw: String(r[1] == null ? '' : r[1]).trim(),
+      extraRecipients: String(r[2] || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean),
+      active: !(r[3] === false || r[3] === 'FALSE' || r[3] === 'false' || r[3] === 0 || r[3] === 'no' || r[3] === 'No'),
+      notes: String(r[4] || '').trim(), skipDatesRaw: String(r[5] || '').trim(),
     });
-  }
+    n++;
+  });
   Logger.log('backfillAlertConfigToNeon: upserted %s row(s).', n);
   return { upserted: n };
 }
@@ -1658,8 +1703,14 @@ function sheetUpsertAlertConfigRow_(rec) {
       if (String(col[i][0] || '').trim().toLowerCase() === rec.department.toLowerCase()) { found = i + 2; break; }
     }
   }
-  if (found > 0) sheet.getRange(found, 1, 1, 6).setValues([row]);
-  else sheet.appendRow(row);
+  // SIG-1: the Skip Dates cell is plain text BEFORE the value lands, or a
+  // single date is coerced to a Date. Only the row being written is formatted
+  // -- never the whole column, whose other cells may already hold Dates.
+  // (appendRow cannot be formatted first, so a new row is written in place.)
+  const target = found > 0 ? found : lastRow + 1;
+  if (target > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), target - sheet.getMaxRows());
+  sheet.getRange(target, 6, 1, 1).setNumberFormat('@');
+  sheet.getRange(target, 1, 1, 6).setValues([row]);
 }
 
 function removeAlertConfigRow(req) {

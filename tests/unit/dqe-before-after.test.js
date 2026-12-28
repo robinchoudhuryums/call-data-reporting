@@ -14,6 +14,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const h = loadGas({ files: ['Config.gs', 'Util.gs', 'Data.gs', 'Auth.gs', 'NeonRead.gs'] });
 const J = function (x) { return JSON.parse(JSON.stringify(x)); };
@@ -230,7 +231,7 @@ test('Direct: the Neon read maps every stored column, is metered, closes its con
     return {
       createStatement: function () {
         return {
-          setQueryTimeout: function () {},
+          setQueryTimeout: queryTimeout(),
           executeQuery: function (q) {
             sql = q;
             return { next: function () { return true; }, getString: function () { return JSON.stringify([neonRow]); }, close: function () {} };

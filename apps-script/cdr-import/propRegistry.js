@@ -41,6 +41,7 @@ var CDR_IMPORT_PROP_REGISTRY_ = Object.freeze({
     IC_BACKFILL_TIME_LIMIT_MS: 'operator',  // #70: inbound/outbound backfill budget (P-3)
     // engine -- written by the code
     bulkQueue: 'engine', bulkIndex: 'engine', bulkReport: 'engine',   // processBulkQueue state
+    bulkFailStreak: 'engine',                                          // FWO-6: failing dates in a row so far, for the open queue
     NEON_EGRESS_MTD: 'engine',                                         // #47 (EG-1): this project's egress floor
     BULK_NEON_PENDING: 'engine',                                       // BM-1: the bulk run's Neon end-pass queue
     lastSheets: 'engine',                                              // autoImport's recent-sheet memo
@@ -48,6 +49,10 @@ var CDR_IMPORT_PROP_REGISTRY_ = Object.freeze({
     DIRECT_DIAL_REPORT_DEST: 'engine',                                 // DDR-1: the report spreadsheet + tab, remembered
     SPLIT_TABS_CREATED: 'engine',                                      // SPL-1: tabs the multi-day split wrote, for its cleanup
     PENDING_IMPORT_FAILURES: 'engine',                                 // PIPE-1: failed-import ledger (attempts / parked dates)
+    BULK_FAILED_DATES: 'engine',                                       // HST-1: dates a bulk run closed as failed, until rebuilt
+    FINISH_OWED_STATE: 'engine', FINISH_OWED_STOP: 'engine',           // FWO-1: "Finish what is owed" -- the open session, its stop flag
+    FINISH_OWED_TRIED: 'engine',                                       // FWO-3: dates it made whole that stayed owed (tries per owed codes)
+    DIALIN_REPAIR_LAST: 'engine', DIALIN_REPAIR_LAST_RESULT: 'engine', // CNH-2: the dial-in hand-over repair's record (#104)
     DIRECT_UPSERT_RESUME: 'engine',                                    // backfillDirectCallToNeon pointer
     EXEC_CEILING_PROBE_STARTED: 'engine', EXEC_CEILING_PROBE_LAST_MS: 'engine',
     EXEC_CEILING_PROBE_FINISHED: 'engine',                             // #70: the probe's record
@@ -56,11 +61,19 @@ var CDR_IMPORT_PROP_REGISTRY_ = Object.freeze({
     SAMPLE_QUEUE: 'tool', SAMPLE_AGENT: 'tool', SAMPLE_MAX_IDS: 'tool',   // queueSplitSample.js
     TRANSFER_PREVIEW_DATE: 'tool',          // the transfer-path previews' date pick
   }),
+  // Keys the code composes as <prefix><number>. BRS-1: a bulk Neon queue too long
+  // for one ~9 KB value continues in BULK_NEON_PENDING_2, _3, ...
+  numbered: Object.freeze({
+    BULK_NEON_PENDING_: 'engine',
+  }),
 });
 
 /** PURE. 'operator' | 'engine' | 'tool' for a registered key, else null. */
 function cdrImportPropRegistryGroup_(key) {
-  return CDR_IMPORT_PROP_REGISTRY_.exact[String(key)] || null;
+  var k = String(key);
+  if (CDR_IMPORT_PROP_REGISTRY_.exact[k]) return CDR_IMPORT_PROP_REGISTRY_.exact[k];
+  var m = /^(.*_)(\d+)$/.exec(k);
+  return (m && CDR_IMPORT_PROP_REGISTRY_.numbered[m[1]]) || null;
 }
 
 /**

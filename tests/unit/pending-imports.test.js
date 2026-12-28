@@ -10,6 +10,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const h = loadGas({ project: 'cdr-import', files: ['autoImport.js'] });
 // PIPE-2: the pending window ends at TODAY; pin it so the fixed fixture dates
@@ -58,7 +59,7 @@ test('processPendingImports_: imports every pending date oldest-first, the newes
 
 test('processPendingImports_: an ALREADY-IN-HISTORY date is remembered, not retried forever', function () {
   let n = 0;
-  h.state.props = {};
+  h.state.props = { TARGET_SS_ID: 'fake' };   // STH-1: the derived catch-up opens it
   h.state.spreadsheet = fakeSource(['Call_Legs_2026-09-23']);
   const orig = h.ctx.processNewImport;
   h.ctx.processNewImport = function () { n++; return 'ALREADY IN HISTORY'; };
@@ -222,7 +223,7 @@ test('PIPE-2: a bulk pause/stop names the processed dates absent until the archi
 
   // Wiring: both pause paths and the final archive use it; completion clears it.
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'apps-script', 'cdr-import', 'autoImport.js'), 'utf8');
-  const fnStart = src.indexOf('function processBulkQueue()');
+  const fnStart = src.indexOf('function bulkQueueRun_(io)');   // FWO-1: the run's body
   const body = src.slice(fnStart, src.indexOf('\nfunction getDateRange(', fnStart));
   assert.match(body, /bulkLogGap_\(targetSS, queue, index, 'paused \(time limit\)'\)/);
   assert.match(body, /bulkLogGap_\(targetSS, queue, index, 'stopped after an error on ' \+ dateStr\)/);
@@ -237,7 +238,7 @@ test('PIPE-2: a bulk pause/stop names the processed dates absent until the archi
 // that one date (each skips a date Neon already holds).
 test('PIPE-7: an ALREADY-IN-HISTORY date gets its per-call capture checked and filled', function () {
   const calls = [];
-  h.state.props = {};
+  h.state.props = { TARGET_SS_ID: 'fake' };   // STH-1: the derived catch-up opens it
   h.state.spreadsheet = fakeSource(['Call_Legs_2026-09-23']);
   const saved = { imp: h.ctx.processNewImport, ib: h.ctx.backfillInboundCalls, ob: h.ctx.backfillOutboundCalls };
   h.ctx.processNewImport = function () { return 'ALREADY IN HISTORY'; };
@@ -501,7 +502,7 @@ function fakeCountConn(counts) {
   return {
     prepareStatement: function (sql) {
       const t = /FROM (\w+)/.exec(sql)[1];
-      return { setQueryTimeout: function () {}, setString: function () {},
+      return { setQueryTimeout: queryTimeout(), setString: function () {},
         executeQuery: function () {
           if (counts[t] === 'throw') throw new Error('relation "' + t + '" does not exist');
           let first = true;

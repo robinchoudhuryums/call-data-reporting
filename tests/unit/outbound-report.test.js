@@ -3390,7 +3390,7 @@ test('GCA-1: the company payload carries every abandon (abandonedTotalAll) besid
   } finally { h.ctx.OB_CB_COMPANY_EXCLUDED_DEPTS_ = origEx; }
 });
 
-test('GCA-1: the vetting check compares like for like -- the whole population, exception days included on both sides', function () {
+test('GCA-1 / SIG-3: the vetting check compares like for like -- the whole population, each side as its report serves it', function () {
   const conn = makeVetConn_(VET_PAIRS_);
   installVetStubs_(7, 30, conn);
   // The company payload after CBX-1: 7 without CSR, 30 in all.
@@ -3408,8 +3408,10 @@ test('GCA-1: the vetting check compares like for like -- the whole population, e
   try {
     const out = JSON.parse(JSON.stringify(h.call('runOutboundVettingCheck')));
     assert.match(out.result, /^ok parity 30 abandons/, 'was: MISMATCH parity: outbound=7 vs inbound=30 ... do NOT un-gate');
-    assert.deepEqual(seen, [['inbound', true], ['after', false]],
-      'the Inbound side is computed with exception days included (callbacks still count them), then the switch is restored');
+    // SIG-3 (cycle 262, scan F48): EXC-3 took exception days out of the callback
+    // counts, so including them on the Inbound side alone made every window
+    // with an exception day read MISMATCH.
+    assert.deepEqual(seen, [['inbound', false], ['after', false]], 'no include override on either side');
     // A real disagreement is still a MISMATCH.
     h.ctx.computeInboundReport_ = function () { return { meta: { available: true }, kpis: { abandoned: 29 } }; };
     assert.match(h.call('runOutboundVettingCheck').result, /^MISMATCH parity: outbound=30 vs inbound=29/);

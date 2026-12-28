@@ -371,3 +371,17 @@ test('it writes nothing and survives a missing Raw Data sheet', function () {
   h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': rosterGridWith({ CSR: ['Ana, 101'] }) } });
   assert.doesNotThrow(function () { h.fn('queueOverlapAudit')(); });
 });
+
+test('CTL-7: the roster block ends at the first blank header -- the insurance columns past it are not departments', function () {
+  // Two columns on, a header and a name that also sits on a real roster.
+  const grid = rosterGridWith({ CSR: ['Ana, 101'], Sales: ['Bob, 201'] });
+  grid[0].push('', 'Insurer List'); grid[1].push('', 'Ana');
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: {
+    'Raw Data': [new Array(26).fill(''), raw({ callId: 'Q1', legId: 0, parentCall: 'P1', callerId: 'A_Q_CSR', calleeName: 'Ana', answered: true })],
+    'DO NOT EDIT!': grid,
+  } });
+  delete h.state.props.QUEUE_OVERLAP_DATE;
+  const out = h.fn('queueOverlapAudit')();
+  assert.doesNotMatch(out, /Insurer List/);
+  assert.match(out, /NONE -- no agent is on two rosters/, 'was: Ana, a crossover agent of CSR and an insurer');
+});

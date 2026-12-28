@@ -594,10 +594,12 @@ test('NB-1: a month written as parts, or a stale/edited file, is never reused bl
   assert.deepEqual(rowsIn('inbound_calls-2026-12.jsonl'), days('2026-12-01', '2026-12-04'),
     'the MD5 mismatch forces the window to be fetched');
 
-  // The parts layout is left to OFB-3: no prior text is read for it.
+  // EGC-2: a month in parts is its parts, joined in order (it used to be left out).
   files = {};
+  assert.equal(h.call('nbPriorMonthText_', folder, SPEC, '2026-12'), null, 'no file yet');
   files['inbound_calls-2026-12.part1.jsonl'] = { content: lines(['2026-12-01']), updated: 0 };
-  assert.equal(h.call('nbPriorMonthText_', folder, SPEC, '2026-12'), null);
+  files['inbound_calls-2026-12.part2.jsonl'] = { content: lines(['2026-12-10']), updated: 0 };
+  assert.equal(h.call('nbPriorMonthText_', folder, SPEC, '2026-12'), lines(['2026-12-01', '2026-12-10']));
   // escalation_activity (timestamptz) is never compared.
   files['escalation_activity-2026-12.jsonl'] = { content: '{"at":"2026-12-01T10:00:00+00:00"}', updated: 0 };
   assert.equal(h.call('nbPriorMonthText_', folder, { table: 'escalation_activity', dateCol: 'at', cast: 'timestamptz' }, '2026-12'), null);
@@ -616,14 +618,16 @@ test('BO-1: a table the previous run did not reach is backed up FIRST on the nex
   assert.deepEqual(order('PARTIAL | store sheets | escalations ok (6KB) | outbound_calls ok (4 month file(s) written, 5 closed skipped) '
     + '| direct_calls not reached (run budget) | 351195ms'),
     ['direct_calls', 'escalation_activity', 'inbound_calls', 'outbound_calls']);
-  assert.deepEqual(order('PARTIAL | inbound_calls partial (3 month file(s) written, 0 closed skipped, 2 older month(s) not reached -- run budget) '
+  assert.deepEqual(order('PARTIAL | escalation_activity ok (1 month file(s) written, 0 closed skipped) '
+    + '| inbound_calls partial (3 month file(s) written, 0 closed skipped, 2 older month(s) not reached -- run budget) '
     + '| outbound_calls not reached (run budget) | direct_calls not reached (run budget)'),
-    ['inbound_calls', 'outbound_calls', 'direct_calls', 'escalation_activity']);
+    ['outbound_calls', 'direct_calls', 'inbound_calls', 'escalation_activity'], 'EGC-1: the partial table goes BEHIND the ones it kept waiting');
 
   // End to end: the run that follows a starved one writes direct_calls before the others.
   install();
   inbound = days('2026-09-01', '2026-09-25');
-  h.state.props.NEON_BACKUP_LAST_RESULT = 'PARTIAL | inbound_calls ok (1 month file(s) written) | direct_calls not reached (run budget) | 1ms';
+  h.state.props.NEON_BACKUP_LAST_RESULT = 'PARTIAL | escalation_activity empty | inbound_calls ok (1 month file(s) written) '
+    + '| outbound_calls empty | direct_calls not reached (run budget) | 1ms';
   const seen = [];
   const realMin = h.ctx.nbMinMonth_;
   h.ctx.nbMinMonth_ = function (conn, table) { seen.push(table); return realMin.apply(null, arguments); };
@@ -695,7 +699,10 @@ test('RO-1: a full workbook rolls over -- archived months are skipped not re-fet
   st2.getFilesByName('inbound_calls-2026-08.jsonl').next().setTrashed(true);
   assert.ok(book0.getSheetByName('inbound_calls-2026-08.jsonl'), 'the archive tab could not be deleted');
   assert.equal(st2.getFilesByName('inbound_calls-2026-08.jsonl').hasNext(), false, 'yet the store no longer shows it');
-  assert.deepEqual(Array.from(st2.staleArchive()), ['inbound_calls-2026-08.jsonl']);
+  // SIG-2: found by looking in the workbooks, so any LATER store object sees it too.
+  const later = h.call('nbStore_', { noCreate: true }).folder.superseded(function (n) { return /^inbound_calls-/.test(n); });
+  assert.deepEqual(Array.from(later).map(function (x) { return [x.tab, x.workbook, x.archived]; }),
+    [['inbound_calls-2026-08.jsonl', 'fake-ss-1', true]]);
   assert.equal(h.call('nbStore_', { noCreate: true }).folder.getFilesByName('inbound_calls-2026-08.jsonl').hasNext(), false,
     'the tombstone is stored in the active workbook, so the next run sees it too');
   book0.deleteSheet = realDelete;
@@ -713,11 +720,8 @@ test('RO-1: an archived workbook that cannot be opened FAILS the run -- its hist
   inbound = days('2026-09-01', '2026-09-03');
   runAt('2026-09-26');
   h.state.props.NEON_BACKUP_SS_ARCHIVE = 'gone-archive';
-  h.state.strictOpenById = true;
-  try {
-    const r = runAt('2026-10-03');
-    assert.match(r, /^FAILED: the archived backup workbook gone-archive \(NEON_BACKUP_SS_ARCHIVE\) could not be opened/);
-  } finally { h.state.strictOpenById = false; }
+  const r = runAt('2026-10-03');
+  assert.match(r, /^FAILED: the archived backup workbook gone-archive \(NEON_BACKUP_SS_ARCHIVE\) could not be opened/);
 });
 
 test('RO-1: a write error that is NOT a full workbook never rolls over', function () {
@@ -749,4 +753,160 @@ test('RO-1: a scrub that cannot delete an archived copy says so -- the deleted r
   const f = h.call('nbStore_', { noCreate: true }).folder.getFilesByName('escalation_activity-2026-08.jsonl').next();
   assert.equal(f.getBlob().getDataAsString(), '{"escalation_id":"E2"}', 'the store itself reads the scrubbed copy');
   assert.equal(h.state.props.NEON_BACKUP_SS_ARCHIVE, book0.getId(), 'the scrub rolled over too');
+});
+
+// SIG-2 (cycle 262, scan F6): the test above is the FIRST pass. The stale list
+// lived on the store object, and the "does any id appear" check reads each
+// name's live copy only -- so the next pass found everything clean, let the
+// ids leave the queue and Health read clean, with the text still archived.
+const FULL_ = function () { throw new Error('The document cannot be modified. Perhaps it has grown too large?'); };
+function rolledWithStaleTab_() {
+  installSheets();
+  inbound = days('2026-09-01', '2026-09-03');
+  runAt('2026-09-26');
+  const book0 = backupBook();
+  h.call('nbStore_').folder.createFile('escalation_activity-2026-08.jsonl', '{"escalation_id":"E1"}\n{"escalation_id":"E2"}');
+  const real = { insert: book0.insertSheet, del: book0.deleteSheet };
+  book0.insertSheet = FULL_; book0.deleteSheet = FULL_;
+  h.call('nbScrubIds_', ['E1'], '2026-10-17');   // rolls over; the archive's copy cannot be deleted
+  return { book0: book0, real: real };
+}
+
+test('SIG-2: an archived copy Sheets will not delete keeps its deleted id queued on EVERY pass, and says which workbook', function () {
+  const w = rolledWithStaleTab_();
+  assert.match(JSON.stringify(w.book0.getSheetByName('escalation_activity-2026-08.jsonl')._data), /E1/, 'fixture: the text is still in the archive');
+  for (let pass = 2; pass <= 4; pass++) {
+    const res = h.call('nbScrubIds_', ['E1'], '2026-10-17');
+    assert.equal(res.ok, false, 'pass ' + pass + ' (it read clean from the second pass on)');
+    assert.match(res.errors.join(' | '), /deleted rows remain in an archived workbook .*escalation_activity-2026-08\.jsonl in workbook fake-ss-1/);
+  }
+  // Through the queue: the id stays, and Health's row reads what is left.
+  h.state.props.NEON_BACKUP_SCRUB_PENDING = JSON.stringify({ ids: ['E1'], since: '2026-10-17T00:00:00Z' });
+  const r = h.call('nbScrubPending_');
+  assert.equal(r.status, 'pending');
+  const q = JSON.parse(h.state.props.NEON_BACKUP_SCRUB_PENDING);
+  assert.deepEqual(q.ids, ['E1']);
+  assert.match(q.lastError, /in workbook fake-ss-1/);
+  // An id that is NOT in the refused tab is not held up by it.
+  assert.equal(h.call('nbScrubIds_', ['E9'], '2026-10-17').ok, true);
+  // Sheets allows the delete again: the tab goes and the queue drains.
+  w.book0.deleteSheet = w.real.del;
+  const done = h.call('nbScrubPending_');
+  assert.equal(done.status, 'ok');
+  assert.equal(h.state.props.NEON_BACKUP_SCRUB_PENDING, undefined);
+  assert.equal(w.book0.getSheetByName('escalation_activity-2026-08.jsonl'), null);
+});
+
+test('SIG-2: tombstoned, half-written and unindexed copies are swept; live copies and other tables are not touched', function () {
+  const w = rolledWithStaleTab_();
+  w.book0.deleteSheet = w.real.del; w.book0.insertSheet = w.real.insert;
+  const book1 = h.state.createdSpreadsheets[1];
+  const put = function (book, name, line) { const sh = book.insertSheet(name); sh.getRange(1, 1, 1, 1).setValues([[line]]); };
+  put(w.book0, 'escalations-2026-09-19.jsonl', '{"id":"E1"}');                      // no _index names it
+  put(w.book0, 'escalations-2026-09-26.jsonl~writing', '{"id":"E1"}');              // a write stopped before its swap
+  put(book1, 'escalation_activity-2026-07.jsonl~writing', '{"escalation_id":"E1"}');
+  put(w.book0, 'inbound_calls-2026-07.jsonl~writing', '{"note":"E1"}');             // not an escalation file
+  const res = h.call('nbScrubIds_', ['E1'], '2026-10-17');
+  assert.deepEqual([res.ok, Array.from(res.errors)], [true, []]);
+  const tabs = function (b) { return Array.from(b.getSheets()).map(function (s) { return s.getName(); }); };
+  assert.ok(!tabs(w.book0).concat(tabs(book1)).some(function (n) { return /^escalation.*(~writing|2026-09-19)/.test(n); }));
+  assert.equal(w.book0.getSheetByName('escalation_activity-2026-08.jsonl'), null, 'the shadowed copy too');
+  assert.ok(w.book0.getSheetByName('inbound_calls-2026-07.jsonl~writing'), 'only escalation files are the scrub\'s');
+  const live = h.call('nbStore_', { noCreate: true }).folder;
+  assert.equal(live.getFilesByName('escalation_activity-2026-08.jsonl').next().getBlob().getDataAsString(), '{"escalation_id":"E2"}');
+  assert.ok(live.getFilesByName('escalations-2026-09-26.jsonl').hasNext(), 'the archive\'s LIVE snapshot stays');
+});
+
+test('SIG-2: a refused tab that cannot be read either is not assumed clean', function () {
+  const w = rolledWithStaleTab_();
+  const sh = w.book0.getSheetByName('escalation_activity-2026-08.jsonl');
+  sh.getRange = function () { throw new Error('Service Spreadsheets timed out'); };
+  const res = h.call('nbScrubIds_', ['E9'], '2026-10-17');
+  assert.equal(res.ok, false);
+  assert.match(res.errors.join(' | '), /escalation_activity-2026-08\.jsonl in workbook fake-ss-1/);
+});
+
+// EGC-1 (cycle 262, scan F15): BO-1 put every table the last run left behind
+// first, but back in the USUAL order -- so one table that spends the whole
+// budget every run came first again each time.
+test('EGC-1: one table that uses the whole budget every run cannot starve the others -- the queue rotates', function () {
+  const T = ['escalation_activity', 'inbound_calls', 'outbound_calls', 'direct_calls'];
+  const specs = T.map(function (t) { return { table: t }; });
+  // `heavy` tables use up a run by themselves; a light one costs nothing.
+  const simulate = function (heavy, runs) {
+    let last = '';
+    const first = {};
+    for (let r = 1; r <= runs; r++) {
+      const order = Array.from(h.call('nbMonthlyOrder_', specs, last)).map(function (s) { return s.table; });
+      let spent = false;
+      const segs = order.map(function (t) {
+        if (spent) return t + ' not reached (run budget)';
+        first[t] = first[t] || r;
+        if (heavy.indexOf(t) !== -1) { spent = true; return t + ' partial (1 month file(s) written, 0 closed skipped, 9 older month(s) not reached -- run budget)'; }
+        return t + ' ok (1 month file(s) written, 3 closed skipped)';
+      });
+      last = (spent ? 'PARTIAL' : 'ok') + ' | store sheets | escalations ok (6KB) | ' + segs.join(' | ') + ' | 351195ms';
+    }
+    return first;
+  };
+  assert.deepEqual(simulate(['inbound_calls'], 2), { escalation_activity: 1, inbound_calls: 1, outbound_calls: 2, direct_calls: 2 });
+  assert.deepEqual(simulate(T, 4), { escalation_activity: 1, inbound_calls: 2, outbound_calls: 3, direct_calls: 4 },
+    'even when every table is that big, each is reached within four runs');
+  // A record cut at its length cap: the unnamed tables were at the end of the queue.
+  const order = function (r) { return Array.from(h.call('nbMonthlyOrder_', specs, r)).map(function (s) { return s.table; }); };
+  assert.deepEqual(order('PARTIAL | inbound_calls partial (1 month'), ['escalation_activity', 'outbound_calls', 'direct_calls', 'inbound_calls']);
+  assert.deepEqual(order('FAILED: Service error'), T, 'a run that recorded no table keeps the usual order');
+  assert.deepEqual(order('ok | outbound_calls skipped (table not created yet)'), T);
+});
+
+test('EGC-1: the config tables are backed up before the monthly tables, so a spent budget never costs them', function () {
+  install();
+  h.ctx.getConfigSource_ = function () { return 'neon'; };
+  const realOver = h.ctx.NB_RUN_BUDGET_MS_;
+  const realMin = h.ctx.nbMinMonth_;
+  let configFilesAtFirstMonthly = null;
+  h.ctx.nbMinMonth_ = function () {
+    if (!configFilesAtFirstMonthly) configFilesAtFirstMonthly = Object.keys(files).filter(function (n) { return /_config-latest/.test(n); }).sort();
+    h.ctx.NB_RUN_BUDGET_MS_ = -1;                      // the first monthly table uses the budget up
+    return null;
+  };
+  let r;
+  try { r = runAt('2026-09-26'); } finally { h.ctx.nbMinMonth_ = realMin; h.ctx.NB_RUN_BUDGET_MS_ = realOver; }
+  assert.deepEqual(configFilesAtFirstMonthly, ['alert_config-latest.jsonl', 'dept_config-latest.jsonl', 'digest_config-latest.jsonl']);
+  assert.match(r, /^PARTIAL \| .*dept_config ok \| alert_config ok \| digest_config ok \| .*direct_calls not reached \(run budget\)/);
+});
+
+// EGC-2 (FO-261-24): the heaviest months are the ones written as parts, and
+// they were downloaded whole every run.
+test('EGC-2: a month in parts is not downloaded again when its windows are unchanged, and is still written part1 last', function () {
+  install(); hashing = true;
+  const realBudget = h.ctx.NB_FILE_BUDGET_CHARS, realCreate = folder.createFile;
+  h.ctx.NB_FILE_BUDGET_CHARS = 200;
+  const partNames = function () { return Object.keys(files).filter(function (n) { return /^inbound_calls-2026-12\.part/.test(n); }).sort(); };
+  try {
+    inbound = days('2026-12-01', '2026-12-18');
+    runAt('2026-12-19');
+    assert.equal(partNames().length, 3, 'three non-empty weeks');
+    fetches = [];
+    let r = runAt('2026-12-26');
+    assert.equal(fetches.length, 0, 'was: all four windows, every run');
+    assert.match(r, /4 of 4 week window\(s\) unchanged, not re-read/);
+    // One week changes: only it is fetched, and the parts still add up.
+    inbound.push('2026-12-10', '2026-12-29');
+    fetches = [];
+    const order = [];
+    const realWrite = h.ctx.nbWriteFile_;
+    h.ctx.nbWriteFile_ = function (f, n, c) { if (/part\d/.test(n)) order.push(/part(\d)/.exec(n)[1]); return realWrite(f, n, c); };
+    try { r = runAt('2027-01-02'); } finally { h.ctx.nbWriteFile_ = realWrite; }
+    assert.deepEqual(fetches.filter(function (f) { return f[0] < '2027'; }).map(function (f) { return f[0]; }), ['2026-12-09', '2026-12-25']);
+    assert.deepEqual(order, ['4', '3', '2', '1'], 'OFB-3: part1 is still the last write');
+    const got = [];
+    partNames().forEach(function (n) { rowsIn(n).forEach(function (d) { got.push(d); }); });
+    assert.deepEqual(got, inbound.slice().sort());
+    // Parts left mixed by a run that stopped midway: the MD5 decides, never the file.
+    files['inbound_calls-2026-12.part2.jsonl'].content = lines(['2026-12-09']);
+    fetches = [];
+    runAt('2027-01-03');
+    assert.ok(fetches.some(function (f) { return f[0] === '2026-12-09'; }));
+  } finally { h.ctx.NB_FILE_BUDGET_CHARS = realBudget; folder.createFile = realCreate; }
 });

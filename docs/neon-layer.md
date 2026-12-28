@@ -187,7 +187,8 @@ Health bullet; per-call table semantics are in
   subscriber email REFUSES it (a non-zero dept count slips past the D-1 empty
   check, and an omitted dept reads as "no calls"), the day is not claimed so
   the next poll retries, and the web view carries an explicit note. A new
-  consumer of this payload must decide what `meta.partial` means for it. Three tiers
+  consumer of this payload must decide what `meta.partial` means for it (the
+  live smoke check FAILS on it, SIG-4). Three tiers
   when Neon is down: (1) **sheet-primary, no loss** -- DQE + QCD (the sheet
   IS the authority; Neon mirrors it), so the flag flip is pre-cutover
   behavior, not a degraded one; (2) **sheet FALLBACK, disclosed** -- Direct
@@ -298,6 +299,13 @@ Health bullet; per-call table semantics are in
   compute, `dcComputeDayFromRaw_`) in the SAME transaction (FO-261-19) --
   rescheduling itself at
   its time budget and emailing a per-date before -> after summary.
+  **The queue may span several properties (BRS-1):** past one value's ~9 KB it
+  is written as `BULK_NEON_PENDING`, `BULK_NEON_PENDING_2`, … in one
+  `setProperties` call, results are emailed in parts of 150 dates, a queue
+  that cannot be read or saved STOPS the pass with an email (never read as
+  "nothing queued", never rescheduled), and the outcome lands on Pipeline
+  Health as `bulkNeonCopy`. The nightly prune keeps the `Call_Legs` tab of
+  every queued or failed date (BRS-2).
   `BULK_HOLD_NEON=true` holds the dates for a before/after check; CDR Tools ->
   Bulk Export -> "Finish Neon copy for the last bulk run" releases them and
   retries a FAILED date; "Drop failed Neon-copy dates" gives one up, writing

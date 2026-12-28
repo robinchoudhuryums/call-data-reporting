@@ -28,6 +28,7 @@
  *
  * Run: node drive-admin.js   (after gen-payloads + gen-phase3 + build-harness)
  */
+require('./clock.js');   // STH-7: the pinned day, as in the page
 const path = require('path');
 const { chromium } = require('playwright');
 const { launchOptions } = require('./chromium-path');
@@ -188,7 +189,62 @@ const MODALS = [
   // been reporting `{ found: false }` for this modal ever since -- invisibly,
   // because that driver never asserts. Read selectors off the router.
   { name: 'System Health',  btn: '#system-health-btn',   sel: '#health-modal',         adminMenu: true },
-  { name: 'Caller Lookup',  btn: '#caller-lookup-btn',   sel: '#caller-lookup-modal',  adminMenu: false },
+  // CLR-1 / CLR-2 (owner report 2026-12-23): the lookup used to show a list
+  // drawn from frozen tab copies as the caller's whole history. The rendered
+  // page must say how far the records reach, name the newest entry as the last
+  // contact ON RECORD, and list calls found only in the raw call data first.
+  { name: 'Caller Lookup',  btn: '#caller-lookup-btn',   sel: '#caller-lookup-modal',  adminMenu: false,
+    probe: async function (page, record) {
+      const run = async function (kind) {
+        await page.evaluate((k) => { window.__CL_CASE__ = k; }, kind);
+        await page.fill('#cl-phone', '(214) 555-0123');
+        await page.fill('#cl-from', '2026-07-01'); await page.fill('#cl-to', '2026-08-19');
+        await page.click('#cl-lookup-btn'); await page.waitForTimeout(450);
+        return page.evaluate(() => {
+          const vis = (id) => { const e = document.getElementById(id); return !!e && e.style.display !== 'none'; };
+          const cov = document.querySelector('#cl-call-list .cl-coverage');
+          const list = document.getElementById('cl-call-list');
+          const kids = list ? Array.from(list.children).map((e) => e.className) : [];
+          return { results: vis('cl-results'), empty: vis('cl-empty'),
+            title: (document.getElementById('cl-results-title') || {}).textContent || '',
+            cov: cov ? cov.textContent.replace(/\s+/g, ' ').trim() : '', covRole: cov ? cov.getAttribute('role') : '',
+            covWarn: !!cov && cov.classList.contains('ds-note'),
+            rawRows: Array.from(document.querySelectorAll('#cl-call-list .cl-raw-row')).map((r) => r.textContent.replace(/\s+/g, ' ').trim()),
+            rawFirst: kids.findIndex((c) => /cl-raw/.test(c)), recFirst: kids.findIndex((c) => /cl-day/.test(c) && !/cl-raw/.test(c)),
+            emptyTitle: (document.querySelector('#cl-empty .empty-state-title') || {}).textContent || '',
+            emptyHint: (document.getElementById('cl-empty-hint') || {}).textContent || '',
+            digits: /5550123|555-0123/.test((document.getElementById('cl-results') || {}).textContent || '') };
+        });
+      };
+      const d = await run('degraded');
+      record('CLR-1: a list drawn from the frozen tab copies says so, with how far the records reach',
+        d.results && d.covWarn && d.covRole === 'alert'
+          && /Neon is unreachable, so this list comes from the Inbound Calls \/ Outbound Calls tab copies, which run through 2026-07-28/.test(d.cov)
+          && /Call records on file: inbound through 2026-07-28, outbound through 2026-07-30\./.test(d.cov)
+          && /2026-07-29 to 2026-08-19 are not in the call records yet/.test(d.cov), d.cov);
+      record('CLR-1: the newest entry is named the last contact ON RECORD -- and it is the raw-data call, not the weeks-old record',
+        /Last contact on record: Tue · Aug 18, 2026 \(outbound\) — the records are not complete/.test(d.cov), d.cov);
+      record('CLR-2: calls found only in the raw call data are listed first, labelled, with no number',
+        d.rawRows.length === 2 && /Outbound/.test(d.rawRows[0]) && /Bob Agent/.test(d.rawRows[0]) && /answered · 0:03:05 talk/.test(d.rawRows[0])
+          && /Inbound/.test(d.rawRows[1]) && /not answered/.test(d.rawRows[1]) && /\(no one named\)/.test(d.rawRows[1])
+          && d.rawFirst !== -1 && d.rawFirst < d.recFirst && /2 from the raw call data/.test(d.title) && !d.digits,
+        JSON.stringify({ rows: d.rawRows, title: d.title, order: [d.rawFirst, d.recFirst] }));
+      const slow = await run('slow');
+      record('SIG-8: a lookup whose query timed out says Neon was slow, not unreachable',
+        /Neon is taking too long to answer, so this list comes from the Inbound Calls \/ Outbound Calls tab copies/.test(slow.cov) && !/unreachable/.test(slow.cov), slow.cov);
+      const c = await run('current');
+      record('CLR-1: current records carry one quiet line and no warning',
+        c.results && !c.covWarn && c.covRole === 'note' && /Last contact on record: /.test(c.cov) && !/not complete/.test(c.cov)
+          && /Call records on file through 2026-08-19\.$/.test(c.cov) && c.rawRows.length === 0, c.cov);
+      const e = await run('empty');
+      record('CLR-1: "no calls found" says what could not be searched',
+        e.empty && !e.results && e.emptyTitle === 'No calls found in what could be searched'
+          && /2026-07-29 to 2026-08-19 are not in the call records yet/.test(e.emptyHint)
+          && /The raw call data could not be searched: the dashboard has no CDR_IMPORT_SS_ID property/.test(e.emptyHint), e.emptyHint);
+      const c2 = await run('current');
+      record('CLR-1: an empty warning does not outlive its lookup', c2.results && !c2.empty && !c2.covWarn, c2.cov);
+      await page.evaluate(() => { window.__CL_CASE__ = ''; });
+    } },
   // F1 (broad-scan 2026-09-09): the coaching worklist. It was the one admin
   // route in the router table with no rendered coverage -- thorough server
   // pins, and no assertion that the modal had ever OPENED, which is the
@@ -208,6 +264,17 @@ const MODALS = [
   { name: 'Transfer Retries', btn: '#transfer-retries-btn', sel: '#transfer-retries-modal', adminMenu: true,
     probe: async function (page, record) {
       await page.waitForTimeout(600);
+      // PNA-4 (#81): a case on an exception day stays listed and is marked;
+      // the summary says how many (the fixture marks the outbound case's day).
+      const exc = await page.evaluate(() => ({
+        hint: (document.querySelector('#tr-summary .tr-exc-hint') || {}).textContent || '',
+        chips: Array.from(document.querySelectorAll('#tr-tbody .exc-mark, #tr-rtbody .exc-mark')).map((c) => {
+          const tr = c.closest('tr'); return (tr.cells[1].textContent || '').replace(/\s+/g, ' ').trim() + '|' + (c.getAttribute('title') || ''); }),
+        rows: document.querySelectorAll('#tr-tbody tr').length }));
+      record('PNA-4: a retried transfer on an exception day is still listed, marked, and counted in the summary',
+        exc.rows === 3 && exc.chips.length === 1 && /^Outbound/.test(exc.chips[0]) && /Exception day \(8x8 outage\) — left out of report figures/.test(exc.chips[0])
+          && /^1 of the calls listed here is on an exception day \([A-Z][a-z]{2} [A-Z][a-z]{2} \d+: 8x8 outage\), which the reports leave out; it is marked below\.$/.test(exc.hint.trim()),
+        JSON.stringify(exc));
       // P3 (owner 2026-11-13): the modal opens on "Answered, then redirected"
       // -- the first person tried ANSWERED and talked, then the call went to a
       // colleague of theirs. Each row says who answered the caller and when,
@@ -240,7 +307,8 @@ const MODALS = [
         summary: (document.getElementById('tr-summary') || {}).textContent || '',
         callees: Array.from(document.querySelectorAll('#tr-callees tr')).map((r) => Array.from(r.cells).map((c) => c.textContent.trim()).join(' ')),
         rows: document.querySelectorAll('#tr-tbody tr').length,
-        whens: Array.from(document.querySelectorAll('#tr-tbody tr')).map((r) => r.cells[0].textContent.replace(/\s+/g, ' ').trim().split(' ').pop()),
+        // The time is the cell's own hint span (PNA-4: an exception-day chip may follow it).
+        whens: Array.from(document.querySelectorAll('#tr-tbody tr')).map((r) => ((r.cells[0].querySelector('.al-hint') || {}).textContent || '').trim()),
         paths: document.querySelectorAll('#tr-tbody .pid-journey').length,
         outbound: document.querySelectorAll('#tr-tbody .ov-dir-pill').length,
         decline: document.querySelectorAll('#tr-tbody .tr-out--decline').length,
@@ -248,7 +316,7 @@ const MODALS = [
         depts: document.querySelectorAll('#tr-dept option').length,
       }));
       record('Transfer Retries: opens on a window and lists the three retried calls with their summary',
-        /^3 calls where a transfer was tried again in the same department\. The first attempt: 2 declined quickly, 1 rang out, 0 went to voicemail\.$/.test(st.summary.trim())
+        /^3 calls where a transfer was tried again in the same department\. The first attempt: 2 declined quickly, 1 rang out, 0 went to voicemail\. 1 of the calls listed here is on an exception day /.test(st.summary.trim())   // PNA-4: the fixture marks one day
           && st.rows === 3 && !!st.from && !!st.to, JSON.stringify(st));
       // Stored 10:02:00 and 14:01:00 Pacific read 12:02:00 and 16:01:00 Central.
       record('Transfer Retries: the first-attempt times are Central, two hours on from the stored Pacific values',
@@ -1232,6 +1300,39 @@ const MODALS = [
         };
       });
       record('QF-2: a pending card has ONE action row with Start, Move and Delete', !!qf && qf.oneRow, JSON.stringify(qf));
+      // MFC-1 (scan F40): no "Mark resolved" checkbox; the button says it closes.
+      const mfc1 = await page.evaluate(() => {
+        const save = document.querySelector('.esc-resolve-save');
+        return { boxes: document.querySelectorAll('.esc-resolved-box, .esc-resolved-check').length,
+          title: save ? save.getAttribute('title') : null,
+          text: [...document.querySelectorAll('.esc-resolve')].some((f) => /Mark resolved/.test(f.textContent)) };
+      });
+      record('MFC-1: the resolve form has no "Mark resolved" checkbox, and Save resolution says it closes the escalation',
+        mfc1.boxes === 0 && !mfc1.text && /close the escalation/.test(mfc1.title || '') && !/tick/.test(mfc1.title || ''), JSON.stringify(mfc1));
+      // MFC-3 (scan F41): a failed Start says so ON the card -- its own status
+      // line is inside the folded "Resolve / comment" block.
+      await page.evaluate(() => {
+        window.__HARNESS__.failOnce = { startEscalation: 1 };
+        const card = [...document.querySelectorAll('.esc-card')].find((c) => c.querySelector('.esc-start'));
+        card.setAttribute('data-mfc3', '1');
+        card.querySelector('.esc-start').click();
+      });
+      await page.waitForTimeout(700);
+      const mfc3 = await page.evaluate(() => {
+        const card = document.querySelector('.esc-card[data-mfc3]');
+        if (!card) return null;
+        const line = card.querySelector('.esc-card-error');
+        const inner = card.querySelector('.esc-row-error');
+        const disc = card.querySelector('.esc-resolve-disc');
+        const seen = (e) => !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0;
+        window.__HARNESS__.failOnce = {};
+        return { folded: !!disc && !disc.open, line: seen(line), text: line ? line.textContent : null,
+          innerText: inner ? inner.textContent : null, start: card.querySelector('.esc-start').textContent.trim(),
+          disabled: card.querySelector('.esc-start').disabled };
+      });
+      record('MFC-3: a failed Start shows its message on the card, with the resolve block still folded',
+        !!mfc3 && mfc3.folded && mfc3.line && /injected failure startEscalation/.test(mfc3.text || '') && mfc3.innerText === '' && !mfc3.disabled,
+        JSON.stringify(mfc3));
       record('QF-2: the admin edit buttons are quiet, not solid like Start', !!qf && qf.quiet);
       record('QF-2: every action button has a hover label', !!qf && qf.titled);
       record('QF-2: Move carries no ellipsis', !!qf && qf.moveText != null && !/…|\.\.\./.test(qf.moveText), qf && qf.moveText);
@@ -1573,6 +1674,49 @@ const MODALS = [
     record('Escalations: no page/console errors during the walk',
       errors.length === before,
       Array.from(new Set(errors.slice(before))).slice(0, 2).join(' | '));
+    await ctx.close();
+  }
+
+  // MFC-10 (scan F60): a saved Overview snapshot that cannot be painted, or
+  // that another build wrote, never stands between the viewer and the live
+  // page. Before, the paint ran outside any try -- a throw there meant no
+  // fetch was issued and the Overview stayed on its skeleton on every reload.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const page = await ctx.newPage();
+    const errs = [];
+    page.on('pageerror', (e) => errs.push(String(e).slice(0, 200)));
+    await page.addInitScript(() => { try { localStorage.setItem('cdr.tour.done', '1'); } catch (e) {} });
+    await page.goto('file://' + path.join(__dirname, 'site', 'index-admin.html'));
+    await page.waitForTimeout(2500);
+    const key = await page.evaluate(() => {
+      const u = window.__USER__ || {};
+      return 'cdr.ov.cache.v1:' + (u.email || '') + ':' + (u.role || '');
+    });
+    const good = await page.evaluate((k) => { const o = JSON.parse(localStorage.getItem(k) || 'null'); return !!o && Array.isArray(o.data.depts) && 'build' in o; }, key);
+    const tiles = () => page.evaluate(() => ({ body: getComputedStyle(document.getElementById('ov-body')).display !== 'none',
+      loading: getComputedStyle(document.getElementById('ov-loading')).display !== 'none',
+      tiles: document.querySelectorAll('#ov-dept-grid .ov-dept-tile').length,
+      pill: (function () { const e = document.getElementById('ov-cached-pill'); return !!e && getComputedStyle(e).display !== 'none'; })() }));
+    // 1. a snapshot this build wrote, whose shape the renderer cannot take.
+    await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ data: { depts: 7 }, at: Date.now(), build: String(window.__BUILD_STAMP__ || '') })), key);
+    await page.reload();
+    await page.waitForTimeout(2500);
+    const t1 = await tiles();
+    const healed = await page.evaluate((k) => { const o = JSON.parse(localStorage.getItem(k) || 'null'); return !!o && Array.isArray(o.data.depts); }, key);
+    record('MFC-10: an unpaintable saved Overview snapshot is dropped and the live Overview loads',
+      good && t1.body && !t1.loading && t1.tiles > 0 && !t1.pill && healed && errs.length === 0, JSON.stringify({ good: good, t1: t1, healed: healed, errs: errs.slice(0, 2) }));
+    // 2. a snapshot another build wrote (here: one with no build at all) is not painted.
+    await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ data: { depts: 7 }, at: Date.now() })), key);
+    const usable = await page.evaluate((k) => {
+      const before = localStorage.getItem(k) !== null;
+      return { before: before };
+    }, key);
+    await page.reload();
+    await page.waitForTimeout(2500);
+    const t2 = await tiles();
+    record('MFC-10: a snapshot written by another build is never painted', usable.before && t2.body && t2.tiles > 0 && errs.length === 0,
+      JSON.stringify({ t2: t2, errs: errs.slice(0, 2) }));
     await ctx.close();
   }
 

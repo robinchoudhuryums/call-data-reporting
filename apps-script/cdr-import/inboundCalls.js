@@ -383,6 +383,86 @@ function icIsCallerIncoming_(leg) {
     && !icIsRecordingLeg_(leg);
 }
 
+/**
+ * PURE (CNH-3, cycle 262 Batch 2, scan F4). The moment a call an EMPLOYEE
+ * PLACED was handed to a colleague, or null when `legs` (one call group) is
+ * not that shape. 8x8 writes the hand-over leg of such a call with the OUTSIDE
+ * party as caller, Direction Incoming -- so the group reads as an inbound call
+ * although no customer dialed in (the owner's call 1796368772296, DID-5).
+ * It is that shape only when ALL hold:
+ *   * the group BEGINS with the dial: its earliest leg (8x8's recording legs
+ *     aside) is an Outgoing leg to an outside number. A transfer's
+ *     continuation, in which the customer is merged in as an Outgoing leg
+ *     after the colleagues' Internal consult legs, does not begin that way;
+ *   * every caller-Incoming leg starts AFTER a dial to its own caller's
+ *     number (last ten digits) -- an anonymous caller, or any number nobody
+ *     dialed first, keeps the group an inbound call;
+ *   * (icPlacedHandOverRoots_) no other call names this one in Transfer To
+ *     Call ID -- that is OBX-1's continuation, never a placed call.
+ * The value is the first caller-Incoming leg's start (ms): legs before it are
+ * the placer's own dial. The ONE rule the outbound capture and the Direct
+ * build share (outbound-handover.test.js drives both on one fixture). The
+ * INBOUND capture keeps the call and MARKS it (icMarkPlacedHandOvers_, CNH-7).
+ */
+function icPlacedHandOverCutoff_(legs) {
+  var firstInc = NaN;
+  var incs = [];
+  (legs || []).forEach(function (l) {
+    if (!icIsCallerIncoming_(l)) return;
+    incs.push(l);
+    var t = icParseTs_(l[IC_COL.START]);
+    if (!isNaN(t) && (isNaN(firstInc) || t < firstInc)) firstInc = t;
+  });
+  if (!incs.length || isNaN(firstInc)) return null;
+  var dialed = {}, firstDial = NaN, firstLeg = NaN;
+  (legs || []).forEach(function (l) {
+    var t = icParseTs_(l[IC_COL.START]);
+    if (isNaN(t)) return;
+    if (!icIsRecordingLeg_(l) && (isNaN(firstLeg) || t < firstLeg)) firstLeg = t;
+    if (String(l[IC_COL.DIRECTION] == null ? '' : l[IC_COL.DIRECTION]).trim() !== 'Outgoing') return;
+    var n = icExternalNumber_(l[IC_COL.CALLEE]);
+    if (!n || t >= firstInc) return;
+    dialed[icDigits_(n).slice(-10)] = true;
+    if (isNaN(firstDial) || t < firstDial) firstDial = t;
+  });
+  if (isNaN(firstDial) || firstDial > firstLeg) return null;   // the group does not begin with the dial
+  for (var i = 0; i < incs.length; i++) {
+    var cd = icDigits_(incs[i][IC_COL.CALLER]);
+    if (cd.length < 10 || !dialed[cd.slice(-10)]) return null;
+  }
+  return firstInc;
+}
+
+/** PURE (CNH-3). { root call id: cutoff ms } for every placed-then-handed-over group in a day's leg rows. */
+function icPlacedHandOverRoots_(rawRows) {
+  var groups = {}, rootOf = {};
+  var clean = function (v) { var x = String(v == null ? '' : v).trim(); return (x && x.toUpperCase() !== 'N/A') ? x : ''; };
+  (rawRows || []).forEach(function (r) {
+    if (!r) return;
+    var own = clean(r[IC_COL.CALL_ID]);
+    if (!own) return;
+    var root = clean(r[IC_COL.PARENT_CALL_ID]) || own;
+    rootOf[own] = root;
+    (groups[root] = groups[root] || []).push(r);
+  });
+  // A call another call names in Transfer To Call ID is that transfer's continuation.
+  var continued = {};
+  (rawRows || []).forEach(function (r) {
+    if (!r) return;
+    var own = clean(r[IC_COL.CALL_ID]), to = clean(r[IC_COL.TRANSFER_TO]);
+    if (!own || !to) return;
+    var toRoot = rootOf[to] || to;
+    if (toRoot !== (rootOf[own] || own)) continued[toRoot] = true;
+  });
+  var out = {};
+  Object.keys(groups).forEach(function (root) {
+    if (continued[root]) return;
+    var c = icPlacedHandOverCutoff_(groups[root]);
+    if (c != null) out[root] = c;
+  });
+  return out;
+}
+
 // SQL literal builders for the INLINE inbound insert (mirrors the phone-child
 // inline approach: eliminates ~14 JDBC bind-bridge calls per row, the
 // dominant per-row Apps Script cost). Free-text fields are single-quote
@@ -1030,7 +1110,54 @@ function buildInboundCallRecords_(rawRows, opts) {
   icPersonTransferEnrich_(groups, recordByRoot, agentBusy, opts && opts.ixtStats,
     { otherBusy: outboundBusy, otherSources: outboundSources });
 
+  // CNH-7: LAST, so every pass above saw these records exactly as before.
+  icMarkPlacedHandOvers_(records, groups, rawRows);
   return records;
+}
+
+/**
+ * CNH-7 (cycle 262, scan F4's inbound half; owner ruling 2026-12-22: "keep it
+ * and mark it"). A call an EMPLOYEE placed and then handed to a colleague is
+ * still captured -- the colleague did take a live call, and the journey, Caller
+ * Lookup and the agent-day view should show it -- but it is not a call a
+ * customer placed, so it must not count in any inbound figure. It is MARKED
+ * the way an internal-origin call already is, in columns that already exist:
+ *   is_internal       = TRUE   -- every inbound metric query excludes these rows
+ *   origin_agent/dept = the PLACER (the dial leg's caller; roster-canonical
+ *                       like every origin agent, PC-1), null when unnamed
+ *   related_call_id   = its OWN call id, related_call_kind = 'outbound' --
+ *                       the placer's outbound record of the same call (CNH-3)
+ * That self-link is what tells a hand-over from an internal request: no other
+ * record's related call is itself. Nothing else on the record moves -- its
+ * disposition, first agent, wait, caller hash and journey are the external
+ * reading it always had. The shape is icPlacedHandOverRoots_, the rule the
+ * outbound capture and the Direct build share. `handOver` is for callers of
+ * this builder (the diagnostics); it is not stored. Not retroactive.
+ */
+function icMarkPlacedHandOvers_(records, groups, rawRows) {
+  var placed = icPlacedHandOverRoots_(rawRows);
+  var n = 0;
+  (records || []).forEach(function (r) {
+    var at = placed[r.callId];
+    if (at == null || r.isInternal) return;
+    var dial = null, dialT = NaN;
+    (groups[r.callId] || []).forEach(function (l) {
+      if (String(l[IC_COL.DIRECTION] == null ? '' : l[IC_COL.DIRECTION]).trim() !== 'Outgoing') return;
+      if (!icExternalNumber_(l[IC_COL.CALLEE])) return;
+      var t = icParseTs_(l[IC_COL.START]);
+      if (isNaN(t) || t >= at) return;
+      if (isNaN(dialT) || t < dialT) { dialT = t; dial = l; }
+    });
+    r.isInternal = true;
+    r.handOver = true;
+    r.originAgent = dial ? icOriginAgentName_(dial) : null;
+    r.originDept = dial ? icOriginDeptLabel_(dial) : null;
+    r.relatedCallId = r.callId;
+    r.relatedCallKind = 'outbound';
+    n++;
+  });
+  if (n) records._handOversMarked = n;
+  return n;
 }
 
 // ---- IXT-1 (owner 2026-10-27): transfers and consults to a PERSON ------------
@@ -1332,6 +1459,7 @@ function icAgentCanonicalizer_() {
     if (typeof canonicalizeAgentNameWith_ === 'function' && typeof loadRosterCanonicalNames_ === 'function') {
       var ss = SpreadsheetApp.openById(getTargetSsId_());
       var rc = ss ? loadRosterCanonicalNames_(ss) : null;
+      icNoteRosterFailure_('inbound / outbound capture', rc, null);   // BRS-3
       if (rc && (Object.keys(rc.canonicalSet || {}).length || Object.keys(rc.aliasMap || {}).length)) {
         fn = function (n) { return n ? canonicalizeAgentNameWith_(rc, n) : n; };
       }
@@ -1339,9 +1467,41 @@ function icAgentCanonicalizer_() {
   } catch (e) {
     Logger.log('icAgentCanonicalizer_: roster unavailable, agent names stored as captured: '
       + (e && e.message ? e.message : e));
+    icNoteRosterFailure_('inbound / outbound capture', null, e);   // BRS-3
   }
   IC_AGENT_CANON_MEMO_ = fn;
   return fn;
+}
+
+// BRS-3 (broad-scan 2026-12-18): the DQE build says so when the roster or the
+// alias sheet could not be read (CAP-2, `buildDQE:roster`). The per-call
+// writers swallowed the same failure -- raw feed names went into
+// inbound_calls / outbound_calls / the Direct tables under a plain success,
+// and those agents then matched nothing on the dashboard. This logs ONE
+// failure-only `perCall:roster` Pipeline Health row per execution (INV-44),
+// whichever writer hits it first. Never throws; the capture still runs.
+var IC_ROSTER_FAIL_MEMO_ = false;
+function icNoteRosterFailure_(who, rc, err) {
+  try {
+    var why = err ? 'the roster could not be opened (' + (err && err.message ? err.message : err)
+        + ') -- agent names were stored AS RECEIVED, not matched to the roster'
+      : (rc && rc.readError) ? 'the DO NOT EDIT! roster could not be read (' + rc.readError
+        + ') -- agent names were stored AS RECEIVED, not matched to the roster'
+      : (rc && rc.aliasError) ? 'the Agent Alias Overrides sheet could not be read (' + rc.aliasError
+        + ') -- alias overrides were NOT applied'
+      : null;
+    if (!why) return false;
+    if (IC_ROSTER_FAIL_MEMO_) return true;
+    IC_ROSTER_FAIL_MEMO_ = true;
+    if (typeof logPipelineHealthWithFallback_ === 'function') {
+      logPipelineHealthWithFallback_(null, {
+        step: 'perCall:roster', status: 'failure',
+        notes: who + ': ' + why + '. The per-call rows written in this run carry those names; '
+          + 're-import the date(s) once the sheet reads again (Operator State #56).',
+      });
+    }
+    return true;
+  } catch (e) { return false; }
 }
 /** PC-1: canonicalize the agent names of one journey (queue legs untouched). Returns #changed. */
 function icCanonicalizeJourneyNames_(journey, canon) {
@@ -1933,8 +2093,8 @@ function icBackfillTimeLimitMs_() {
  * Coverage note: this can only backfill dates whose Call_Legs_* sheet
  * still exists. A date pruned by DeleteOldSheets is gone from the
  * SPREADSHEET, which is not the same as gone: `importBulkCSVsFromDrive`
- * (editor-run -- its CDR Tools menu item is commented out pending Drive
- * permissions, so it is NOT a one-click path) recreates the
+ * (editor-run, no menu item, so NOT a one-click path; Operator State #35 has
+ * its status) recreates the
  * `Call_Legs_YYYY-MM-DD` sheet from the source CSV archive in Drive, and this
  * backfill then covers it. So the real recovery horizon is
  * the CSV archive's retention, not the 14-day sheet prune -- and if no such
@@ -1993,9 +2153,16 @@ function backfillInboundCalls(fromIso, toIso, force) {
   // run with no secret REFUSES each already-mirrored date (a FAILED entry,
   // which keeps a deferred-mirror date queued and loud) and still writes a
   // date Neon has never seen, exactly as the PC-10 daily path does.
-  var hashlessGuard = {};
+  // BRS-4 (broad-scan 2026-12-18): the guard's own read can fail, and "could not
+  // check" used to read as "nothing is mirrored" -- so the refusal vanished
+  // exactly when it could not be proven safe. Now an unreachable Neon stops
+  // the run as unreachable, and a failed read refuses every date.
+  var hashlessGuard = {}, hashlessUnknown = null;
   if (force && !PropertiesService.getScriptProperties().getProperty('HMAC_SECRET')) {
-    hashlessGuard = icFetchMirroredDates_();
+    var mirroredNow = icFetchMirroredDates_(true);
+    if (mirroredNow === false) hashlessUnknown = 'unreachable';
+    else if (!mirroredNow) hashlessUnknown = 'error';
+    else hashlessGuard = mirroredNow;
     Logger.log('backfillInboundCalls: HMAC_SECRET not set -- force will NOT rewrite already-mirrored dates '
       + '(their stored caller hashes would become NULL). Set HMAC_SECRET (Operator State #17) and re-run.');
   }
@@ -2020,6 +2187,15 @@ function backfillInboundCalls(fromIso, toIso, force) {
     }
     var c = candidates[i];
     if (doneDates[c.iso]) { skippedDone++; continue; }
+    if (hashlessUnknown === 'unreachable') {   // BRS-4
+      unreachable = true;
+      stoppedEarly = 'Neon unreachable at ' + c.iso + ' — re-run once Neon is up';
+      break;
+    }
+    if (hashlessUnknown) {   // BRS-4
+      failures.push(c.iso + ' (refused without HMAC_SECRET: could not check whether it is already mirrored)');
+      continue;
+    }
     if (hashlessGuard[c.iso]) {   // PIPE-15
       failures.push(c.iso + ' (already mirrored; refused without HMAC_SECRET -- it would NULL the stored caller hashes)');
       continue;
@@ -2115,22 +2291,36 @@ function backfillInboundCalls(fromIso, toIso, force) {
  * Best-effort: missing table / unreachable Neon / any error -> {} so the
  * backfill simply attempts every date (idempotent either way).
  */
-function icFetchMirroredDates_() {
+/**
+ * The dates inbound_calls already holds. By default a read that cannot be made
+ * reads as "none" (the per-date writer copes). With `strict` (BRS-4, broad-scan
+ * 2026-12-18) it says so instead: `false` = Neon unreachable, `null` = the read
+ * failed -- the no-secret guard must not take "could not check" for "not
+ * mirrored" and let a force run put NULL over stored caller hashes. A table
+ * that does not exist yet holds no dates in either mode.
+ */
+function icFetchMirroredDates_(strict) {
+  return icMirroredDatesOf_('inbound_calls', 'backfill:inbound-dates', strict, 'icFetchMirroredDates_');
+}
+function icMirroredDatesOf_(table, egressLabel, strict, who) {
   var out = {};
   var conn = null;
   try {
     conn = getReachableNeonConn_();
-    if (!conn) return out;
+    if (!conn) return strict ? false : out;
     var stmt = conn.createStatement();
     var rs = stmt.executeQuery(
-      "SELECT COALESCE(json_agg(DISTINCT call_date::text), '[]')::text AS j FROM inbound_calls");
+      "SELECT COALESCE(json_agg(DISTINCT call_date::text), '[]')::text AS j FROM " + table);
     var json = rs.next() ? rs.getString('j') : '[]';
     rs.close(); stmt.close();
-    if (json && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(json.length, 'backfill:inbound-dates');   // EG-1
+    if (json && typeof cdrNoteEgress_ === 'function') cdrNoteEgress_(json.length, egressLabel);   // EG-1
     JSON.parse(json || '[]').forEach(function (d) { out[String(d)] = true; });
   } catch (e) {
-    Logger.log('icFetchMirroredDates_: ' + (e && e.message ? e.message : e)
-      + ' — treating no dates as mirrored.');
+    var msg = String(e && e.message ? e.message : e);
+    var noTable = /does not exist/i.test(msg);
+    Logger.log(who + ': ' + msg + (strict && !noTable
+      ? ' — could not tell which dates are mirrored.' : ' — treating no dates as mirrored.'));
+    if (strict && !noTable) return null;
   } finally {
     if (conn) { try { conn.close(); } catch (ce) {} }
   }
@@ -2336,6 +2526,29 @@ function previewInternalTransferPaths(dateIso) {
  * extensions, queue tokens, and timings. CDR Import editor:
  *   previewInternalTransferChains('2026-07-20')   // no arg -> latest sheet
  */
+/**
+ * PURE. Classifies a CALLER cell for the chain preview's log without printing
+ * who called. CNH-5 (cycle 262 Batch 2, scan F53): the `other` branch used to
+ * print the cell's first 24 characters -- a 6-9 digit number (a short or
+ * partial caller number) or a caller's name, against this tool's own "never
+ * printed". It now prints the cell's SHAPE; the anonymous markers the capture
+ * itself recognizes (icIsAnonymous_) are the only words shown.
+ */
+function icChainCallerInfo_(cell) {
+  var raw = String(cell == null ? '' : cell).trim();
+  if (icExternalNumber_(raw)) return { kind: 'external', ext: '', show: '(external caller)' };
+  if (/queue/i.test(raw)) return { kind: 'queue', ext: icDigits_(raw), show: raw.slice(0, 40) };
+  var d = icDigits_(raw);
+  if (d && /^\d{2,5}$/.test(d)) return { kind: 'ext', ext: d, show: 'ext ' + d };
+  var show = '(blank)';
+  if (raw) {
+    show = d.length >= 6 ? '(' + d.length + '-digit number)'
+      : icIsAnonymous_(raw) ? '(anonymous)'
+      : '(text, ' + raw.length + ' chars)';
+  }
+  return { kind: 'other', ext: '', show: show };
+}
+
 function previewInternalTransferChains(dateIso) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = null, iso = dateIso || '';
@@ -2366,14 +2579,7 @@ function previewInternalTransferChains(dateIso) {
   Object.keys(groups).forEach(function (root) { captured[root] = groups[root].some(isIncoming); });
 
   // Classify a caller cell without leaking PHI.
-  var callerInfo = function (cell) {
-    var raw = String(cell == null ? '' : cell).trim();
-    if (icExternalNumber_(raw)) return { kind: 'external', ext: '', show: '(external caller)' };
-    if (/queue/i.test(raw)) return { kind: 'queue', ext: icDigits_(raw), show: raw.slice(0, 40) };
-    var d = icDigits_(raw);
-    if (d && /^\d{2,5}$/.test(d)) return { kind: 'ext', ext: d, show: 'ext ' + d };
-    return { kind: 'other', ext: '', show: raw ? raw.slice(0, 24) : '(blank)' };
-  };
+  var callerInfo = icChainCallerInfo_;
 
   // Flatten every leg with parsed fields, for the neighborhood scan.
   var allLegs = [];
@@ -2693,7 +2899,8 @@ function previewOutboundAssistLinks(dateIso) {
   var rows = sheet.getDataRange().getDisplayValues();
   rows.shift();
   var records = buildInboundCallRecords_(rows) || [];
-  var internal = records.filter(function (r) { return r.isInternal; });
+  // CNH-7: a placed-and-handed-over call is marked internal but is not an assist request.
+  var internal = records.filter(function (r) { return r.isInternal && !r.handOver; });
 
   // A CDR root is a leg TREE, not a call: a warm transfer can put an internal
   // assist and a colleague's external leg under ONE root, so that root is
@@ -2819,7 +3026,7 @@ function previewInternalWaitStart(dateIso) {
     var day = { iso: sheets[i].iso, internal: 0, changed: 0, suspect: 0, externalChanged: 0 };
     recs.forEach(function (r) {
       var before = r._waitFirstLeg, after = r.waitSeconds;
-      if (!r.isInternal) {
+      if (!r.isInternal || r.handOver) {   // CNH-7: a hand-over is measured as the external call it is
         out.external++;
         if (before !== after) { out.externalChanged++; day.externalChanged++; }
         return;
@@ -3137,7 +3344,11 @@ var PCR_QUERY_TIMEOUT_S_ = 30;   // NTQ-2: the platform maximum
 /** EDITOR-RUN, read-only: what rewritePerCallAgentNames() WOULD change. */
 function previewPerCallAgentNameRewrite() { return perCallAgentRewrite_(false); }
 /** EDITOR-RUN: rewrite stored raw agent names to roster-canonical (preview + backup first). */
-function rewritePerCallAgentNames() { return perCallAgentRewrite_(true); }
+function rewritePerCallAgentNames() {
+  // RLG-1: the apply run is recorded in the Run Ledger (#72 on the Health page).
+  var run = function () { return perCallAgentRewrite_(true); };
+  return (typeof runLedgered_ === 'function') ? runLedgered_('rewritePerCallAgentNames', run) : run();
+}
 
 function perCallAgentRewrite_(apply) {
   var label = apply ? 'rewritePerCallAgentNames' : 'previewPerCallAgentNameRewrite';

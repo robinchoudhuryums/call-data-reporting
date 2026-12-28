@@ -267,7 +267,7 @@ const DQE_SHEET_ONLY_ALLOWED = {
   // F30 (cycle 261): the Health page sizes the DQE sheet's GRID (getMaxRows x
   // getMaxColumns) to forecast the repair-backup workbook -- metadata only,
   // no cell is read, and the grid is a property of the sheet, not of Neon.
-  'SystemHealth.gs': 'grid-size metadata for the repair-backup forecast; no DQE cell is read',
+  'SystemHealth.gs': 'grid-size metadata for the repair-backup forecast, and the rule register\'s date-column read (BRS-9: which dates the SHEET holds, to compare with the Build Ledger -- a sheet-vs-ledger question by nature)',
 };
 
 // S4 (broad-scan 2026-08-27): detect a DQE reader by the OPEN CALL too, by
@@ -353,7 +353,9 @@ const EXCEPTION_DAYS_FN_ALLOWED = {
   'AgentHome.gs::ahFetchDalRows_': 'fetch helper -- getAgentHome / getAgentHistory apply the step on what it returns',
   'Alerts.gs::alertRowsForRange_': 'fetch helper -- the alert runners skip an exception day per department (exceptionDayFor_)',
   'CompanyOverview.gs::probeOverviewChartDates': 'editor-run probe: shows what the data holds',
+  'Data.gs::qsMappingLive_': 'QSV-1: reads queue NAMES only, to tell a quiet window from a mapping fault -- a name on an outage day is still a name; no figure comes from it',
   'Diagnostics.gs::probeBriefThresholds': 'editor-run probe: shows what the data holds',
+  'Digest.gs::digestDayLanded_': 'EGC-3: asks only whether the day has rows at all -- an outage day that landed has landed; no figure comes from it',
   'DqeSilenceWatch.gs::dqeSilenceReadDay_': 'a watchdog sees what happened',
   'NeonRead.gs::sheetFetchDqeRowsUncached_': 'the DAL primitive itself -- every caller applies the step',
   'NeonRead.gs::compareDqeSources_': 'the parity gate compares the two sources row for row',
@@ -1533,7 +1535,8 @@ test('json_agg(X) over a subquery aliased X never selects a COLUMN named X', fun
 // no manifest enables Drive. They are now allowed only where a project's
 // appsscript.json enables them. Driven against a throwaway repo copy so the
 // real projects are untouched.
-test('F38: lint-gas rejects an advanced service the project\'s manifest does not enable', { skip: !fs.existsSync(path.join(ROOT, 'node_modules', 'eslint')) || process.platform === 'win32' }, function () {
+test('F38: lint-gas rejects an advanced service the project\'s manifest does not enable', { skip: !process.env.LINT_GAS_TEST_REQUIRED
+  && (!fs.existsSync(path.join(ROOT, 'node_modules', 'eslint')) || process.platform === 'win32') }, function () {
   const os = require('os');
   const { spawnSync } = require('child_process');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lintgas-'));

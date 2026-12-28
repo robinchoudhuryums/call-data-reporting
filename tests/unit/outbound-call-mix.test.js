@@ -9,6 +9,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 
 const h = loadGas({ files: ['Config.gs', 'Util.gs', 'InboundReport.gs', 'CallerLookup.gs', 'AgentDay.gs', 'OutboundReport.gs'] });
 const J = (x) => JSON.parse(JSON.stringify(x));
@@ -72,7 +73,7 @@ function fakeConn(rows, dialIns) {
       conn.binds.push(b);
       return {
         setString: function (i, v) { b[i] = v; },
-        setQueryTimeout: function () {},
+        setQueryTimeout: queryTimeout(),
         executeQuery: function () {
           // Apps Script's JDBC counts EVERY '?' in the text as a slot, string
           // literals included -- the live "Invalid argument" (2026-10-21).
@@ -140,4 +141,16 @@ test('OXT-1: a consult / attempt / hand-over appended from another call is not "
   ]);
   assert.equal(h.ctx.obMixBucket_(row({ journey: appended }), ctx), 'external');
   assert.equal(h.ctx.agentDayInternalCallee_(appended, 'Ann', ROSTER), null, 'the Agent Day "To" label reads no colleague either');
+});
+
+// EGC-6 (cycle 262, scan F56): PARTITION BY puts every NULL callee_hash in one
+// group (rows captured while HMAC_SECRET was unset), so two unrelated calls
+// minutes apart read as a redial of the same number.
+test('EGC-6: a call with no stored hash gets no redial gap, in SQL and in the bucket', function () {
+  const conn = fakeConn([row({ callee_hash: null, prev_gap: null })], []);
+  h.ctx.getDashboardNeonConn_ = function () { return conn; };
+  h.call('probeOutboundCallMix');
+  const sql = conn.sql.filter(function (s) { return /prev_gap/.test(s); })[0];
+  assert.match(sql, /CASE WHEN callee_hash IS NOT NULL THEN extract\(epoch FROM \(.*\(PARTITION BY call_date, trim\(agent_name\), callee_hash ORDER BY call_start\)\)\)::int END AS prev_gap /);
+  assert.equal((sql.match(/PARTITION BY/g) || []).length, 1, 'the one window in the query');
 });

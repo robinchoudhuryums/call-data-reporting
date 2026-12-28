@@ -1,5 +1,6 @@
 'use strict';
 /** Phase-3 payload generator: Escalations (fake JDBC) + admin modal inits. */
+require('./clock.js');   // STH-7: pins today -- before loadGas
 const fs = require('fs');
 const path = require('path');
 const REPO = require('path').resolve(__dirname, '../..');
@@ -211,7 +212,13 @@ const CBW_IDS = { pending: '1783985481001', missed: '1783985481002', missedFirst
 })();
 dump('callback-worklist', () => h.call('getCallbackWorklist', { department: '' }));
 dump('callback-worklist-ids', () => CBW_IDS);
+// PNA-4: this generator's workbook has no Exception Days tab, so the day rule
+// is supplied for ONE date (the outbound case's) -- the REAL builder then
+// marks that case, and drive-admin checks the chip and the summary line.
+const realExcMark = h.ctx.exceptionDayMark_;
+h.ctx.exceptionDayMark_ = (iso) => (iso === ago(2) ? { date: iso, reason: '8x8 outage' } : null);
 dump('transfer-retries', () => h.call('getTransferRetries', { from: ago(30), to: ago(1) }));   // TR-1
+h.ctx.exceptionDayMark_ = realExcMark;
 dump('transfer-retries-init', () => h.call('getTransferRetriesInit'));
 dump('alerts-init', () => h.call('getAlertsInit'));
 dump('digests-init', () => h.call('getDigestsInit'));

@@ -36,10 +36,11 @@
  * dept dialed it (captioned in the UI). Anonymous abandons (no caller hash)
  * cannot be tracked and are counted separately, never as "not called back".
  *
- * AUTHORIZATION (the Inbound/Direct model): TEMPORARILY admin-only while the
- * numbers are vetted; the per-dept manager path is written and kept intact
- * (R-3 / Tier C shape mirrored from directCallResolveRequest_) so release is
- * a one-line gate removal + un-hiding the data-admin-only menu item.
+ * AUTHORIZATION (the Inbound/Direct model): RELEASED to managers 2026-12-02
+ * (6c, Operator State #63) through the per-dept manager path (R-3 / Tier C
+ * shape mirrored from directCallResolveRequest_), so what these endpoints
+ * return is MANAGER-VISIBLE for their own department. Only `callbackByDept`
+ * stays admin-only (GCA-5 strips it); an admin can pause the rest (#99).
  *
  * ONE Neon round trip (json_build_object, single getString -- the JDBC
  * discipline), egress-metered. Roster attribution happens dashboard-side
@@ -106,8 +107,9 @@ function obTodayIso_() {
   return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
 }
 // ── THE RELEASE SWITCH (6c / Operator State #63) ───────────────────────────
-// The outbound views are feature-complete; they are admin-only ONLY while the
-// callback linkage + roster attribution are being vetted against live data.
+// RELEASED 2026-12-02: managers have the outbound views for their own
+// department(s). What follows is the record of how, and the rule should the
+// switch ever be set back to true (which re-holds them to admins).
 // Since G3 (owner 2026-10-08) there is no Outbound MODAL: the report's content
 // lives on My Department (the Inbound | Outbound | Both switch, the Insights
 // Outbound and Callbacks folds) and the Overview tiles. Releasing it to
@@ -171,12 +173,11 @@ function outboundResolveRequest_(req) {
   // A-1 (broad-scan 2026-09-17): ALLOWLIST, never a `role === 'none'`
   // denylist -- the agent role (fail-closed shape, departments:[]) is
   // neither 'none' nor 'manager', so a denylist let it fall through to the
-  // admin-style dept branch below the moment the vetting gate is released.
+  // admin-style dept branch below now that the vetting gate is released.
   assertManagerOrAdmin_(user);
-  // TEMPORARY admin-only re-scope while the callback linkage + roster
-  // attribution are vetted. The per-dept manager path below is KEPT intact,
-  // so releasing is flipping OUTBOUND_VETTING_GATE_ (above) -- read its
-  // comment before you do: the menu item moves in the same commit.
+  // 6c: the release switch (OUTBOUND_VETTING_GATE_ above), RELEASED
+  // 2026-12-02. Set back to true, it re-holds every outbound read to admins;
+  // the per-dept manager path below is what managers now reach.
   if (OUTBOUND_VETTING_GATE_ && user.role !== 'admin') {
     throw new Error('The Outbound report is admin-only while it is being vetted.');
   }
@@ -200,7 +201,7 @@ function outboundResolveRequest_(req) {
   if (user.role === 'manager' && !user.allDepts) {
     // R-3: single-dept managers pinned; allDepts takes the admin-style
     // branch. Tier C: a multi-dept manager may pass any assigned dept;
-    // blank/ALL -> their first. Latent while the vetting gate stands.
+    // blank/ALL -> their first.
     var mine = (user.departments && user.departments.length) ? user.departments : (user.department ? [user.department] : []);
     if (dept && dept !== 'ALL') {
       if (mine.indexOf(dept) === -1) throw new Error('Not authorized for this department.');
@@ -290,7 +291,7 @@ function obCacheTtlFor_(throughIso) {
 /**
  * GCA-5: Callbacks by department is an ADMIN surface (the Overview's company
  * table). The company payload is one shared cache entry, and an
- * all-departments manager reaches the company view once the vetting gate is
+ * all-departments manager reaches the company view now the report is
  * released -- so it is removed on serve for everyone but an admin (the
  * personalizeOverview_ pattern), never left to the client to hide.
  */
@@ -370,7 +371,7 @@ function obEmailCaveats_(data) {
       + 'Map its queue names in Dept Config (admin).');
   }
   if (meta.fallbackSource === 'sheet') {
-    out.push('Neon was unreachable: these figures come from the Outbound Calls tab'
+    out.push(((typeof perCallFallbackWhy_ === 'function') ? perCallFallbackWhy_(meta) : 'Neon was unreachable') + ': these figures come from the Outbound Calls tab'
       + (meta.fallbackThrough ? ' (through ' + meta.fallbackThrough + ')' : '') + '.');
   }
   if (cb.dataLagging && cb.dataThrough) {
@@ -679,13 +680,14 @@ function computeOutboundReport_(scope) {
     const json = rs.next() ? rs.getString('j') : null;
     if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(json ? json.length : 0, 'outbound');
     rs.close(); stmt.close();
-    if (!json) return outboundSheetFallback_(scope);
+    if (!json) return outboundSheetFallback_(scope, (typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('outbound', null) : null);
 
     const obj = JSON.parse(json);
     return outboundShapeReport_(scope, obj, buildDeptsByAgent_(), cbDept, pw);
   } catch (e) {
     Logger.log('computeOutboundReport_ failed: ' + (e && e.message ? e.message : e));
-    return outboundSheetFallback_(scope);
+    // SIG-8: a connection that worked and a read that did not (a timeout, mostly).
+    return outboundSheetFallback_(scope, (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('outbound', e) : null);
   } finally {
     if (conn) { try { conn.close(); } catch (ce) { /* already closed */ } }
   }
@@ -870,8 +872,8 @@ var OB_CB_UNMAPPED_LABEL_ = 'Not mapped to a department';
 // them back, and counting it would make the company rate mostly a CSR rate.
 // A listed department's SUB-QUEUES are left out with it (owner: Spanish, CSR's
 // sub-queue, too). Their rows stay in the department table, flagged
-// `excludedFromTotal` -- the company view is admin-only, so they are only ever
-// shown to an admin. An episode is left out only when EVERY team that owns its
+// `excludedFromTotal` -- that table (callbackByDept) is stripped for every
+// non-admin (GCA-5), so they are only ever shown to an admin. An episode is left out only when EVERY team that owns its
 // queue is listed (a queue shared with another department stays in). A
 // department's own view is unchanged.
 var OB_CB_COMPANY_EXCLUDED_DEPTS_ = ['CSR'];
@@ -1762,7 +1764,8 @@ function obCallbackListDetail_(conn, keys) {
     + 'SELECT c.call_date::text AS call_date, c.call_id, '
     +   cstStart + ' AS cst_start, '
     +   'c.entry_queue, c.final_queue, c.abandon_stage, c.abandoned_on_hold, '
-    +   'c.wait_seconds, c.hold_seconds, c.dial_in_number, c.disposition '
+    +   'c.wait_seconds, c.hold_seconds, c.dial_in_number, c.disposition, '
+    +   'c.caller_hash '   // CNH-1: the dial-in guard's proof; obDetailRowsByKey_ never copies it out
     + 'FROM inbound_calls c WHERE (c.call_date, c.call_id) IN ('
     +   keys.map(function (k) { return "('" + k.iso + "'::date, " + inboundSqlLit_(k.id) + ')'; }).join(', ')
     + ')) t';
@@ -1794,7 +1797,8 @@ function obDetailRowsByKey_(arr) {
       abandonedOnHold: !!c.abandoned_on_hold,
       waitSeconds: c.wait_seconds == null ? null : Number(c.wait_seconds),
       holdSeconds: c.hold_seconds == null ? null : Number(c.hold_seconds),
-      dialIn: num ? ((digits && labels[digits]) || num) : null,
+      // CNH-1: shown only when proven not the caller's own number (Util.gs::dialInShown_).
+      dialIn: dialInShown_(num, c.caller_hash) ? ((digits && labels[digits]) || num) : null,
       disposition: c.disposition || null,   // CE-3: 'missed' rows read "not answered"
     };
   });
@@ -1814,7 +1818,7 @@ function obEpNewestFirst_(a, b) {
  * (oldest first), late: { calledBack, gotThrough } (missed only) }.
  * `calls` keeps the flat per-attempt rows, newest first, each with `dialIn`.
  * Capped at OUTBOUND_UNCALLED_MAX attempts, whole episodes newest first
- * (meta.truncated). Same admin-only vetting gate as the report.
+ * (meta.truncated). Same gate as the report (outboundResolveRequest_).
  */
 function getOutboundUncalled(req) {
   const scope = outboundResolveRequest_(req);
@@ -2268,6 +2272,7 @@ function obDirectDetailFromGrid_(ibGrid, keys) {
       abandoned_on_hold: String(r[7] == null ? '' : r[7]).trim().toUpperCase() === 'TRUE',
       wait_seconds: num(r[9]), hold_seconds: num(r[8]),
       dial_in_number: String(r[4] == null ? '' : r[4]).trim(), disposition: String(r[5] == null ? '' : r[5]).trim(),
+      caller_hash: String(r[3] == null ? '' : r[3]).trim(),   // CNH-1
     });
   }
   return obDetailRowsByKey_(raw);
@@ -2291,7 +2296,7 @@ function obDirectSource_(scope, extraDays) {
   const deptsByAgent = buildDeptsByAgent_();
   const names = scope.companyView ? null
     : obDirectScopeNames_(scope.scopeDepts && scope.scopeDepts.length ? scope.scopeDepts : [scope.dept], deptsByAgent);
-  let conn = null;
+  let conn = null, why = null;   // SIG-8: why Neon did not serve this (null = no connection)
   try {
     conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
     if (conn) {
@@ -2308,6 +2313,7 @@ function obDirectSource_(scope, extraDays) {
     }
   } catch (e) {
     Logger.log('obDirectSource_: Neon read failed, trying the export tabs: ' + (e && e.message ? e.message : e));
+    why = (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('direct-lines', e) : null;
   }
   if (conn) { try { conn.close(); } catch (ce) { /* already closed */ } }
   const readFrom = obEpReadSpan_(scope.from, scope.to, extraDays).abFrom;   // B1/PC-1: the lookback
@@ -2330,6 +2336,7 @@ function obDirectSource_(scope, extraDays) {
     detail: function (keys) { return obDirectDetailFromGrid_(ib.grid, keys); },
     fallbackSource: 'sheet',
     fallbackThrough: through,
+    fallbackReason: why,
     fallbackCoverageStart: coverage,
     close: function () {},
   };
@@ -2534,6 +2541,7 @@ function getOutboundDirectCallbacks(req) {
       // FO-2: the export tabs answered -- disclosed, and never cached (the
       // CE-1 fallback rule), so the next request tries Neon again.
       out.meta.fallbackSource = src.fallbackSource;
+      if (src.fallbackReason) out.meta.fallbackReason = src.fallbackReason;   // SIG-8
       out.meta.fallbackThrough = src.fallbackThrough || null;
       out.meta.fallbackCoverageStart = src.fallbackCoverageStart || null;
       logReportUsage_('outbound:direct', scope.dept || '(all)', scope.user, false);
@@ -2589,6 +2597,7 @@ function getOutboundDirectRepeats(req) {
     if (d.exceptionDays) out.meta.exceptionDays = d.exceptionDays;   // EXC-3 (absent when none)
     if (src.fallbackSource) {
       out.meta.fallbackSource = src.fallbackSource;
+      if (src.fallbackReason) out.meta.fallbackReason = src.fallbackReason;   // SIG-8
       out.meta.fallbackThrough = src.fallbackThrough || null;
       out.meta.fallbackCoverageStart = src.fallbackCoverageStart || null;
     }
@@ -2635,9 +2644,9 @@ function getOutboundDirectRepeats(req) {
 
 // ── Vetting instrument (the runInboundQcdParityCheck class) ────────────────
 //
-// The report is TEMPORARILY admin-only until its numbers are trusted; this
-// is the tool that makes "vet it" one execution-log read instead of an
-// open-ended chore. EDITOR-RUN, admin-gated, READ-ONLY (no writes, no
+// The tool the 2026-12-02 release was decided on, kept to re-check the
+// figures (Operator State #63, the Health page's Release readiness row): it
+// makes "vet it" one execution-log read instead of an open-ended chore. EDITOR-RUN, admin-gated, READ-ONLY (no writes, no
 // caches, no properties written). Two legs:
 //
 //   A. PARITY across two independent code paths: the outbound report's
@@ -2719,19 +2728,15 @@ function outboundVettingCheckRun_() {
     return logStatusReturn_({ result: 'FAILED (outbound served from the ' + ob.meta.fallbackSource
       + ' copy — Neon unreachable; vetting must compare the live Neon paths, re-run when it is back) ' + label });
   }
-  // GCA-1: like for like. The callback figures still count exception days
-  // (#81 phase 2 left them out of the per-call report TOTALS only), so the
-  // Inbound side is computed with them INCLUDED for this comparison -- the
-  // admin include switch, set for this execution and restored after.
-  let ib;
-  const hadInclude = (typeof exceptionIncludeOn_ === 'function') ? exceptionIncludeOn_() : false;
-  try {
-    if (typeof EXCEPTION_INCLUDE_MEMO_ !== 'undefined') EXCEPTION_INCLUDE_MEMO_ = true;
-    ib = computeInboundReport_({ from: from, to: to, dept: dept,
-      deptQueues: deptQueues, companyView: scope.companyView });
-  } finally {
-    if (typeof EXCEPTION_INCLUDE_MEMO_ !== 'undefined') EXCEPTION_INCLUDE_MEMO_ = hadInclude;
-  }
+  // SIG-3 (cycle 262, scan F48): like for like, both sides exactly as the
+  // reports serve them. GCA-1 computed the Inbound side with exception days
+  // (#81) INCLUDED, because the callback counts then still held them. EXC-3
+  // later took them out of the callback counts (obExcSql_), so the override
+  // compared a side without the day to one with it: any window holding an
+  // exception day with abandons read MISMATCH, "do NOT un-gate". Both sides now
+  // drop the same days (same scope: obExcDept_ here, scope.dept there).
+  const ib = computeInboundReport_({ from: from, to: to, dept: dept,
+    deptQueues: deptQueues, companyView: scope.companyView });
   if (!ib || ib.meta.available === false) {
     return logStatusReturn_({ result: 'FAILED (inbound compute unavailable — Neon unreachable?) ' + label });
   }
@@ -2746,7 +2751,7 @@ function outboundVettingCheckRun_() {
     ? ob.callback.abandonedTotalAll : ob.callback.abandonedTotal) || 0;
   const ibAbandoned = Number(ib.kpis.abandoned) || 0;
   Logger.log('parity: outbound abandons (every department, before the company-view exclusion)=%s vs inbound kpis.abandoned=%s, '
-    + 'exception days included on both sides (%s)', obAbandoned, ibAbandoned, label);
+    + 'exception days left out on both sides (%s)', obAbandoned, ibAbandoned, label);
   if (obAbandoned !== ibAbandoned) {
     return logStatusReturn_({
       result: 'MISMATCH parity: outbound=' + obAbandoned + ' vs inbound=' + ibAbandoned
@@ -5489,8 +5494,11 @@ function probeOutboundCallMix() {
         + 'AND agent_name IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT ' + OB_MIX_TOP_N_ + ')';
     var sql = 'WITH o AS (SELECT call_date, call_id, call_start, trim(agent_name) AS agent, callee_hash, connected, '
       + 'ring_seconds, talk_seconds, COALESCE(attempts, 1) AS attempts, journey, '
-      + 'extract(epoch FROM (' + tm('call_start') + ' - lag(' + tm('call_start') + ') OVER '
-      +   '(PARTITION BY call_date, trim(agent_name), callee_hash ORDER BY call_start)))::int AS prev_gap '
+      // EGC-6 (cycle 262, scan F56): no gap for a call with no stored hash.
+      // PARTITION BY puts every NULL in ONE group, so two unrelated numbers
+      // dialled minutes apart read as a redial of the same one.
+      + 'CASE WHEN callee_hash IS NOT NULL THEN extract(epoch FROM (' + tm('call_start') + ' - lag(' + tm('call_start') + ') OVER '
+      +   '(PARTITION BY call_date, trim(agent_name), callee_hash ORDER BY call_start)))::int END AS prev_gap '
       + 'FROM outbound_calls WHERE call_date BETWEEN ?::date AND ?::date AND ' + who + ' '
       + 'ORDER BY call_date, call_start LIMIT ' + (OB_MIX_ROW_CAP_ + 1) + ') '
       + "SELECT COALESCE(json_agg(json_build_object('call_date', o.call_date::text, 'call_id', o.call_id, "
@@ -5937,9 +5945,10 @@ function obBuildBlobFromGrids_(scope, obGrid, ibGrid, pw, deptQueues) {
 /**
  * Sheet-sourced twin of computeOutboundReport_. Returns a shaped payload with
  * meta.fallbackSource='sheet' (+ fallbackThrough), or an unavailable payload
- * when the export tabs aren't there. Never throws to the caller.
+ * when the export tabs aren't there. Never throws to the caller. `why` (SIG-8)
+ * is set only when Neon was reached and the read failed: 'timeout' | 'error'.
  */
-function outboundSheetFallback_(scope) {
+function outboundSheetFallback_(scope, why) {
   var out = emptyOutboundReport_(scope);
   try {
     var deptQueues = scope.companyView ? [] : inboundQueuesForDept_(scope.dept);
@@ -5963,6 +5972,7 @@ function outboundSheetFallback_(scope) {
     var shaped = outboundShapeReport_(scope, blob, buildDeptsByAgent_(), cbDept, pw);
     shaped.meta.fallbackSource = 'sheet';
     shaped.meta.fallbackThrough = through;
+    if (why) shaped.meta.fallbackReason = why;
     return shaped;
   } catch (e) {
     Logger.log('outboundSheetFallback_ failed (best-effort): ' + (e && e.message ? e.message : e));
@@ -6460,7 +6470,7 @@ function deptObExceptions_(scope, deptsByAgent) {
 function computeDeptOutbound_(scope) {
   var deptsByAgent = buildDeptsByAgent_();
   var exc = deptObExceptions_(scope, deptsByAgent);   // EXC-2 (#81)
-  var conn = null, shaped = null;
+  var conn = null, shaped = null, why = null;   // SIG-8
   try {
     conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
     if (conn) {
@@ -6483,6 +6493,7 @@ function computeDeptOutbound_(scope) {
   } catch (e) {
     Logger.log('computeDeptOutbound_ Neon read failed (falling back to the sheet): '
       + (e && e.message ? e.message : e));
+    why = (conn && typeof perCallReadFailed_ === 'function') ? perCallReadFailed_('dept-outbound', e) : null;
     shaped = null;
   } finally {
     if (conn) { try { conn.close(); } catch (ce) { /* closed */ } }
@@ -6497,6 +6508,7 @@ function computeDeptOutbound_(scope) {
           deptsByAgent, null);
         shaped.meta.fallbackSource = 'sheet';
         shaped.meta.fallbackThrough = ob.through || null;
+        if (why) shaped.meta.fallbackReason = why;
       }
     } catch (e2) {
       Logger.log('computeDeptOutbound_ sheet fallback failed: ' + (e2 && e2.message ? e2.message : e2));
@@ -6509,6 +6521,7 @@ function computeDeptOutbound_(scope) {
     excl[d] = (typeof teamAvgExcludeSet_ === 'function') ? teamAvgExcludeSet_(d) : {};
   });
   var projected = deptOutboundProject_(scope, shaped, excl);
+  if (shaped.meta.fallbackReason) projected.meta.fallbackReason = shaped.meta.fallbackReason;   // SIG-8
   // EXC-2: the days left out, named with the departments a scoped one left.
   if (exc.days.length) {
     projected.meta.exceptionDays = exc.days.map(function (d) {

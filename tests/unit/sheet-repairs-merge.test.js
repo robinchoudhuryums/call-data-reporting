@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('../harness/loadGas');
+const { queryTimeout } = require('../harness/fakeJdbc');
 const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 
 // T-1: the duplicate-row merge (mergeDqeDuplicateRows_, sheetRepairs.js) must
@@ -123,7 +124,7 @@ test('PIPE-9: an already-merged group queues the Neon clear and re-blanks the ro
   const fakeConn = {
     prepareStatement: function () {
       let cur = {};
-      return { setQueryTimeout: function () {}, setString: function (i, v) { cur[i] = v; },
+      return { setQueryTimeout: queryTimeout(), setString: function (i, v) { cur[i] = v; },
                addBatch: function () { batches.push(cur); cur = {}; },
                executeBatch: function () { return batches.map(function () { return 1; }); }, close: function () {} };
     },
@@ -239,7 +240,7 @@ test('CRT-2: a merge NULLs dqe_history\'s queue_split + after-hours pair for the
       sql.push(q);
       let cur = {};
       return {
-        setQueryTimeout: function () {},
+        setQueryTimeout: queryTimeout(),
         setString: function (i, v) { cur[i] = v; },
         addBatch: function () { batches.push(cur); cur = {}; },
         executeBatch: function () { return batches.map(function () { return 1; }); },
