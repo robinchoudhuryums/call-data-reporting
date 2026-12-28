@@ -5593,15 +5593,34 @@ When something looks wrong, before assuming a code bug, check:
       reports names and extensions that differ from the roster, one day's call
       shapes, how many queue calls ended with no user on any leg, and whether
       RingCentral's totals are readable. It writes nothing and signs out.
-    **Set-up for the API check, once:** (1) in RingCentral's Developer Console,
-    Apps -> Create App -> REST API App, private to your company, JWT sign-in,
-    with ONLY these permissions: Read Call Log, Read Accounts, Analytics. (2)
-    Under your name -> Credentials -> Create JWT, for Production, limited to that
-    app's client id. (3) In the cdr-import project's Script Properties set
-    `RC_CLIENT_ID`, `RC_CLIENT_SECRET`, `RC_JWT`. Never paste them anywhere else:
-    the JWT signs in as you. To cut access off, delete the JWT in the console.
-    Console labels were taken from search results, not checked on screen.
-    **Reading a failure:** SIGN-IN FAILED usually means a sandbox app or JWT
-    used against production, or values from two different apps; "not readable --
-    HTTP 403" names the permission the app lacks.
+    **Set-up for the API check, once** (labels re-checked 2026-12-28 against
+    RingCentral's guides through search; the live console was not seen):
+    1. Sign in at developers.ringcentral.com with your own RingCentral admin
+       login. If the console refuses you, your role lacks "Developer Portal
+       Access": turn it on for the role in the Admin Portal.
+    2. Console / Apps -> Create App -> REST API App. Auth: "JWT auth flow".
+       Security: "This app is private and will only be callable using
+       credentials from the same RingCentral account".
+    3. App permissions: Read Accounts, Read Call Log, Analytics, and nothing
+       else. Pick all three now: forum answers say a production app's
+       permissions could not be added to later. If Analytics is refused or asks
+       for a reason, go on without it: only the totals check (R4) uses it.
+    4. Copy the PRODUCTION Client ID and Client Secret. The probe talks to
+       platform.ringcentral.com only; sandbox values fail to sign in. If the app
+       shows sandbox values only, it has to be moved ("graduated") to production
+       first, which issues a NEW id and secret.
+    5. Your name (top right) -> Credentials -> Create JWT: Production, "Only
+       specific apps of my choice", add the Client ID from step 4. Copy the JWT
+       at once; it may not be shown again.
+    6. CDR Import workbook -> Extensions -> Apps Script -> Project Settings ->
+       Script Properties: `RC_CLIENT_ID`, `RC_CLIENT_SECRET`, `RC_JWT`. Paste
+       them nowhere else: the JWT signs in as you.
+    7. Reload the workbook, then CDR Tools -> RingCentral -> Check API access.
+    The app permission alone is not enough: the user behind the JWT also needs
+    the matching role permissions (company call log, read extensions), which
+    Super Admin should have. To cut access off, delete the JWT in the console.
+    **Reading a failure:** SIGN-IN FAILED: sandbox values, values from two
+    different apps, or a JWT not allowed for this app. "not readable -- HTTP 403
+    CMN-401": the app lacks the permission it names. A 403 on the call log with
+    the app permission present: the user's role.
     Pinned by `tests/unit/ringcentral-export.test.js`; Regression Scenario S81.
