@@ -102,6 +102,18 @@ for how RingCentral records a call, not for our volumes.
   hang-up in the queue before any ring, a blind and a warm transfer, hold.
 - Analytics' 24 queues include the sister company's; R4 must compare ours only.
 
+## Owner's answers (2026-12-28)
+
+- 8x8 still carries all real calls. RingCentral profiles exist for employees and
+  are not in use yet; the few answered calls are the people doing the migration.
+  So volumes, fax share and forwarding seen so far say nothing about go-live.
+- `UDC*` = sister company. The IVR Intro queues, IVR Introduction and Hawaii IVR
+  Introduction are OURS (not recognized by the project yet: they are menus built
+  as queues, so R2 treats them as a routing step, not a department queue).
+- The API check now counts users by status, checks NotActivated names, leaves out
+  `UDC*` calls and sums up fax calls; `findRingCentralTestCalls` says which staged
+  calls already exist and when. (Closes the per-status GAP noted above.)
+
 ## Blocked on the owner (R2 cannot start without the first two)
 
 - The staged calls (migration plan section 6; calls 1, 2, 3, 4 and 9 matter

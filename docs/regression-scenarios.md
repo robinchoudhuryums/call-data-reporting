@@ -917,4 +917,5 @@ S81 | RingCentral exports are described and kept without entering the dashboard 
     - Keep this export (raw)…: the dialog lists each finished day with its call count and first / last time, and says today is left out if the export holds today. Cancel: no tab appears. Run again, OK: one `RC_Calls_<date>` tab per day, times and durations shown exactly as in the export.
     - Run it a third time: each day reads "already exists with data" and is unchanged.
     - Check API access (read-only)… for the same day (needs Operator State #108's set-up): the VERDICT line, and a call count close to the export's for that day.
+    - Find test calls by date (read-only)…, blank for 30 days: each staged call reads FOUND with dates or MISSING, and no phone number or caller's name appears.
   Expected: no new row on the Pipeline Health sheet, no `Call_Legs_` tab created, and the dashboard's "Data through" date does not move.

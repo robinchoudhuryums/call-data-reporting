@@ -5592,7 +5592,15 @@ When something looks wrong, before assuming a code bug, check:
     - **"Check API access (read-only)…"** (`probeRingCentralApi`): signs in, then
       reports names and extensions that differ from the roster, one day's call
       shapes, how many queue calls ended with no user on any leg, and whether
-      RingCentral's totals are readable. It writes nothing and signs out.
+      RingCentral's totals are readable. It writes nothing and signs out. Users
+      are counted by status, and a NotActivated user's name is checked against the
+      roster before go-live. Sister-company calls (an extension RingCentral names
+      `UDC…`) are left out and counted; fax-error calls are summed up as how many
+      callers and how many numbers, never which.
+    - **"Find test calls by date (read-only)…"** (`findRingCentralTestCalls`):
+      reads the last N days (default 30, at most 60) and says, for each staged
+      call the converter needs, FOUND with its dates or MISSING. Make only the
+      MISSING ones. Hold hang-ups cannot be checked: the call log has no hold time.
     **Set-up for the API check, once** (labels re-checked 2026-12-28 against
     RingCentral's guides through search; the live console was not seen):
     1. Sign in at developers.ringcentral.com with your own RingCentral admin
