@@ -779,9 +779,9 @@ When something looks wrong, before assuming a code bug, check:
     (`direct_call_history`), never the per-call list (`direct_calls`, #90)**,
     which comes back only from the date's Call_Legs tab: CDR Tools -> Make a
     date whole (#56), `rebuildDirectCallHeldDates()`, or the retention prune,
-    which rebuilds it before the tab goes (PCC-1, #43). Recommended only after the busy
-    carve-out numbers are spot-checked (the report stays admin-only while
-    vetted, and this writes Direct history across all backfilled dates).
+    which rebuilds it before the tab goes (PCC-1, #43). It writes Direct history across
+    all backfilled dates, and managers read those figures since 2026-12-14
+    (#98), so check a few dates against the raw data afterwards.
 27. Company holidays -- the `Company Holidays` SHEET (dashboard-managed,
     created by `setup()`; H1) is the global "the company is closed" list, and
     the `COMPANY_HOLIDAYS` Script Property is now only its FALLBACK. One range
@@ -1331,8 +1331,8 @@ When something looks wrong, before assuming a code bug, check:
     not deployed -- is a clean skip, not a probe error; days past the
     ~14-day Call_Legs retention are unrecoverable FROM THE SHEETS, IMP-11 --
     recoverable in practice by re-importing those dates' source CSVs with
-    `importBulkCSVsFromDrive` (cdr-import; EDITOR-run -- its CDR Tools menu
-    item is commented out pending Drive permissions) to recreate the
+    `importBulkCSVsFromDrive` (cdr-import; its status is stated at the end of
+    this item) to recreate the
     `Call_Legs_*` sheets, then re-running the backfill; do it in small batches, since
     restoring a wide window at once strains the workbook's cell ceiling. The
     true horizon is the CSV ARCHIVE's retention -- with no archive, the
@@ -1364,6 +1364,17 @@ When something looks wrong, before assuming a code bug, check:
     names each store's backfill. It reads on every Health load (four small
     count queries on the shared connection); this check stays the deep,
     per-date sheet-vs-Neon reconciliation.
+    **The Drive CSV importer's status (`importBulkCSVsFromDrive`, cdr-import;
+    the one place that states it).** The code is finished and unit-tested, and
+    the project's manifest already asks for the scope it needs
+    (`drive.readonly`, #9). It has NO menu item on purpose: run it from the
+    script editor with the CDR Import spreadsheet open (it asks for a Drive
+    folder id there; files need `YYYY-MM-DD` in the name). Not proven live
+    here: no run is on record, and the Workspace policy that blocks the full
+    `drive` scope (#28) may or may not block `drive.readonly` -- a blocked run
+    says "Could not access folder" and writes nothing. For dates that arrive
+    as one multi-day 8x8 export, the split tool in CDR Tools -> Bulk Export
+    (#56) is the usual route and needs no Drive access.
 36. `EMAIL_ALIASES` Script Property (dashboard; optional, Tier C) -- maps
     sign-in alias addresses to a canonical identity so several Workspace
     addresses that route to one person resolve to the SAME role + departments.
@@ -2527,9 +2538,10 @@ When something looks wrong, before assuming a code bug, check:
     done (a queued or FAILED date keeps its tab; "Drop failed Neon-copy dates"
     releases a date that keeps failing).
     If you skip it, the nightly prune applies the same rule once the 30-day
-    hold ends (FO-261-14) and NEVER runs its per-call catch-up for a split tab
-    (option a: no old-date per-call data written to Neon); a split tab not yet
-    rebuilt is kept and named on the prune's Pipeline Health row. One week at a time
+    hold ends (FO-261-14) and NEVER runs its own per-call catch-up for a split
+    tab (the bulk run's Neon copy is what writes a split date's per-call
+    records, BM-1 above; whether it should is an open owner decision,
+    FO-262-58); a split tab not yet rebuilt is kept and named on the prune's Pipeline Health row. One week at a time
     keeps the CDR Import workbook's cell space (#62) in bounds; at most 31 days
     per split. **Optional -- see what changed before Neon is overwritten
     (FO-261-15), with `BULK_HOLD_NEON=true` set before the run:** set the
@@ -2943,8 +2955,8 @@ When something looks wrong, before assuming a code bug, check:
     exception days included), 8 called-back + 8 not-called-back samples
     re-verified. The release commit set `OUTBOUND_VETTING_GATE_` to `false` and
     dropped `data-admin-only` + `display:none` from `#dept-dir-switch`,
-    `#ins-ob-fold` and `#ins-cb-fold` together (the Direct button and
-    `#ov-cbdept-fold` stay admin-only). Owner option (a): the callback worklist
+    `#ins-ob-fold` and `#ins-cb-fold` together (`#ov-cbdept-fold` stays
+    admin-only; the Direct button was held back then and released 2026-12-14, #98). Owner option (a): the callback worklist
     (#95) did NOT ride along -- its manager entry point is a later commit.
     **Still owed after the deploy: step 5, walk S46's post-release half.** The
     steps below are kept as the record of how it was released.
@@ -4204,7 +4216,7 @@ When something looks wrong, before assuming a code bug, check:
     reads the switch). Cached reports re-key on deploy (`inbound:v19`,
     `inboundHeatmap:v5`, `outboundReport:v12`, `outboundDirect:v6`). **Still
     not covered:** the callbacks alert reason's own miss list (#78 -- it
-    already skips the day as a workday), the admin-only Outbound report's
+    already skips the day as a workday), the Outbound report's
     activity table, team-tools' reads of the workbook (#68 -- it would read the
     `Exception Days` tab with the same rules), and anomaly-suggested days. A failed sheet read serves the last-good copy in
     `EXCEPTION_DAYS_SHEET_COPY` (engine state, never set by hand). Pinned by
@@ -4687,8 +4699,9 @@ When something looks wrong, before assuming a code bug, check:
     (`rebuildDirectCallHeldDates("2026-10-28")`). Older dates show only the
     outside callers who rang the person's line (from `inbound_calls`), with a
     note, until their source is re-imported (#56). The dashboard serves it
-    from `getAgentDay` to ADMINS only, the Direct Calls report's vetting gate;
-    the hash is never selected. Since P10 Transfer retries reads it as well
+    from `getAgentDay` to admins and, since the 2026-12-14 release (#98), to a
+    manager for their own department's agents (not while direct reporting is
+    paused, #99); the hash is never selected and an outside party is a label. Since P10 Transfer retries reads it as well
     (the inbound internal rows of the people tried first, to say whether each
     was free or on a call, #89). Joins the Neon backup (#28, monthly files),
     the restore list and the retention prune (#57, the per-call horizon).
@@ -4729,7 +4742,8 @@ When something looks wrong, before assuming a code bug, check:
     by "their direct line" vs "a main line".
 
 92. **Outside direct calls split by how the caller arrived -- their direct line
-    or a main line (DID-1..3, owner 2026-11-06; admin-only).** cdr-import now
+    or a main line (DID-1..3, owner 2026-11-06; admins, and managers for their
+    own department since #98).** cdr-import now
     stores, on each outside inbound row of Neon `direct_calls`, `via`
     (straight / menu / colleague -- #91's rule) and `dial_in` (the COMPANY
     number dialed, never the caller's; two idempotent ADD COLUMNs). The Direct

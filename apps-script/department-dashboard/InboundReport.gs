@@ -953,7 +953,8 @@ function outboundCallJourneySheetFallback_(callId, date, dept, user) {
     // This arm used to treat an all-departments manager as admin AND skipped
     // the check whenever dept was blank -- the company view -- so during a Neon
     // outage that manager could open ANY outbound call by id, data that is
-    // otherwise admin-only while the Outbound report is vetted. A blank dept
+    // outside what a manager may read (a manager reads their own department's
+    // outbound only, #63). A blank dept
     // now mirrors the Neon path's empty predicate: entitled iff ANY internal
     // record links the call.
     var isAdmin = !!(user && user.role === 'admin');

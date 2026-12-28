@@ -1091,10 +1091,9 @@
   }
 
   // Batch E2: the tile's OUTBOUND line for the selected card period. The
-  // server ships `dept.outbound` to admins only while the Outbound report is
-  // admin-only (6c) and only when its Neon read succeeded, so "render when
-  // present" is the whole gate -- a manager or a View-as preview never gets
-  // the field. Violet (--dir-out), the outbound hue everywhere else.
+  // server strips `dept.outbound` for a non-admin while the release switch
+  // holds (released 2026-12-02, #63) or reporting is paused, and ships it only
+  // when its Neon read succeeded, so "render when present" is the whole gate. Violet (--dir-out), the outbound hue everywhere else.
   // OVD-1 (owner 2026-11-02): under the outbound row (Placed, Conn % and their
   // chips) sits the DIRECT-LINE row -- answer rate, chip, counts in words.
   // OVD-2 (owner 2026-11-02): the tile draws NO split bar -- the numbers carry

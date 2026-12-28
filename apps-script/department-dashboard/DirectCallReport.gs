@@ -12,15 +12,15 @@
  *   getDirectCallReport({ from, to, department? })
  *     -> { meta, kpis, agents }
  *
- * AUTHORIZATION (Inbound-report model -- per-dept gate, opened from admin-only):
- *   - TEMPORARILY admin-only while the numbers are vetted (Phase 2 ships
- *     before much history has accrued; the busy carve-out wants a few weeks
- *     of live spot-checking against Raw Data). The per-dept MANAGER path is
- *     written and kept intact so restoring manager access is a one-line gate
- *     removal + un-hiding the `data-admin-only` tab.
+ * AUTHORIZATION (Inbound-report model -- a per-dept gate):
+ *   - RELEASED to managers 2026-12-14 (DRL-1, Operator State #98): what this
+ *     returns is MANAGER-VISIBLE for their own department, so a field too
+ *     sensitive for a manager must not be added here ungated.
+ *     DIRECT_VETTING_GATE_ = true would re-hold it to admins; an admin can
+ *     pause it for managers (#99).
  *   - Admins: department optional. Empty/absent = the company-wide view.
  *     A dept name = that dept's slice.
- *   - Managers (once released): pinned to their own department.
+ *   - Managers: pinned to their own department(s).
  *
  * DEPT ATTRIBUTION is trivial here (unlike Inbound's queue-name bridge):
  * direct_call_history carries the agent's own `department` column (resolved
@@ -63,7 +63,7 @@ function directCallResolveRequest_(req) {
   // A-1 (broad-scan 2026-09-17): ALLOWLIST, never a `role === 'none'`
   // denylist -- the agent role (fail-closed shape, departments:[]) is
   // neither 'none' nor 'manager', so a denylist let it fall through to the
-  // admin-style dept branch below the moment the vetting gate is released.
+  // admin-style dept branch below now that the vetting gate is released.
   assertManagerOrAdmin_(user);
   // DRL-1: the release switch (DIRECT_VETTING_GATE_, Operator State #98),
   // RELEASED 2026-12-14 on a clean ok parity. Set back to true, it re-holds
@@ -93,14 +93,13 @@ function directCallResolveRequest_(req) {
   // (the two resolvers promise mirror-image semantics). The old ordering
   // cleared 'ALL' before the manager check, so a manager sending
   // department:'ALL' was silently pinned to their own dept here while the
-  // same request THREW on the Inbound resolver -- divergent behavior the
-  // day the vetting gates are removed.
+  // same request THREW on the Inbound resolver -- divergent behavior on
+  // a released report.
   if (user.role === 'manager' && !user.allDepts) {
     // R-3: single-dept managers pinned; the allDepts manager takes the
     // admin-style branch (data breadth) -- mirrors inboundResolveRequest_.
     // Tier C: a multi-dept manager may pass ANY of their assigned depts; a
-    // blank/ALL request defaults to their first. (Latent -- this report is
-    // admin-only while vetted -- but kept consistent per the R-3 discipline.)
+    // blank/ALL request defaults to their first.
     var mine = (user.departments && user.departments.length) ? user.departments : (user.department ? [user.department] : []);
     if (dept && dept !== 'ALL') {
       if (mine.indexOf(dept) === -1) throw new Error('Not authorized for this department.');
@@ -533,7 +532,7 @@ function directCallShapePayload_(scope, obj) {
 // when the call's legs were not found or none carried col Q, and a NULL is
 // unknown (INV-63), never "their direct line". Both columns are cdr-import's,
 // so they are read through to_jsonb (missing column = NULL = unsplit).
-// Admin-only, like the report.
+// Managers see it for their own department, like the report (#98).
 var DIRECT_VIA_MAIN_LOOKBACK_DAYS = 120;
 var DIRECT_VIA_CLASSES_ = ['line', 'main', 'colleague', 'unsplit'];
 

@@ -114,7 +114,7 @@ function onOpen() {
     .addSubMenu(reportsSubMenu)
 
     // .addSeparator()
-    // .addItem("Import Bulk CSVs from Drive", "importBulkCSVsFromDrive") // pending Drive permissions
+    // .addItem("Import Bulk CSVs from Drive", "importBulkCSVsFromDrive") // off on purpose: editor-run, status in Operator State #35
 
     .addToUi();
 }

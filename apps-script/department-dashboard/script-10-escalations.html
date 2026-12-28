@@ -1530,7 +1530,7 @@
       { sel: '#ov-period-bar',    title: 'Change the window',  body: 'One Window selector flips the department cards AND the agent table between Yesterday, Last 30 days, and Year-to-date. The trend chart keeps its own Chart: range control beside it.' },
       { sel: '#my-dept-btn',      title: 'My Department',           body: 'Your team’s per-agent table — sortable by any column, worst answer rate first by default. A summary strip up top (% Answered, Queue calls with its answered/abandoned split, Abandoned % for the range) and the full Missed Calls report with per-agent timelines below the table. Scroll to the bottom for the Insights section — a department rollup, Queue health, Trends, and per-agent comparisons for the same department and dates, generated automatically with the page.' },
       { sel: '#escalations-btn',  title: 'Escalations',             body: 'View and resolve escalation calls for your department — start one, mark it resolved with a note on how it was handled, and see the full activity trail.' },
-      { sel: '#reports-menu-btn', title: 'Deeper reports',          body: 'Individual (the per-agent deep dive) lives here, alongside the admin-vetted Inbound and Direct reports. Missed-call detail is on the My Department page.' },
+      { sel: '#reports-menu-btn', title: 'Deeper reports',          body: 'Individual (the per-agent deep dive) lives here; admins also find Inbound and Direct. Your team’s inbound, outbound and direct calls, and missed-call detail, are on the My Department page.' },
       { sel: '#help-fab',         title: 'Help is always here',     body: 'Stuck? This button opens Help from anywhere. Inside you’ll find plain-English quick-start questions that jump you straight into the right report, plus a button to replay this tour any time.' },
     ];
   }
@@ -3422,7 +3422,8 @@
 
   // AC-6 (owner 2026-11-04): the agent's DIRECT calls -- to or from their own
   // line, the queues left out: who they tried to reach and who tried them.
-  // Admin-only (the server sends no list otherwise). Before the direct-call
+  // Managers get it for their own department's agents since 2026-12-14 (#98);
+  // the server sends no list while it is held or paused. Before the direct-call
   // capture began (meta.directCaptureStart) only outside callers who rang
   // their line are known, and the note says so.
   var AD_DIRECT_OUTCOME_ = {
@@ -3445,7 +3446,7 @@
   }
   var AD_DSUM_TOP_ = 5;
   // ADT-2: the Direct tab's summary, above its list -- every figure counts the
-  // rows the list shows (agentDayDirectSummary_). Admin-only with the list.
+  // rows the list shows (agentDayDirectSummary_). Gated with the list.
   function apDirectSummaryHtml_(s, showAll, listRows) {
     if (!s) return '';
     const i = s.in || {}, o = s.out || {};

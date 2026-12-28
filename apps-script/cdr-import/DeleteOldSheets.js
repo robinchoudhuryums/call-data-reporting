@@ -322,11 +322,13 @@ function deleteOldCDRSheets() {
     }
   };
   // FO-261-14 (owner 2026-12-02, SPL-1's option a): a tab the multi-day split
-  // wrote is for a past date whose per-call data the owner chose NOT to
-  // backfill. Once its hold ends it is judged by the split's own rule -- gone
-  // when the build ledger shows a DQE rebuild after the split, kept (with no
-  // catch-up) until then -- and never by the F9 / OFB-4 checks below, whose
-  // catch-up would write that date's per-call capture to Neon.
+  // wrote is for a past date, and the PRUNE never backfills its per-call data.
+  // Once its hold ends it is judged by the split's own rule -- gone when the
+  // build ledger shows a DQE rebuild after the split, kept (with no catch-up)
+  // until then -- and never by the F9 / OFB-4 checks below, whose catch-up
+  // would write that date's per-call capture from here. The bulk run's own
+  // Neon copy DOES write it since BM-1 (2026-12-08); whether split dates should
+  // be left out of that copy is an open owner decision (FO-262-58).
   var splitRec = (typeof splitCreatedRead_ === 'function') ? splitCreatedRead_() : {};
   var splitRemoved = [], splitWaiting = [], splitLedger;   // splitLedger: undefined = not read yet
   // BRS-2: a split tab still queued for the bulk run's Neon copy is kept, as

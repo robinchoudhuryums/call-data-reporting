@@ -96,7 +96,8 @@
 // the LATEST QCD date (the D-8 rule), not through today.
 // v27 (Batch E2): each dept tile may carry an `outbound` block (placed /
 // connected per card period, from Neon outbound_calls) + the top-level
-// `outboundCoverageStart`; admin-only while OUTBOUND_VETTING_GATE_ stands.
+// `outboundCoverageStart`; stripped for non-admins while OUTBOUND_VETTING_GATE_
+// stands (released 2026-12-02, so managers get it) or reporting is paused.
 // v28 (Batch F1): each tile outbound period gains `prior` (the INV-28
 // preceding window's placed / connected / pct, null when that window starts
 // before outbound capture) + the top-level `outboundPriorWindows`.
@@ -1088,8 +1089,8 @@ function ovFormatDept_(d, c) {
 // TEAM_AVG_EXCLUDES does not apply (INV-26 scopes it to per-agent averages).
 // "Connected" is the outbound_calls.connected column -- the definition the
 // Outbound report and the Team Outbound panel read (OB_CONNECTED_DEF_).
-// Admin-only while OUTBOUND_VETTING_GATE_ stands: personalizeOverview_ strips
-// it for everyone else. No sheet fallback on purpose: the Outbound Calls tab
+// Released to managers 2026-12-02; personalizeOverview_ strips it for a
+// non-admin only while OUTBOUND_VETTING_GATE_ holds or reporting is paused. No sheet fallback on purpose: the Outbound Calls tab
 // tail for a YTD window is far heavier than the line is worth, and the
 // tiles stay honest by simply omitting it.
 var OV_OUTBOUND_PERIODS_ = ['yesterday', 'last30', 'last60', 'last90', 'ytd'];
@@ -1276,8 +1277,9 @@ function ovReadOutboundByDept_(allDepts, deptsForAgent, w, latestDate, shared) {
 // report's rule (directCallAnswerRate_). From Neon direct_call_history, which
 // carries the agent's roster department per row, so a dept is a GROUP BY
 // department (no roster map). The SAME five card periods and INV-28 prior
-// windows as the outbound line. Admin-only like the Direct Calls report:
-// personalizeOverview_ strips it for everyone else. No sheet fallback (the
+// windows as the outbound line. Admin-only with no release switch
+// (unlike the Direct Calls report, #98): personalizeOverview_ strips it for
+// everyone else. No sheet fallback (the
 // outbound line's rule): without Neon the tiles simply show no direct line.
 
 /** PURE. The zero block a dept with no direct-line calls carries. */
@@ -2093,8 +2095,8 @@ function personalizeOverview_(blob, user) {
     delete out.pipelineFreshness;
     delete out.orphanNag;
     delete out.unmappedQcd;
-    // Batch E2: the tiles' outbound line is admin-only while the Outbound
-    // report is (6c). FAIL CLOSED: OutboundReport.gs absent = still gated.
+    // Batch E2: the tiles' outbound line follows the Outbound report's release
+    // switch (6c, RELEASED 2026-12-02: managers keep it). FAIL CLOSED: OutboundReport.gs absent = still gated.
     // RP-1 (#99): and while the admin has outbound reporting paused -- the
     // tile then shows its "under construction" row (script-3-overview).
     if (typeof OUTBOUND_VETTING_GATE_ === 'undefined' || OUTBOUND_VETTING_GATE_
@@ -2103,8 +2105,9 @@ function personalizeOverview_(blob, user) {
       if (Array.isArray(out.depts)) out.depts.forEach(function (d) { if (d) delete d.outbound; });
       delete out.outboundPriorWindows;   // Batch F1
     }
-    // OVD-1: the direct-line answer rate is admin-only like the Direct Calls
-    // report (vetting). FAIL CLOSED: no release switch, every non-admin loses it.
+    // OVD-1: the tiles' direct-line answer rate is admin-only and has NO release
+    // switch -- unlike the Direct Calls report itself, released 2026-12-14
+    // (Operator State #98). Every non-admin loses it.
     delete out.directCoverageStart;
     delete out.directThrough;
     delete out.directPriorWindows;

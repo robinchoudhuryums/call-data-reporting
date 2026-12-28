@@ -274,7 +274,11 @@ test('5 / DV-1: together is the default; the four views are kept as saved; anyth
   assert.match(extractFn(S5, 'obWire_'), /closest\('\[data-dir-pick\]'\)/, 'the control is the segmented picker');
   const sw = HTML.match(/<div id="dept-dir-switch"[^>]*>[\s\S]*?<\/div>/);
   assert.ok(sw, '#dept-dir-switch is missing');
-  assert.match(sw[0], /data-admin-only/, 'still the admin-only permission container (obAllowed_)');
+  // RDX-1: read the markup with its comments removed. This pin used to ask for
+  // data-admin-only and passed after the release only because a stale COMMENT
+  // inside the switch still said it. Released 2026-12-02 / 2026-12-14 (#63, #98).
+  const swTags = sw[0].replace(/<!--[\s\S]*?-->/g, '');
+  assert.ok(!/data-admin-only/.test(swTags), 'released: neither the switch nor its Direct button is admin-only');
   const picks = (sw[0].match(/data-dir-pick="(\w+)"/g) || []).map(function (x) { return x.replace(/.*="(\w+)"/, '$1'); });
   assert.deepEqual(picks, ['in', 'out', 'both', 'direct'], 'Inbound, Outbound, Inbound + outbound, Direct -- in that order');
   assert.match(sw[0], /data-dir-pick="both" aria-pressed="true"/, 'together is pressed before the client runs');

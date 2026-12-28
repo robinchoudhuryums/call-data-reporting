@@ -1220,7 +1220,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   (default landing), `allDepts`
   stays FALSE (they see only their assigned depts, not every dept). The
   security gates accept a list: `assertDeptAccess_` + `escAssertRowAccess_`
-  + the (latent, admin-only) `inbound`/`direct`/`getCallJourney` pins check
+  + the `outbound`/`direct`/`getCallJourney` pins (and Inbound's, latent) check
   `dept ∈ user.departments`; a single-dept manager's `departments` is a
   one-element list, so those are byte-equivalent to the old `!== department`
   check (least privilege preserved). `getEscalations` scopes a multi-dept
@@ -2051,9 +2051,9 @@ items for anything it flags or doesn't cover.)
 87. `diagnoseOutsideNumberLegs` (NX-0, cdr-import, read-only) + NX-2: a CallRecording leg marked Incoming is not a caller, so short outbound calls stop reading as inbound (not retroactive)
 88. Escalation comments missing from their thread (ESC-C2): `previewEscalationCommentGaps` then `backfillEscalationCommentGaps` (dashboard, admin, once after deploy)
 89. Transfer retries -- `diagnoseTransferRetries` (TR-0, cdr-import, read-only) and Admin ▾ → Transfer retries (TR-1, parity-pinned): an agent tried one person in another department, then another; P3's redirected list; P10's free / on-a-call column
-90. The per-call direct list (AC-6): Neon `direct_calls` behind the agent panel's admin-only Direct tab; run `rebuildDirectCallHeldDates()` (cdr-import) after a push that changes direct credit (#83)
+90. The per-call direct list (AC-6): Neon `direct_calls` behind the agent panel's Direct tab (managers too, #98); run `rebuildDirectCallHeldDates()` (cdr-import) after a push that changes direct credit (#83)
 91. `diagnoseDirectDialIn` (DID-0, cdr-import, read-only): did an outside caller dial the agent's OWN number, or a main line routed through a phone menu (or a colleague)? Per number and per agent
-92. Outside direct calls split by how they arrived (DID-1..3, admin-only): cdr-import stores `via` + `dial_in` on `direct_calls`; run `rebuildDirectCallHeldDates()`; keep `DIAL_IN_LABELS` listing every main line
+92. Outside direct calls split by how they arrived (DID-1..3): cdr-import stores `via` + `dial_in` on `direct_calls`; run `rebuildDirectCallHeldDates()`; keep `DIAL_IN_LABELS` listing every main line
 93. The `Other` roster column (P5): a home for people in no call-handling team (`CUSTODIAL_DEPTS`); header exactly `Other`, one blank column kept before the insurance block; off the Overview, coaching and cache warming
 94. Partial days -- the `Partial Days` sheet (Admin ▾ → Partial days): a marked day counts as its share in the DIVISOR of per-day figures only (`creditedDays_`); counts and rates never change; the editor suggests likely days (P9); team-tools' matching change is PLANNED, not built
 95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's number can be shown, one call per click, logged first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release

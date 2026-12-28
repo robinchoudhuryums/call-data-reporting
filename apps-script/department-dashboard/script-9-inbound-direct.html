@@ -1370,7 +1370,8 @@
   }
 
   // ===================================================================
-  // Direct Call Report (admin-only while vetted) -- Neon-backed
+  // Direct Call Report (the modal is admin-only; managers read the same
+  // figures on My Department, Operator State #98) -- Neon-backed
   // direct_call_history: per-agent inbound answer rate (a miss while the
   // agent was on another call is EXCLUDED), inbound ATT, outbound activity.
   // ===================================================================
@@ -1628,8 +1629,8 @@
   // DID-2 (owner 2026-11-06): how the OUTSIDE callers reached the person --
   // dialing their direct line, or a main line (typing the extension at the
   // menu, or routed there by the line). Each with its answer rate (missed
-  // while on another call left out, like every rate here). Admin-only, as the
-  // whole report is; nothing when the split is unavailable or empty.
+  // while on another call left out, like every rate here). Shown wherever the
+  // report's figures are (managers too, #98); nothing when the split is unavailable or empty.
   function directViaCounts_(via) {
     const n = function (o) { return o ? (Number(o.answered) || 0) + (Number(o.missedFree) || 0) + (Number(o.missedBusy) || 0) : 0; };
     const rate = function (o) {

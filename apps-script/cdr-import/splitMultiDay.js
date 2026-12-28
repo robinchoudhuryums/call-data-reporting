@@ -37,9 +37,12 @@
  *   "Remove split tabs already rebuilt" deletes a split tab once the build
  *   ledger (ST3, Operator State #96) shows a DQE rebuild after the split. The
  *   nightly prune applies the SAME rule once a split tab's hold ends
- *   (FO-261-14): it never runs its per-call catch-up for a recorded split tab,
- *   which would write an old date's per-call capture to Neon -- the owner
- *   chose not to (2026-12-02, option a). The menu item just does it sooner.
+ *   (FO-261-14): it never runs its own per-call catch-up for a recorded split
+ *   tab (owner 2026-12-02, option a). The menu item just does it sooner.
+ *   That is about the PRUNE only: since BM-1 (2026-12-08) the bulk run's Neon
+ *   copy writes the per-call records of every date it rebuilt, split dates
+ *   included (bulkNeonFinish.js). Whether split dates should be left out of
+ *   that copy is an open owner decision (FO-262-58).
  *
  * Cell values: a number cell is written as its number (a 13-digit call id
  * would otherwise come back as whatever the scratch sheet DISPLAYS, possibly

@@ -42,8 +42,8 @@ fixed row count overran the JDBC cap). **There is NO sheet primary for this data
 is a fallback COPY of Neon, not a source. History: editor-run `backfillInboundCalls`
 (cdr-import) reaches at most the ~14-day `Call_Legs_*` retention window --
 beyond it a date's `Call_Legs_*` tab must first be recreated from the source
-CSV archive with `importBulkCSVsFromDrive` (editor-run: its CDR Tools menu
-item is commented out pending Drive permissions, Operator State #35), and
+CSV archive with `importBulkCSVsFromDrive` (editor-run, no menu item;
+Operator State #35 has its status), and
 with no such archive the pruned dates are unrecoverable.
 **Queue-name recognition is config-fed AND brand-prefix aware (F1/F1b) -- do
 NOT re-hardcode it.** `icIsQueueName_` decides what counts as a queue leg and
@@ -682,7 +682,7 @@ Historical sheet: its duration is leg duration and its "answered" is >= 20 s,
 so talk time and connects need the per-call table whatever Batch C's probe
 (Operator State #74) says. Pinned in `outbound-fallback.test.js`.
 
-**Batch E puts the same figures in two more places, both admin-only until 6c.**
+**Batch E puts the same figures in two more places, both open to managers since 6c (2026-12-02).**
 The **Outbound summary** under My Department's outbound table (UX-1 moved it
 out of Insights) calls `getDeptOutboundSummary` for the page's window and its
 INV-28 prior window, so it adds no SQL of its own. The **Overview
@@ -713,8 +713,8 @@ period's INV-28 prior (`ovOutboundPriorWindows_`), plus `coverageStart` and
 `through`. The rate is answered ÷ (answered + missed while free), the Direct
 Calls report's rule; busy rings are shown, not rated. A prior is kept only
 when its window starts on or after capture. Metered as `overviewDirect`, no
-sheet fallback, `companyOverview:v32`. It is ADMIN-ONLY like the Direct Calls
-report, with no release switch: `personalizeOverview_` strips `dept.direct`,
+sheet fallback, `companyOverview:v32`. It is ADMIN-ONLY, with no
+release switch -- unlike the Direct Calls report, released 2026-12-14 (#98): `personalizeOverview_` strips `dept.direct`,
 `directCoverageStart`, `directThrough` and `directPriorWindows` for every
 non-admin, whatever `OUTBOUND_VETTING_GATE_` says. Exception days (#81) are not
 applied, matching the outbound line and the Direct Calls report. Pinned in
@@ -736,9 +736,9 @@ second time for the summary's own `meta.priorFrom/priorTo`.
 Since G3 (owner 2026-10-08) it has no modal: `getOutboundReport` feeds the My
 Department Callbacks section (under the outbound table since UX-1) and the Overview's Callbacks by department,
 the per-agent half rides `getDeptOutboundSummary`, and the legacy route
-`#/report/outbound` lands on the Callbacks fold. TEMPORARILY admin-only while
-vetted (the Inbound/Direct resolver model -- latent per-dept manager path,
-release = the gate + un-hiding the My Department surfaces, Operator State #63). Two CONTRACT rules, both test-enforced
+`#/report/outbound` lands on the Callbacks fold. RELEASED to managers for
+their own department(s) 2026-12-02 (`OUTBOUND_VETTING_GATE_` false, Operator
+State #63; refused while paused, #99); `callbackByDept` stays admin-only. Two CONTRACT rules, both test-enforced
 (`tests/unit/outbound-report.test.js`): (1) the raw abandon count is exactly
 the Inbound report's Abandoned population for the same scope --
 it reuses `inboundDeptPredicate_` + `inboundWindowClause_` + the
@@ -1081,7 +1081,8 @@ in the response.
 > the list and the day's counts share every rule above. The bulk path's
 > `skipNeon` writes no list. The dashboard reads it in `agentDayFetchCapture_`
 > (its own best-effort read; never the hash) and `agentDayDirect_` serves it
-> to admins as the agent panel's Direct tab, falling back -- before the
+> as the agent panel's Direct tab (admins, and managers for their own
+> department since #98), falling back -- before the
 > capture's first date -- to the outside callers in `inbound_calls` (no entry
 > queue, `first_agent` = the agent). **A second reader (P10):** Transfer
 > retries (`trFetchDirectFor_`) reads the inbound internal rows of the people
@@ -1169,10 +1170,10 @@ is re-imported (Operator State #56), so a window spanning the deploy mixes the
 two -- which is what **D0** (`diagnoseDirectCallCounting`, Operator State #80)
 sizes: an opt-in diagnose pass inside `computeDirectCallMetrics` (never a
 copied rule set) counting, per day, what D2 counts differently. **D3:** the same endpoint feeds My Department's Team Direct
-Calls card (client-ui-conventions). **Admin-only until released** behind
-`DIRECT_VETTING_GATE_` (DRL-1, owner 2026-12-10): the report's resolver and
-the agent panel's per-call list both read it; vet with `runDirectVettingCheck`
-and release in ONE commit with the My Department surfaces -- the runbook and
+Calls card (client-ui-conventions). **RELEASED to managers for
+their own department 2026-12-14** by `DIRECT_VETTING_GATE_` (DRL-1): the
+report's resolver and the agent panel's per-call list both read it, and it
+moves in ONE commit with the My Department surfaces -- the runbook and
 the release scope (the Overview tile row is not in it) are Operator State #98. **Neon-down degrades to the SHEET
 (DC-1)** -- `Direct Call History` is the PRIMARY (Neon is the mirror), so
 `directCallSheetFallback_` re-derives the SAME payload from it via the
@@ -1306,7 +1307,8 @@ leg like `A.P.` can never print); the INSURER the number belongs to (a join to
 `insurance_numbers`, run for managers and admins -- RC-7, owner ruling
 2026-11-25: the Missed section already showed the label to every manager of the
 dept, so the day view no longer keeps a stricter gate; the Inbound report keeps
-its own vetting gate, and the day view's direct-call list stays admin-only); or
+its own vetting gate. The day view's direct-call list follows the Direct Calls
+release: managers get it since 2026-12-14, #98); or
 "outside" plus the company line it came in on (`DIAL_IN_LABELS`). An outbound
 row with no outside number and no colleague is `unknown`, never "internal" (a
 row whose number failed to hash looks the same). The CALLBACK cue is the

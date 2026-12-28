@@ -73,7 +73,7 @@
         <div class="header-menu" data-admin-only style="display:none;">
           <button class="header-menu-btn" id="reports-menu-btn" type="button"
                   aria-haspopup="true" aria-expanded="false" aria-controls="reports-menu-list"
-                  title="Reports: Individual, plus the admin-vetted Inbound, Direct, and Outbound.">
+                  title="Reports: Individual and Agent day; admins also get Inbound and Direct.">
             Reports <span class="header-menu-caret" aria-hidden="true">&#9662;</span>
           </button>
           <div class="header-menu-list" id="reports-menu-list" role="menu" style="display:none;">
@@ -85,7 +85,7 @@
                     title="Inbound call analytics (admin-only while being vetted): volume + answered / abandoned / abandoned-on-hold by insurer, advertised dial-in line, and entry queue.">Inbound</button>
             <button class="header-menu-item" id="direct-call-report-btn" type="button"
                     data-route="/report/direct" data-admin-only role="menuitem" style="display:none;"
-                    title="Direct-extension call metrics (admin-only while being vetted): per-agent inbound answer rate (a miss while on another call is excused), inbound ATT, and outbound activity.">Direct</button>
+                    title="Direct-extension call metrics (managers get these figures on My Department): per-agent inbound answer rate (a miss while on another call is excused), inbound ATT, and outbound activity.">Direct</button>
             <button class="header-menu-item" id="agent-day-btn" type="button"
                     data-route="/report/agent-day" role="menuitem"
                     title="One agent, one day, call by call: which calls they answered, missed or merely rang on, plus their outbound activity. Managers see their own roster; fidelity degrades past the capture horizons and the view says so.">Agent day</button>
@@ -573,26 +573,21 @@
         <span id="dqe-table-info" class="side-hint-i gloss" tabindex="0" role="note" aria-label="About this view" title="" style="display:none;">&#9432;</span>
         <span id="dqe-table-date" class="dept-qcd-date"></span>
         <span class="dept-qcd-hint">Click a row to see that agent’s days; the Individual Report is one click inside.</span>
-        <!-- Batch D (owner plan 2026-10): the outbound view of the table. ADMIN-ONLY
-             while the outbound views are vetted -- this switch is released in
-             the SAME commit as OutboundReport.gs::OUTBOUND_VETTING_GATE_ and
+        <!-- Batch D (owner plan 2026-10): the outbound view of the table. Its
+             release moves WITH OutboundReport.gs::OUTBOUND_VETTING_GATE_ and
              the Insights Outbound + Callbacks folds (Operator State #63);
              cross-file-pins fails if they disagree. The client reads the
-             switch's own visibility as the permission, so view-as-manager
-             (which hides [data-admin-only]) drops back to Inbound too. -->
+             switch's own visibility as the permission (obAllowed_). -->
         <!-- Step 3 (owner 2026-10-16): inbound and outbound TOGETHER by default
              -- the three-way Inbound | Outbound | Both switch became this one
-             toggle; off shows the classic inbound table. The container keeps
-             its id and data-admin-only: its visibility is still the permission
-             (obAllowed_), so managers and View-as see the inbound table only. -->
+             toggle; off shows the classic inbound table. -->
         <!-- DV-1 (owner 2026-11-02): back to a segmented switch, now four views --
-             Inbound, Outbound, Inbound + outbound (the default), Direct. Same id,
-             same data-admin-only: its visibility is still the permission. -->
+             Inbound, Outbound, Inbound + outbound (the default), Direct. Same id. -->
         <!-- 6c RELEASED (owner 2026-12-02, Operator State #63): data-admin-only
              and display:none dropped here and on #ins-ob-fold / #ins-cb-fold in
              the same commit that set OUTBOUND_VETTING_GATE_ to false. Managers
-             now see the switch for their own dept; the Direct button below stays
-             admin-only (its own vetting). -->
+             now see the switch for their own dept; the Direct button below
+             followed on 2026-12-14 (DRL-1, Operator State #98). -->
         <div id="dept-dir-switch" class="dept-dir-switch dept-qcd-period" role="group" aria-label="Agent table view">
           <button type="button" class="dept-qcd-period-btn" data-dir-pick="in" aria-pressed="false"
                   title="Calls that rang the agents from the department's queues">Inbound</button>
@@ -600,9 +595,9 @@
                   title="Calls the agents placed">Outbound</button>
           <button type="button" class="dept-qcd-period-btn active" data-dir-pick="both" aria-pressed="true"
                   title="Each agent's inbound and outbound calls side by side">Inbound + outbound</button>
-          <!-- The Direct Calls report is admin-only on its OWN vetting, so this
-               button keeps data-admin-only even after the 6c release drops it
-               from the switch (obEffectiveDir_ falls back too, tdcActive_). -->
+          <!-- The Direct Calls data has its OWN release switch
+               (DIRECT_VETTING_GATE_, released 2026-12-14, Operator State #98);
+               obEffectiveDir_ falls back when tdcActive_ says no. -->
           <button type="button" class="dept-qcd-period-btn" data-dir-pick="direct" aria-pressed="false"
                   title="Calls to and from the agents' own extensions (the Direct Calls report)">Direct</button>
         </div>
@@ -684,11 +679,10 @@
         <!-- Batch E1: the OUTBOUND summary -- the dept's outbound calls for
              the page's window vs its INV-28 prior window, from
              getDeptOutboundSummary (Neon outbound_calls, the Outbound Calls
-             tab when Neon is down). ADMIN-ONLY while the Outbound report is
-             (6c): data-admin-only + display:none, and the JS shows it only
-             while the direction switch is visible (obAllowed_), so View-as
-             hides it too. Releasing it is part of the same 6c change
-             (cross-file-pins pins the pair). UX-1: it counts the dept's OWN
+             tab when Neon is down). RELEASED to managers 2026-12-02 with the
+             direction switch (6c, Operator State #63); the JS shows it only
+             while that switch is visible (obAllowed_), and cross-file-pins
+             pins the pair. UX-1: it counts the dept's OWN
              group, so its head says so when the table above also holds
              sub-queue agents; it has no agent table of its own (the table
              above is that). -->
@@ -707,8 +701,8 @@
              analysis ("did we call back the callers who abandoned?") moving
              onto My Department (G3 retires the modal). Shown only while the
              direction switch is visible AND set to Outbound or Both, so it is
-             ADMIN-ONLY until the 6c release exactly like #ins-ob-fold
-             (data-admin-only + display:none; cross-file-pins pins the pair).
+             released to managers 2026-12-02 exactly like #ins-ob-fold
+             (cross-file-pins pins the pair).
              LAZY: getOutboundReport runs only once the fold is opened --
              it is one of the heavier Neon reads, and Insights renders with
              every dept page load. The renderers are the modal's own
@@ -1676,11 +1670,11 @@
         </div>
         <!-- D3 (owner 2026-10-21) + TDC-1 (owner 2026-11-02): the Direct Calls
              report's figures for this dept and the page's dates -- the SAME
-             getDirectCallReport the modal runs (admin-only while vetted), so
+             getDirectCallReport the modal runs (managers too since #98), so
              the two never disagree. A panel like Team Rings / Team Outbound
              (no longer a collapsed fold): a skeleton while it loads, a Retry
              on failure, and ONE fetch per dept + window shared with the
-             agent table's Direct view. data-admin-only: View-as hides it. -->
+             agent table's Direct view. Shown per tdcActive_ (script-5). -->
         <div id="dept-team-direct" class="dept-qcd-snapshot" aria-busy="false">
           <div class="dept-qcd-header">
             <strong>Team Direct Calls</strong>
@@ -1800,7 +1794,7 @@
               <li><strong>My Department</strong> &mdash; everything about one department on a single page: the per-agent table, the two sticky side panels (Queue Call Data + Team Rings Data), the Missed Calls report, and the expandable <strong>Insights</strong> section (per-agent comparisons, queue health, 12-month trends) at the bottom.</li>
               <li><strong>Escalations</strong> &mdash; the escalation worklist for your department: filter, review each escalation's activity timeline, resolve with a note, or reopen. An escalation shared with other departments says who else has it, and its timeline is one thread every department adds to.</li>
             </ul>
-            <p>Other reports (Individual, plus the admin-vetted Inbound / Direct) open as modals over any page.</p>
+            <p>Individual opens as a pop-up over any page, as do Inbound and Direct for admins. Your team&rsquo;s inbound, outbound and direct calls are on <strong>My Department</strong>: use the direction buttons above the agent table.</p>
           </section>
           <section class="help-topic" id="help-topic-nav" hidden>
             <h3>Navigating &amp; reports</h3>
@@ -1870,7 +1864,7 @@
           <section class="help-topic" id="help-topic-insights" hidden>
             <h3>Insights</h3>
             <p>Insights is a <strong>section of the My Department page</strong> &mdash; the deeper lens on the same department and dates, rendered at the bottom of the page and generated automatically with it. Just scroll down; collapsing the <strong>Insights</strong> heading tucks it away for the session, and your generated report stays put when you navigate away and come back.</p>
-            <p>Per-agent cards + 12-month trend, with comparison modes (preceding period / same window a year ago / custom). It absorbed the retired <strong>Performance Report</strong> and <strong>Compare Ranges</strong>: every delta compares against the immediately-preceding same-length window, the share-of-answered breakdown (one tally row per agent) sits in the Team detail section, and the Agents section charts each agent&rsquo;s <strong>gap vs the team average</strong>. The Trends chart has a <strong>Team total / By agent</strong> switch: Team total is the team as one line, By agent is one line per agent (monthly, or daily on a window of up to about two months) with the team as a dashed reference. The department-level rollup lives on the sticky <strong>Team Rings Data</strong> side panel. For a year-over-year or any two arbitrary windows, use <strong>Compare against &rarr; Same window one year prior</strong> or <strong>Custom prior range</strong>; hover a delta badge on a card for the prior window&rsquo;s exact value. When the two windows differ in length, a note appears and per-day figures keep volumes comparable. On each <strong>agent card</strong>:</p>
+            <p>Per-agent cards + 12-month trend for the whole department. It absorbed the retired <strong>Performance Report</strong> and <strong>Compare Ranges</strong>: every delta compares your dates with the <strong>period just before them</strong>, holding the same number of working days &mdash; there is nothing to choose. The share-of-answered breakdown (one tally row per agent) sits in the Team detail section, and the Agents section charts each agent&rsquo;s <strong>gap vs the team average</strong>. The Trends chart has a <strong>Team total / By agent</strong> switch: Team total is the team as one line, By agent is one line per agent (monthly, or daily on a window of up to about two months) with the team as a dashed reference. The department-level rollup lives on the sticky <strong>Team Rings Data</strong> side panel. Hover a delta badge on a card for the earlier period&rsquo;s exact value. To compare one agent with the same dates a year ago, or with dates you pick, use the <strong>Individual Report</strong>. On each <strong>agent card</strong>:</p>
             <ul>
               <li>An <strong>&#9650; Improving</strong> pill marks an agent who is up on the prior period (across rung, missed, answered, % answered). There is no pill otherwise. Hover the card and the rail glows.</li>
               <li>The <strong>above team / below team</strong> chip shows their <em>standing</em> &mdash; answered calls <em>per day worked</em> vs the team average this period (the marker on the Answered bar). A day with no calls is not counted, and a day marked partial counts as its share, so time off does not read as falling behind. So a card can be &ldquo;Improving&rdquo; yet &ldquo;below team&rdquo;: better than last period, still under the average.</li>
@@ -1883,7 +1877,7 @@
               </div>
             </div>
             <div class="help-figure-cap">The &ldquo;Improving&rdquo; pill = up on last period; the chip = standing vs the team average (here, 24.8 answered a day worked vs the 20.1 a teammate averaged).</div>
-            <p>The bars compare % Answered / Answered / Missed against the team average &mdash; the two counts per day worked, with the window total printed beside each bar. A <strong>Queue health</strong> section adds the dept&rsquo;s abandonment picture. If the two compared windows differ a lot in length, raw-count insights are dropped and a note appears.</p>
+            <p>The bars compare % Answered / Answered / Missed against the team average &mdash; the two counts per day worked, with the window total printed beside each bar. A <strong>Queue health</strong> section adds the dept&rsquo;s abandonment picture.</p>
           </section>
           <section class="help-topic" id="help-topic-missed" hidden>
             <h3>Missed Calls</h3>
@@ -2511,7 +2505,8 @@
           an outside caller. <strong>Outbound</strong> is calls to colleagues&rsquo;
           extensions; calls to outside numbers show as a small
           &ldquo;+N to outside numbers&rdquo; line and are counted in the Outbound view. The end date stops at the last
-          day with imported data. Admin-only while the numbers are being vetted.
+          day with imported data. This company-wide window is for admins; managers see
+          the same figures for their own department on My Department.
         </div>
         <div id="direct-call-form-error" role="status" class="status status-error" style="display:none;"></div>
         <button class="btn" id="direct-call-generate-btn" type="button">Generate report</button>

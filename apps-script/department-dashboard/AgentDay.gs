@@ -1006,9 +1006,10 @@ function getAgentDay(req) {
 
   out.inbound = inbound;
   out.outbound = outbound;
-  // AC-6: the Direct tab -- ADMIN-ONLY while the Direct Calls report is
-  // vetted (its own gate); everyone else gets no list and no source.
-  // DRL-1: the same release switch as the report (Operator State #98).
+  // AC-6 / DRL-1: the Direct tab reads the same release switch as the Direct
+  // Calls report (Operator State #98), RELEASED 2026-12-14 -- so this list is
+  // MANAGER-VISIBLE for their own department's agents. While the switch holds,
+  // or reporting is paused, a manager gets no list and no source.
   var directReleased = typeof directVettingGated_ === 'function' && !directVettingGated_();
   // RP-1 (#99): the admin's pause wins over the release for a non-admin.
   var directPaused = typeof reportPausedFor_ === 'function' && reportPausedFor_('direct', scope.user);
@@ -1016,7 +1017,7 @@ function getAgentDay(req) {
   var dir = directOk ? agentDayDirect_(cap, scope.agentName, scope.date)
     : { rows: [], source: null, captureStart: null, truncated: false };
   out.direct = dir.rows;
-  out.directSummary = dir.summary || null;   // ADT-2 (admin-only, with the list)
+  out.directSummary = dir.summary || null;   // ADT-2 (gated with the list)
   out.meta.directSource = dir.source;
   out.meta.directCaptureStart = dir.captureStart;
   if (dir.truncated) out.meta.truncated = true;

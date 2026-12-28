@@ -25,9 +25,9 @@ forward.
 **Phase 2 (built):** dashboard read surface — `DirectCallReport.gs`
 (`getDirectCallReport({from, to, department?})`, ONE json_build_object Neon
 round-trip; per-agent answer rate that EXCLUDES the busy carve-out, inbound ATT,
-outbound activity + ATT, int/ext split). **Admin-only while vetted** (the
-Inbound-report model: the per-dept manager path is written + kept intact, so
-release is a one-line gate removal + un-hiding the `data-admin-only` tab).
+outbound activity + ATT, int/ext split). **Built admin-only while vetted; RELEASED
+to managers for their own department 2026-12-14** (`DIRECT_VETTING_GATE_`,
+Operator State #98), on My Department -- the report tab below stays admin-only.
 Cached 6 h under `directCall:v10` (D1, 2026-10-21: coverage-aware, see the report's meta; a clamped or gappy payload is never cached) (+ `kpisPrior`/`deptsPrior` for delta chips, R11-M; v3 groups the company-view agents per (agent, dept) so a crossover agent's rows stay in their own depts, B-1); unavailable payloads not cached. Client:
 the **Direct** report tab (admin-only) + `#direct-call-modal` + route
 `#/report/direct` + CSV export. Unit coverage in

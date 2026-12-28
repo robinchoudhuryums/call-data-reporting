@@ -7,7 +7,7 @@
  *          days: { iso: { summary, missed, outbound, errors: { summary?, missed?, outbound? } } } }
  *
  * The pop-up used to send two or three requests per day (agent table, missed
- * calls, admin outbound) and three more per prefetched neighbour. This one
+ * calls, outbound) and three more per prefetched neighbour. This one
  * call returns them all, for up to DQV_MAX_DATES_ days at once -- the open day
  * alone, or both neighbours together -- so opening a day costs two requests
  * (the day, then its neighbours) and each arrow step one.
@@ -15,7 +15,7 @@
  * It ADDS no data path of its own: each part is the EXISTING public endpoint
  * (getDepartmentSummary / getMissedCallsReport / getDeptOutboundSummary) for a
  * one-day window, so every gate (dept access, the SEC-1 cap, the outbound
- * vetting gate, the admin-only exception-day include), every cache key and
+ * release + pause gates, the admin-only exception-day include), every cache key and
  * every payload shape is the one those endpoints already pin. Running them in
  * ONE execution shares their per-execution memos (the DQE date column, the
  * roster, the exception-day list), which three separate requests re-read.

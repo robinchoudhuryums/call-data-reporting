@@ -4588,7 +4588,7 @@
       + apInboundTableHtml_(inbound)
       + (showOb ? '<div class="dqv-ad-h">Outbound calls <span class="ap-tab-n">' + fmtNumber(outbound.length) + '</span></div>'
           + apOutboundTableHtml_(outbound, meta.date) : '')
-      // AC-6: direct calls (admins only -- the server sends no source otherwise).
+      // AC-6: direct calls (the server sends no source to a viewer who may not read them).
       + (meta.directSource ? '<div class="dqv-ad-h">Direct calls <span class="ap-tab-n">' + fmtNumber(apDirectListRows_((data && data.direct) || []).length) + '</span></div>'
           + apDirectTableHtml_((data && data.direct) || [], meta) : '');
   }
@@ -5228,10 +5228,9 @@
   // exports cannot be disturbed; the Team Outbound side panel joins it.
   //
   // Rules that bite:
-  //   - PERMISSION = the switch's own visibility. It carries data-admin-only
-  //     and is released with the Outbound report (6c); view-as-manager hides
-  //     [data-admin-only], so a preview falls back to Inbound by itself. Never
-  //     add a role check here -- one source of truth.
+  //   - PERMISSION = the switch's own visibility, released with the Outbound
+  //     report (6c, 2026-12-02): managers and View-as see it. Never add a role
+  //     check here -- one source of truth.
   //   - Outbound figures come from getDeptOutboundSummary, the Outbound
   //     report's own per-agent SQL, so a row here equals that agent's row in
   //     the report for the same dept and dates. Connected means the far end
@@ -5271,8 +5270,8 @@
   }
   function obEffectiveDir_() {
     if (!obAllowed_()) return 'in';
-    // DV-1: the Direct view needs the Direct Calls report, admin-only on its own
-    // vetting -- a viewer who cannot read it gets the default view instead.
+    // DV-1: the Direct view needs the Direct Calls report (its own release
+    // switch, #98) -- a viewer who cannot read it gets the default view instead.
     var d = (obDir_ === 'direct' && !tdcActive_()) ? 'both' : obDir_;
     // RP-1 (#99): a paused view is never picked (its buttons are hidden too).
     if ((d === 'out' || d === 'both') && obPausedView_()) d = 'in';
@@ -5448,12 +5447,12 @@
    */
   // ── D3 (owner 2026-10-21): Team Direct Calls, the side card ─────────────
   // The Direct Calls report for THIS dept over the page's window, through the
-  // report's own endpoint (admin-only while vetted). TDC-1 (owner 2026-11-02):
+  // report's own endpoint (released to managers 2026-12-14, #98). TDC-1 (owner 2026-11-02):
   // a panel like Team Rings / Team Outbound, no longer a lazy fold -- fetched
   // with the page (once per dept + window, TDC_.key), a skeleton while it
   // loads, a Retry on failure; a reply for an older key is dropped (seq).
   // The agent table's Direct view (DV-1, dcViewRender_) reads the SAME TDC_,
-  // so the two never send two requests or disagree. Admins only, never View-as.
+  // so the two never send two requests or disagree. Who sees it: tdcActive_.
   // P4 (owner 2026-11-13): a loader from the first moment, and the last
   // figures kept while a new range loads. `pending` = the page's own load is
   // out (tdcArm_, from refresh()), so the card is busy before it has a window

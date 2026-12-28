@@ -36,10 +36,11 @@
  * dept dialed it (captioned in the UI). Anonymous abandons (no caller hash)
  * cannot be tracked and are counted separately, never as "not called back".
  *
- * AUTHORIZATION (the Inbound/Direct model): TEMPORARILY admin-only while the
- * numbers are vetted; the per-dept manager path is written and kept intact
- * (R-3 / Tier C shape mirrored from directCallResolveRequest_) so release is
- * a one-line gate removal + un-hiding the data-admin-only menu item.
+ * AUTHORIZATION (the Inbound/Direct model): RELEASED to managers 2026-12-02
+ * (6c, Operator State #63) through the per-dept manager path (R-3 / Tier C
+ * shape mirrored from directCallResolveRequest_), so what these endpoints
+ * return is MANAGER-VISIBLE for their own department. Only `callbackByDept`
+ * stays admin-only (GCA-5 strips it); an admin can pause the rest (#99).
  *
  * ONE Neon round trip (json_build_object, single getString -- the JDBC
  * discipline), egress-metered. Roster attribution happens dashboard-side
@@ -106,8 +107,9 @@ function obTodayIso_() {
   return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
 }
 // ── THE RELEASE SWITCH (6c / Operator State #63) ───────────────────────────
-// The outbound views are feature-complete; they are admin-only ONLY while the
-// callback linkage + roster attribution are being vetted against live data.
+// RELEASED 2026-12-02: managers have the outbound views for their own
+// department(s). What follows is the record of how, and the rule should the
+// switch ever be set back to true (which re-holds them to admins).
 // Since G3 (owner 2026-10-08) there is no Outbound MODAL: the report's content
 // lives on My Department (the Inbound | Outbound | Both switch, the Insights
 // Outbound and Callbacks folds) and the Overview tiles. Releasing it to
@@ -171,12 +173,11 @@ function outboundResolveRequest_(req) {
   // A-1 (broad-scan 2026-09-17): ALLOWLIST, never a `role === 'none'`
   // denylist -- the agent role (fail-closed shape, departments:[]) is
   // neither 'none' nor 'manager', so a denylist let it fall through to the
-  // admin-style dept branch below the moment the vetting gate is released.
+  // admin-style dept branch below now that the vetting gate is released.
   assertManagerOrAdmin_(user);
-  // TEMPORARY admin-only re-scope while the callback linkage + roster
-  // attribution are vetted. The per-dept manager path below is KEPT intact,
-  // so releasing is flipping OUTBOUND_VETTING_GATE_ (above) -- read its
-  // comment before you do: the menu item moves in the same commit.
+  // 6c: the release switch (OUTBOUND_VETTING_GATE_ above), RELEASED
+  // 2026-12-02. Set back to true, it re-holds every outbound read to admins;
+  // the per-dept manager path below is what managers now reach.
   if (OUTBOUND_VETTING_GATE_ && user.role !== 'admin') {
     throw new Error('The Outbound report is admin-only while it is being vetted.');
   }
@@ -200,7 +201,7 @@ function outboundResolveRequest_(req) {
   if (user.role === 'manager' && !user.allDepts) {
     // R-3: single-dept managers pinned; allDepts takes the admin-style
     // branch. Tier C: a multi-dept manager may pass any assigned dept;
-    // blank/ALL -> their first. Latent while the vetting gate stands.
+    // blank/ALL -> their first.
     var mine = (user.departments && user.departments.length) ? user.departments : (user.department ? [user.department] : []);
     if (dept && dept !== 'ALL') {
       if (mine.indexOf(dept) === -1) throw new Error('Not authorized for this department.');
@@ -290,7 +291,7 @@ function obCacheTtlFor_(throughIso) {
 /**
  * GCA-5: Callbacks by department is an ADMIN surface (the Overview's company
  * table). The company payload is one shared cache entry, and an
- * all-departments manager reaches the company view once the vetting gate is
+ * all-departments manager reaches the company view now the report is
  * released -- so it is removed on serve for everyone but an admin (the
  * personalizeOverview_ pattern), never left to the client to hide.
  */
@@ -871,8 +872,8 @@ var OB_CB_UNMAPPED_LABEL_ = 'Not mapped to a department';
 // them back, and counting it would make the company rate mostly a CSR rate.
 // A listed department's SUB-QUEUES are left out with it (owner: Spanish, CSR's
 // sub-queue, too). Their rows stay in the department table, flagged
-// `excludedFromTotal` -- the company view is admin-only, so they are only ever
-// shown to an admin. An episode is left out only when EVERY team that owns its
+// `excludedFromTotal` -- that table (callbackByDept) is stripped for every
+// non-admin (GCA-5), so they are only ever shown to an admin. An episode is left out only when EVERY team that owns its
 // queue is listed (a queue shared with another department stays in). A
 // department's own view is unchanged.
 var OB_CB_COMPANY_EXCLUDED_DEPTS_ = ['CSR'];
@@ -1817,7 +1818,7 @@ function obEpNewestFirst_(a, b) {
  * (oldest first), late: { calledBack, gotThrough } (missed only) }.
  * `calls` keeps the flat per-attempt rows, newest first, each with `dialIn`.
  * Capped at OUTBOUND_UNCALLED_MAX attempts, whole episodes newest first
- * (meta.truncated). Same admin-only vetting gate as the report.
+ * (meta.truncated). Same gate as the report (outboundResolveRequest_).
  */
 function getOutboundUncalled(req) {
   const scope = outboundResolveRequest_(req);
@@ -2643,9 +2644,9 @@ function getOutboundDirectRepeats(req) {
 
 // ── Vetting instrument (the runInboundQcdParityCheck class) ────────────────
 //
-// The report is TEMPORARILY admin-only until its numbers are trusted; this
-// is the tool that makes "vet it" one execution-log read instead of an
-// open-ended chore. EDITOR-RUN, admin-gated, READ-ONLY (no writes, no
+// The tool the 2026-12-02 release was decided on, kept to re-check the
+// figures (Operator State #63, the Health page's Release readiness row): it
+// makes "vet it" one execution-log read instead of an open-ended chore. EDITOR-RUN, admin-gated, READ-ONLY (no writes, no
 // caches, no properties written). Two legs:
 //
 //   A. PARITY across two independent code paths: the outbound report's

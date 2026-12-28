@@ -1,4 +1,4 @@
-# Next steps — the sequenced roadmap (as of 2026-12-18; cycle 262's scan plan is in progress -- see "What is open" below)
+# Next steps — the sequenced roadmap (as of 2026-12-28; cycle 262's fix batches are implemented, not merged -- see "What is open" below)
 
 **What this is.** The one place that says what is queued, in which batch, and
 why in that order. Detailed designs stay in their own plan docs (linked); the
@@ -45,21 +45,39 @@ batch, items are independent unless marked.
 | ∥ | **Owner plan "QH" 2026-11-24 (cycle 260)** — QH1–QH4 ALL IMPLEMENTED 2026-11-24 (block 260-qh) | QH1 Queue health chart stacked above its table, both full width · QH2 violation dates mark their day on the chart (hover / focus) · QH3 queues with no calls fold into one row and leave the chart · QH4 the chart opens on Daily for windows of 45 days or less | dashboard (DEPLOY pending) | on the branch; walk S32 (the QH steps) and S61 after the deploy |
 | ∥ | **Broad scan 2026-11-24 (cycle 261)** — ALL 9 FIX BATCHES + EXPANSIONS E1–E4 IMPLEMENTED (blocks 261-batch1 .. 261-batch9, 261-e1 .. 261-e4, 261-st3, 261-fo-261-9, 261-fo-261-13-15, 261-fo-261-16) | Batches 1-9: live data accuracy (VS-1 verdict span, TT-1 outgoing-answer talk) · per-call completeness (PCC-1..3) · retention horizons (RH-1/2) · sends that fail silently (SF-1..6) · RC-1..7 · PE-1..6 (calendar dates, exception days in the picker, credited-day floors) · VP-1..8 client state + View-as parity · VT-1..7 verification tools + pins · DR-1..3 docs · E1 G5 unmapped-queue + G3 per-call ledger Health rows · E2 G4 Caller Lookup journey horizon + ST2 reader-contract registry · E3 G2 re-send console + ST3 build ledger (`rule-register`, #96) · E4 ST4 Release readiness · FO-261-9 include switch on the outbound views | dashboard + cdr-import + cdr-report (DEPLOY pending) | after deploy: run `runOutboundVettingCheck` / `probeCallbackNumberLookup` once (ST4); 6c RELEASED 2026-12-02 (walk S46 after the deploy); F41 CLOSED (0 of 3,773 calls would move); FO-261-13 / FO-261-15 / FO-261-16 done 2026-12-03 (run `runDqeBeforeAfterReport` and `runDirectBeforeAfterReport` before each backfill upsert, #56 / #26) |
 | ∥ | **Owner rounds 2026-12-09..11 (cycle 261)** — SHIPPED (PRs #433-#442) | AA-1 bulk re-import keeps QCD Avg Answer + `probeOverviewAvgAnswer` · DRL-1 Direct Calls release PREP (#98; RELEASED 2026-12-14 on a clean `ok parity`) · RP-1 pause outbound / direct reporting for managers (#99) · OF-1 sister-company staff off the Outlier Fix list · NB-1 smaller weekly Neon backup · EG-1 cdr-import meters its Neon reads · TT-1 the brief's Trend row folded into Team · BRF-1 the Insights brief's manager release switch (#100; RELEASED by the owner 2026-12-11) · DID-4 direct-line numbers in the Direct Calls CSV · HN-1 harness driver fix | dashboard + cdr-import + cdr-report | done |
-| ∥ | **Owner rounds 2026-12-14..17** — SHIPPED (PRs #444-#459) | DRL-1 Direct Calls data RELEASED to managers (#98) · RG-1 / CA-1 / CA-2 / DK-1 Insights under the brief: old header and the Compare to control removed, always the preceding period (S18 / S19 retired) · BG-1 the all-department queue report always computes its first department · DLN-1..4 `probeDirectLineNumbers` (#101) · DDR-1 the monthly direct-line report import (#102) · NC-1 clear a confirmed-empty date's DQE rows from Neon · NTQ-1 / NTQ-2 every Neon statement timeout capped at the platform's 30 s (#103) · DID-5 a hand-over's dialed number is the outside party's, never a dial-in (#104) · BO-1 / RO-1 the Neon backup starts with the tables the last run missed, and a full Sheets backup workbook rolls over · NR-1 per-call capture failures name the database's refusal · HN-2 harness: gated drivers ignore network resource errors | dashboard + cdr-import + cdr-report | merged; cycle 262's F4 (Batch 2) still needs the #104 ruling |
-| ∥ | **Broad scan 2026-12-18 (cycle 262)** — IN PROGRESS: Batch 1, Batch 1b, Expansion H1, Batch 2 (+ F4's inbound half) and Expansions H2 and H3 IMPLEMENTED (blocks 262-batch1, 262-batch1b, 262-h1, 262-batch2, 262-fo-262-14, 262-h2, 262-fo-262-24, 262-h3) | findings F1–F64 in 11 fix batches + expansions H1–H3 (history correction, brought into this cycle by the owner) and E1–E3. Done: **BRS-1..6** bulk re-import safety (a Neon copy that survives long runs, guards that no longer fail open) · **BRS-7..10** bulk archive counts, the Call_Legs Health rows, ledger gaps · **HST-1** the `History Status` tab + the `history-owed` Health row (#105). · **CNH-1..7** a caller's number is never shown as a dial-in, and a placed-and-handed-over call is the placer's outbound call (#104) · **FWO-1..5** "Finish what is owed": one action runs a bulk correction to its end with nobody answering prompts (#106). · **RLG-1/2, NCK-1, XDR-1, HPR-1/2** the `Run Ledger` tab and its Health rows, the post-rebuild checks inside the Neon copy, export tabs that drain under a time budget (#107). Next: Batches 3–9 and E1–E3 | per batch; so far cdr-import + cdr-report + dashboard (DEPLOY pending) | the authoritative plan is in `.cycle/STATE.md` ("Cycle 262 plan") |
+| ∥ | **Owner rounds 2026-12-14..17** — SHIPPED (PRs #444-#459) | DRL-1 Direct Calls data RELEASED to managers (#98) · RG-1 / CA-1 / CA-2 / DK-1 Insights under the brief: old header and the Compare to control removed, always the preceding period (S18 / S19 retired) · BG-1 the all-department queue report always computes its first department · DLN-1..4 `probeDirectLineNumbers` (#101) · DDR-1 the monthly direct-line report import (#102) · NC-1 clear a confirmed-empty date's DQE rows from Neon · NTQ-1 / NTQ-2 every Neon statement timeout capped at the platform's 30 s (#103) · DID-5 a hand-over's dialed number is the outside party's, never a dial-in (#104) · BO-1 / RO-1 the Neon backup starts with the tables the last run missed, and a full Sheets backup workbook rolls over · NR-1 per-call capture failures name the database's refusal · HN-2 harness: gated drivers ignore network resource errors | dashboard + cdr-import + cdr-report | merged |
+| ∥ | **Broad scan 2026-12-18 (cycle 262)** — ALL FIX BATCHES (1, 1b, 2–9, 6b) + EXPANSIONS H1–H3 IMPLEMENTED (blocks `262-*`); E1–E3 open | findings F1–F64 in 11 fix batches + expansions H1–H3 (history correction, brought into this cycle by the owner) and E1–E3. **BRS-1..10** bulk re-import safety, archive counts, Health retention rows, ledger gaps · **HST-1** the `History Status` tab + `history-owed` row (#105) · **CNH-1..7** a caller's number is never shown as a dial-in, and a placed-and-handed-over call is the placer's outbound call (#104) · **FWO-1..6** "Finish what is owed" (#106) · **RLG-1/2, NCK-1, XDR-1, HPR-1/2** the `Run Ledger`, post-rebuild checks, time-budgeted exports (#107) · **CLR-1/2** Caller Lookup says how far its records reach and reads the raw tabs for the days they lack (#54) · **QSV-1..5** a quiet day is not a queue-mapping fault; one verdict per shown window; a note when a comparison mixes bases (#42) · **PNA-1..4** CSR lists use roster names (not retroactive, #96) · **MFC-1..11** manager-screen controls that said one thing and did another · **SIG-1..9** and **EGC-1..8** status signals, backup, digest, rename and config engines · **CTL-1..7** cdr-report tools · **STH-1..7** stricter test fakes, UI check minimums, the UI gate on a pinned day · **RDX-1..4** this documentation pass. Next: E1 (payload tripwire, call-shape corpus), E2 (ST1, G5), E3 (a generated released / admin-only table) | cdr-import + cdr-report (together) + dashboard (DEPLOY pending; not merged) | the owner-side list and the open decisions are in "What is open" below; the plan itself is in `.cycle/STATE.md` ("Cycle 262 plan") |
 | — | **Phase 3 binary-search span** | deferred | — | after 5 has held |
 | — | **Follow-ons** | ride along with whichever batch touches the file | — | — |
 
-**What is open (2026-12-18).** The fresh broad scan the owner asked for ran on
-2026-12-18 as **cycle 262** and its plan is in progress: Batch 1, Batch 1b and
-Expansion H1 are implemented; Batch 2, H2, H3, Batches 3-9 and E1-E3 are
-queued in that order (`.cycle/STATE.md` holds the plan). **The owner's stated
-priority for this cycle is the history-correction work** -- correcting history
-has been a long manual chain -- so H1 (see what is owed, done), H2 (one action
-finishes it) and H3 (checks and records) run ahead of most fix batches. H2
-should not act unattended until the first live `History Status` tab has been
-read for dates it lists that are in fact fine (FO-262-8). Open owner
-decisions inside the plan: F40, F37, and the #104 ruling F4 needs.
+**What is open (2026-12-28).** **Cycle 262** (the broad scan of 2026-12-18) has
+all its fix batches and the history-correction expansions H1-H3 implemented on
+its branch; E1-E3 (new capability, not fixes) are queued in that order
+(`.cycle/STATE.md` holds the plan). Nothing of it is merged or deployed yet.
+
+**Owner-side, in order:**
+1. Merge before 1 January 2027, or CI on `main` turns red that day (the
+   date-dependent UI gate, STH-7).
+2. Push cdr-import and cdr-report TOGETHER, then deploy the dashboard with
+   `scripts/deploy.sh`; run `runLiveSmoke()`.
+3. Run the one-time repairs still owed, previews first: #104 (a caller's number
+   stored as a dial-in), then #72, #73, #90 where not yet run. The `Run Ledger`
+   (#107) records each from this push on.
+4. CDR Tools -> Refresh History Status, read the tab (#105), then "Finish what
+   is owed…" (#106) after reading its plan dialog.
+5. Read Health `rule-register` (#96), `dialin-party` (#104), `queue-unmapped`
+   (#41) and the Neon backup row (#28), and act on what they name.
+6. Tell sub-queue managers that one-day figures may drop (QSV-1); walk S76-S80
+   and the new steps in S11, S20, S21, S23, S29, S31, S45, S57, S61, S75.
+
+**Owner decisions still open** (`.cycle/STATE.md` has each in full): FO-262-8
+which listed history dates are in fact complete · FO-262-26 hold a zero-talk
+date out of the Neon copy, or warn and copy · FO-262-43 the monthly digest's
+comparison window · FO-262-46 remove the unreachable Insights comparison code ·
+FO-262-47 remember a Neon timeout for a few minutes · FO-262-55 the "Run
+Diagnostics Only" menu item · FO-262-58 whether the bulk run's Neon copy should
+write per-call records for split dates · F37 (deferred).
+
 **Before cycle 262:** every owner plan and scan batch in the table
 is implemented (cycle 261 included and deployed; the 2026-12-14..17 owner
 rounds merged as PRs #444-#459; the 2026-12-09..11 owner

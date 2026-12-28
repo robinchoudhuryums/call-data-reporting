@@ -2042,7 +2042,7 @@
       rows.unshift(Object.assign({ key: 'queue' }, insBriefQueue_(data.queueHealth, ABANDON_STANDARD_)));
     }
     // Outbound + Callbacks: no standard yet (owner) -- always grey, and only
-    // where outbound exists for this viewer (admin-only until 6c). Step 3:
+    // where outbound exists for this viewer (managers too since 6c). Step 3:
     // each is its own accordion row, independent of the outbound columns.
     if (typeof obAllowed_ === 'function' && obAllowed_()) {
       var obHead = $('ins-ob-fold-head');
@@ -2839,7 +2839,7 @@
   // window (obSectionWindow_, script-5 -- UX-1 moved this out of the Insights
   // region, whose window it used to read), via two getDeptOutboundSummary
   // calls through the store the table shares (each cached server-side under
-  // deptOutbound:v2). Admin-only while the Outbound report is (6c): shown only
+  // deptOutbound:v2). Released to managers with the Outbound report (6c): shown
   // while the My Department direction switch is visible (obAllowed_, the ONE
   // client gate for D and E), and the server refuses anyone else regardless.
   // A repeat sync for the same windows repaints from the last result.
@@ -2868,8 +2868,8 @@
   function insObSync_() {
     var meta = (typeof obSectionWindow_ === 'function') ? obSectionWindow_() : null;
     // Step 3 (owner 2026-10-16): the section no longer follows the outbound
-    // COLUMNS toggle -- it is the brief's own Outbound row. obAllowed_ keeps it
-    // admin-only until 6c and hidden in View-as.
+    // COLUMNS toggle -- it is the brief's own Outbound row. obAllowed_ is the
+    // gate (managers and View-as pass since the 6c release).
     var allowed = (typeof obAllowed_ === 'function') && obAllowed_();
     if (allowed && typeof reportPaused_ === 'function' && reportPaused_('outbound')) { insObPaused_(); return; }   // RP-1
     if (!allowed || !meta) { insObHide_(); return; }
@@ -3041,8 +3041,8 @@
   // drawn by the modal's own renderers aimed at this fold's elements -- so
   // the two cannot disagree while both exist (G3 deletes the modal).
   // Visible only while the direction switch is visible (obAllowed_, the ONE
-  // client gate for the outbound surfaces -- admin-only until 6c, hidden in
-  // View-as) AND set to Outbound or Both. LAZY: nothing is fetched until the
+  // client gate for the outbound surfaces -- managers and View-as pass since
+  // the 6c release) AND set to Outbound or Both. LAZY: nothing is fetched until the
   // fold is OPEN, because Insights renders with every dept page load and this
   // is one of the heavier Neon reads; a reopen for the same window repaints
   // from the held payload (the chart included -- built while the fold was
@@ -3063,7 +3063,7 @@
     if (!fold) return;
     var w = insCbWindow_();
     // Step 3: the brief's Callbacks row, independent of the outbound columns
-    // toggle; admin-only until 6c (obAllowed_), hidden in View-as.
+    // toggle; gated by obAllowed_ (managers too since 6c).
     var allowed = (typeof obAllowed_ === 'function') && obAllowed_();
     if (!w || !allowed) { fold.style.display = 'none'; clearTimeout(INS_CB_PREFETCH_T_); return; }
     fold.style.display = '';
@@ -3321,7 +3321,7 @@
   }
 
   // G3: the #/report/outbound deep link (script-4's router) lands HERE, the
-  // retired modal's home. Only while outbound is allowed (admin until 6c).
+  // retired modal's home. Only while outbound is allowed (obAllowed_).
   // Step 3: it opens the brief's Callbacks ROW (INS_BRIEF_OPEN_, so the
   // brief's next build mounts it open) -- it no longer touches the outbound
   // columns toggle -- and scrolls once its payload has painted. Before the
