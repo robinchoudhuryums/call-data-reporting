@@ -121,8 +121,9 @@ One line per batch; findings F1-F51 are described in `262-scan.md`, F52-F64 here
 - **Expansion H2 -- DONE** (G6 = FWO-1..5; FO-262-7, FO-262-10 done, FO-261-3 healed; FO-262-8 guarded and left as an owner decision; FO-262-24 done as FWO-6). Was: history correction: one action finishes it: G6 = "Finish what is owed" (menu + one-shot trigger): a headless bulk continue with no Resume clicks or Continue prompts, then archive, Neon copy, mirror queue, re-mirror after an archive mirror gap, make-whole per fixable date; republish status; one email.
 - **Expansion H3 -- DONE** (G3 = RLG-1, G7 = NCK-1 + XDR-1, FO-262-4 = HPR-1, FO-262-16, FO-262-18 = HPR-2, FO-262-23 = RLG-2). Was: history correction: checks and records: G7 = zero-talk + duplicate checks inside the Neon copy's summary, export tabs drained under a time budget; G3 = run ledger for one-time repairs on Health. Also FO-262-4 (list the dates the bulk archive wrote before BRS-7), FO-262-16, FO-262-18, FO-262-23 (a "Finish what is owed" session in flight or stalled, on Health).
 - **Expansion E1** (~9-11 h; after Batch 2): ST3, ST2. **E2** (~7 h; after Batch 3): ST1, G5. **E3** (~3 h; after Batch 9): ST5.
-- **Not batched:** G1, ST4 (RingCentral cutover -> /roadmap); G4 (team-tools repo).
-- **Suggested order:** (1, 1b, H1, 2, H2, H3, 3, 4, 5, 6, 6b, 7, 8, FO-262-56, 9 done) -> E1-E3.
+- **Cutover plan (2026-12-28, block `.cycle/blocks/262-cutover-plan.md`)**: the owner's RingCentral cutover is this week, so G1 + ST4 are batched as R1-R4 and ST1 / G5 / ST5 re-batched. Order: **R1** -> **E2a** (ST1, G5; while the owner stages calls) -> **R2** (needs the staged-call export) -> **R3** -> **R4** (ST4) -> **E3a** (ST5) -> E1. Supersedes the E2 / E3 split above.
+- **Not batched:** G4 (team-tools repo).
+- **Suggested order:** (1, 1b, H1, 2, H2, H3, 3, 4, 5, 6, 6b, 7, 8, FO-262-56, 9 done) -> R1, E2a, R2, R3, R4, E3a, E1.
 
 New findings from the 2026-12-18 addendum (the only durable copy of their text):
 - **F52** (Medium) cdr-import autoImport.js processBatchArchive: CSR Transfer (and CDR / Q Path / QCD) counts are read from the DISPLAY text; Pending Archive is cleared with clearContent, which keeps old cell formats, so a count landing in a time-formatted cell reads NaN -> 0 and the row is recomputed from it. Bulk path only. Reproduced in the harness.

@@ -41,12 +41,28 @@ what each change asks of Step 2:
 - **DDR-1** (the owner's monthly direct-line report) reads the Direct Calls
   CSV by column name; it keeps working as long as that CSV keeps its labels.
 
+**Cutover planned for the week of 2026-12-28; the batches (R1-R4) are in
+[`.cycle/blocks/262-cutover-plan.md`](../.cycle/blocks/262-cutover-plan.md).**
+Planning them found three things this doc had wrong or open:
+
+- **Convert the TAB, not the grid inside `processNewImport`.** The catch-ups,
+  backfills, deferred mirror, diagnostics, Caller Lookup and the Callback
+  worklist read `Call_Legs_<date>` themselves. The export goes to its own
+  `RC_Calls_<date>` tab and the converter writes `Call_Legs_<date>` (§1).
+- **A1 is not enough: leg numbers carry meaning.** `calcQcdReport` keys on leg
+  3 (or leg 1 when internal) for a queue and legs 4 / 5 for a pickup, so legs
+  must be numbered by role.
+- **Text Call Ids DO break the DQE AD/AE readers** (the last §7 checkbox): the
+  sample id contains `e4`, so `classifyAbandonedCell_` and
+  `sanitizeAbandonedCellForNeon_` read it as a coerced number and mark it lost.
+  Fixed in R1.
+
 ## 1. The approach: convert at the front door
 
-**Convert RingCentral rows into the 8x8 Raw Data layout at the one ingest
-point.** That point is `processNewImport` (cdr-import/autoImport.js), right
-after `getDisplayValues()` builds `cleanData`. Everything downstream then runs
-unchanged. That covers the DQE build (both INV-16 copies), QCD, CSR transfer,
+**Convert RingCentral rows into the 8x8 Raw Data layout before any reader sees
+them.** The converter writes the date's `Call_Legs_<date>` tab, and
+`processNewImport` (cdr-import/autoImport.js) and every other reader of that tab
+then run unchanged. That covers the DQE build (both INV-16 copies), QCD, CSR transfer,
 inbound / outbound / direct capture, the transfer + abandoned filters, the
 DQE Drill-Down and the Extraction Sidebar, and their test suites.
 
@@ -88,7 +104,7 @@ Positions are 0-based and the width is `MAX_COLS` = 44. The converter's
 | Col | 8x8 field | Read by | Call Records source | Confidence |
 |---|---|---|---|---|
 | 0 | Call ID | all | `Call Id` | sample |
-| 1 | Leg ID | all; QCD keys on leg `"1"` | `Hop Id` + 1 | **A1** |
+| 1 | Leg ID | all; QCD keys on legs `"1"`, `"3"`, `"4"`, `"5"` | `Hop Id` + 1 | **A1** |
 | 2 | Start Time (`MM/DD/YYYY HH:MM:SS`, **Pacific**) | all | `Date-Time` − 2 h | sample + owner |
 | 3 | Connected Time | inbound / outbound capture | start + Setup + IVR + Forwarding + Ringing, if answered | **A4** |
 | 4 | Stop Time | QCD, capture | start + `Length` | sample |

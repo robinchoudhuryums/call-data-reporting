@@ -1,0 +1,118 @@
+# Cutover plan: G1, ST4, ST1, G5, ST5 (planned 2026-12-28)
+
+Owner, 2026-12-28: the RingCentral cutover should happen this week. This block
+replaces the "Not batched: G1, ST4" and E2 / E3 lines of `262-scan.md` for these
+five items. E1 (ST3, ST2) is unchanged and comes after. Batch names here are
+R1-R4 (RingCentral), E2a (ST1, G5) and E3a (ST5): `/broad-implement R1`.
+
+## What the planning read found (each changes the design)
+
+1. **Every RingCentral abandoned call id would be stored as lost.** Run against
+   the real code: `classifyAbandonedCell_` and `sanitizeAbandonedCellForNeon_`
+   both read the sample id `s-a7860201b44e4z1a...` as a coerced number, because
+   it contains `e4`, and return "lost" / `#REBUILD`. An 8x8 id is unaffected.
+2. **Converting inside `processNewImport` is not enough.** The per-call and
+   Direct catch-ups, the deferred mirror, both per-call backfills, the bulk Neon
+   finish, every `diagnose*` / `preview*` tool, the filters, and the dashboard's
+   Caller Lookup and Callback worklist read the `Call_Legs_<date>` tab
+   themselves. So the TAB must hold converted rows: the export goes to its own
+   `RC_Calls_<date>` tab, and the converter writes `Call_Legs_<date>` from it.
+   No reader changes, and the untouched export stays for a re-conversion.
+3. **Leg numbers carry meaning (A1 is not enough).** `calcQcdReport` counts a
+   queue on leg "3", or on leg "1" when the call is internal, and an agent pickup
+   on leg "4" or "5". "Hop Id + 1" gives those only by luck. The converter must
+   number legs by ROLE.
+
+From RingCentral's published SDK definitions (`@rc-ex/core` 1.8.6; field names
+only, not behaviour): a Detailed Call Log leg has a time WITH its zone, an
+extension number, results including `Abandoned` and `Answered Elsewhere`, a
+`QueueForwarding` delegation type, and the other session's id on a warm transfer.
+It has no parent id, no hold time and no separate talk time.
+So the API answers several open questions the export cannot, and the converter's
+middle step must not depend on which of the two feeds it.
+
+## Blocked on the owner (R2 cannot start without the first two)
+
+- A Call Records export holding the staged calls (migration plan section 6).
+  Calls 1, 2, 3, 4 and 9 matter most.
+- The queue names and user names as set up in RingCentral. Same spelling as 8x8
+  and the roster means no remapping.
+- Before the 8x8 account closes: download every 8x8 call-detail export that may
+  still be needed. A date whose tab is pruned can only be rebuilt from its 8x8
+  export (Operator State #56).
+- Whether RingCentral API access is possible on this plan (decides R2's source
+  only if the export omits callers who hang up before a phone rings).
+
+## Batches, in order
+
+### R1 -- Safe to receive RingCentral data | needs nothing | do first
+- G1a | Read a number-shaped cell only when the WHOLE cell is a number, in all
+  three copies (Util.gs, NeonMirror.js, neonbackfill.js); pins with real-shaped
+  ids, alone and comma-joined, beside the existing 8x8 cases | S
+- G1b | Import the export into `RC_Calls_<date>`, from CSV or a pasted tab: never
+  taken for a `Call_Legs` tab, never pruned while unconverted, zone and day
+  checked | M
+- G1c | `diagnoseRingCentralExport` (read-only): each distinct call SHAPE and its
+  count (hops, types, responses, results, segments used), plus queue names not
+  recognized and user names not on the roster. No caller name, number or call id
+  is printed, so its log can be pasted into a chat | M
+- Deploy: cdr-import + cdr-report together (paired files), then the dashboard.
+
+### E2a -- Figures that agree across the cutover | needs nothing | while calls are staged
+- ST1 | "Same day, any window": for every DQE reader, a day read alone equals
+  that day inside a longer window; includes windows that span a queue rename and
+  a changed call-id format, which is what the cutover produces | M
+- G5 | The work-window pill states the selected department's own start (8:00 for
+  the CSR family), from its mapped queues; both starts when a view mixes them | S
+- Deploy: dashboard.
+
+### R2 -- The converter builds the real call tree | needs the staged-call export
+- G1d | Hops -> one neutral list of events -> the 8x8 tree: a main call with legs
+  numbered by role, one satellite row per agent ring (Parent Call ID, queue name
+  in Caller ID, `CallQueue (ext)` caller). The queue leg carries the queue wait,
+  not the whole call (the 60-second abandon rule reads it) | L
+- G1e | Extensions by name from the roster, where the export has only full
+  numbers | S
+- G1f | Each staged call is a fixture run through the REAL DQE, QCD, CSR,
+  inbound, outbound and Direct engines, against the hand-counted answers | M
+- G1g | Unknown shapes are named problems, never guesses. Fields with no source
+  (hold hang-up, IVR path, department label) stay empty and are listed | S
+- Not wired at the end of R2. Deploy: none needed.
+
+### R3 -- Switch it on | needs R2
+- G1h | `RC_Calls_<date>` -> `Call_Legs_<date>` -> the normal import, behind a
+  registered Script Property (default off). Any converter problem refuses the day
+  before anything is deleted or written | M
+- G1i | The switch-over day: RingCentral rows are added to that date's 8x8 rows,
+  so one date can hold both systems | S
+- G1j | Build-rules version + its Health entry, so converted dates are
+  tellable from 8x8 ones; retention keeps an export until its date is whole | S
+- G1k | Settings checklist as Operator State items: queue names, Dept Config,
+  roster extensions, `csr_team`, `DIAL_IN_LABELS`, excluded pseudo-agents, the two
+  dial-in numbers written into the QCD rules | S
+- Deploy: cdr-import + cdr-report together, then the dashboard.
+
+### R4 -- Prove a day before managers see it (ST4) | needs R3; before the switch is left on
+- ST4 | `runRingCentralDryRun(date)`: converts a day and runs every engine WITHOUT
+  writing, then compares per agent (answered, missed, talk time) and per queue
+  (offered, abandoned) with RingCentral's own Users / Queues reports for that
+  day. The verdict is `ok parity` / MISMATCH / INCONCLUSIVE, kept in the Run
+  Ledger | L
+- Changed from the scan's wording: the same call never exists in both systems, so
+  an 8x8-vs-RingCentral diff is impossible. RingCentral's own totals are the
+  independent check.
+- The DQE build writes as it computes, so a dry run needs an in-memory sheet
+  passed to it; the build itself (two identical copies) is not restructured.
+
+### E3a -- Release table | after the cutover
+- ST5 | `docs/release-status.md`, generated from the gate constants with
+  `--write` / `--check` like the module map, checked by CI; closes FO-262-61.
+  Property-driven switches are listed as "set on Health", since the repo cannot
+  see their live value | S-M
+
+## If cutover day comes before R4 is clean
+
+Nothing is lost by waiting: export each RingCentral day, keep the `RC_Calls`
+tabs, leave the switch off and import them once R4 reads clean. Until then the
+dashboard stops at the last 8x8 day and the missing-import alerts fire. Manual
+exports must be taken within RingCentral's own retention, which is unconfirmed.
