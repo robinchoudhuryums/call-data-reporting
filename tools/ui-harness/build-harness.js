@@ -206,6 +206,7 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
     },
     // D1: the Direct Calls report -- a dept run is clamped + gappy, the
     // company run is clean (its prior chips render).
+    getDirectCallerDepts: function () { return P['direct-callers']; },   // DWC-1 (admin only)
     getDirectCallReport: function (req) { return P[(req && req.department) ? 'direct-30d' : 'direct-all-clean']; },
     // SB-5 (owner 2026-10-28): the Inbound report had no mock, so no gate ever
     // rendered it. Company view and a dept view, each with total = answered +
@@ -671,7 +672,11 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
         const iso = d.toISOString().slice(0, 10);
         if (iso < from) break;
         const wd = d.getUTCDay();
-        if (wd !== 0 && wd !== 6) {
+        if (wd !== 0 && wd !== 6 && req && req.view === 'direct') {   // DDS-1
+          days.push({ date: iso, directAnswered: 1 + (n % 4), directMissed: n % 3, directBusy: n % 5 === 0 ? 1 : 0,
+            directOut: n % 4, directOutConnected: n % 2, directOutside: n % 3 });
+          n++;
+        } else if (wd !== 0 && wd !== 6) {
           days.push({ date: iso, rung: 12 + (n % 5), answered: 10 + (n % 4), missed: 2 + (n % 3),
             outbound: iso >= '2026-07-10' ? 3 + (n % 6) : null,
             outboundConnected: iso >= '2026-07-10' ? 2 + (n % 3) : null,
@@ -683,6 +688,7 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       return { meta: { agentName: (req && req.agentName) || 'Test Agent', department: 'CSR',
           unrostered: false, rosterHomes: ['CSR'], from: from, to: to, maxDays: 31,
           totalActiveDays: days.length, shown: Math.min(days.length, 31),
+          view: (req && req.view) || undefined, directAvailable: true,
           outboundAvailable: true, outboundCaptureStart: '2026-07-10', computeMs: 12 },
         days: days.slice(0, 31) };
     },

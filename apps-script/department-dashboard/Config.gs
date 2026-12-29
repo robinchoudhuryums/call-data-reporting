@@ -715,7 +715,7 @@ const TEAM_AVG_EXCLUDES = Object.freeze({
 });
 
 /**
- * Human-readable work-window strings surfaced as a pill on the My
+ * Human-readable work-window strings surfaced in the table ⓘ on the My
  * Department page so managers see at a glance what time-of-day the
  * Rung / Missed / Answered / TTT / ATT columns are scoped to. The
  * pipeline's source-of-truth lives in cdr-import's buildDQEHistoricalData.js
@@ -740,7 +740,7 @@ const DASHBOARD_AFTER_HOURS_WINDOW = Object.freeze({
 // the queues in DQE_EARLY_QUEUES only. Pinned against those constants by
 // cross-file-pins (the INV-06 family). Two pages state it: the agent page
 // (CL-8, agentWorkWindow_, naming the queues) and, since G5, the My Department
-// work-window pill, which reads the selected department's mapped queues
+// work-window text, which reads the selected department's mapped queues
 // (InboundReport.gs::deptWorkWindowKind_) and shows both starts when they mix.
 const DASHBOARD_EARLY_WINDOW = Object.freeze({
   pst: '6:00 AM – 3:00 PM PST',

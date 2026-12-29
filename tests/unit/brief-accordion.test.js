@@ -232,11 +232,14 @@ test('8: the panel store joins a request already out and serves a finished one a
 test('8: a failed prefetch is never kept -- the open retries', function () {
   const p = preSandbox();
   const errs = [];
-  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR', null, function (e) { errs.push(e); });
+  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR', '', null, function (e) { errs.push(e); });
   p.f.calls[0].fail(new Error('boom'));
   assert.equal(errs.length, 1);
-  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR');
+  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR', '');
   assert.equal(p.f.calls.length, 2, 'the next ask sends again');
+  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR', 'direct');
+  assert.equal(p.f.calls.length, 3, 'DDS-1: the Direct view\'s strip is its own answer');
+  assert.equal(p.f.calls[2].arg.view, 'direct');
 });
 
 test('8: the store is capped, oldest out first', function () {
@@ -247,10 +250,10 @@ test('8: the store is capped, oldest out first', function () {
 });
 
 test('8: the panel reads through the store; hover and focus on either agent table prefetch', function () {
-  assert.match(extractFn(S10, 'apLoadStrip_'), /apPreStrip_\(AP_\.agent, AP_\.from, AP_\.to, AP_\.dept,/);
+  assert.match(extractFn(S10, 'apLoadStrip_'), /apPreStrip_\(AP_\.agent, AP_\.from, AP_\.to, AP_\.dept, AP_\.view,/);
   assert.match(extractFn(S10, 'apSelectDay_'), /apPreDay_\(AP_\.agent, date, AP_\.dept,/);
   const wire = extractFn(S10, 'apPreWire_');
-  assert.match(wire, /tr\.closest\('#agents-tbody, #agents-ob-tbody'\)/);
+  assert.match(wire, /tr\.closest\('#agents-tbody, #agents-ob-tbody, #agents-dc-tbody'\)/);
   assert.match(wire, /addEventListener\('mouseover'/);
   assert.match(wire, /addEventListener\('focusin'/);
   const row = extractFn(S10, 'apPrefetchRow_');

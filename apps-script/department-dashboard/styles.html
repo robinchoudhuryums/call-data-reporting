@@ -394,32 +394,6 @@
   }
   .freshness-pill--subtle:not(.is-stale) .freshness-date { color: var(--muted); }
 
-  /* Work-window pill (E2, Phase E). Inline mono kicker below the
-     dept-page controls explaining what time-of-day the Rung /
-     Missed / Answered / TTT / ATT columns are scoped to. Lighter
-     weight than the freshness pill -- this is reference info, not
-     a status indicator. Hidden until the client populates it from
-     window.__WORK_WINDOW__. */
-  .work-window-pill {
-    display: none;
-    margin: 0 0 12px;
-    padding: 4px 10px;
-    font-family: var(--mono);
-    font-size: 10px;
-    line-height: 1.4;
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-    color: var(--muted);
-    background: var(--paper-2);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    width: max-content;
-    max-width: 100%;   /* G5: a department on both starts has a longer line -- wrap, never widen the page */
-    box-sizing: border-box;
-  }
-  .work-window-pill strong { color: var(--ink); font-weight: 500; }
-  .work-window-pill .work-window-sep { color: var(--line-2, var(--line)); margin: 0 6px; }
-
   /* Days-to-violation forecast banner (E9, Phase E). Compact
      warn-soft block above the QCD KPI tiles when a linear regression
      on the last 7 days of abandonedPct projects an abandon-threshold
@@ -5961,6 +5935,20 @@
   /* DO-1: the Direct figures' small "+N to outside numbers" line. */
   .dc-ext-line { font-size: 11px; color: var(--muted); font-weight: 400; white-space: nowrap; margin-top: 1px; }
   .lb-bar-td .dc-ext-line { text-align: right; }
+  /* DWC-1: the admin-only "who called" cells -- the rate over its count. */
+  .dcw-cell { display: inline-block; white-space: nowrap; }
+  /* Three more columns in the same width: tighter cells and headers, so the
+     table still fits its column (AC-1 leaves nothing to clip an overflow). */
+  .agents-dc.is-who th, .agents-dc.is-who td { padding-left: 7px; padding-right: 7px; }
+  .agents-dc.is-who thead th { font-size: 10px; letter-spacing: 0.06em; }
+  .agents-dc.is-who thead th.num .arrow { margin-left: 1px; }
+  .agents-dc.is-who thead tr.lb-groups th { white-space: normal; vertical-align: bottom; }
+  #dept-page .agents-dc.is-who td.lb-bar-td { min-width: 128px; width: 19%; }
+  /* Between 1200 px and here the side column leaves less than the table needs:
+     scroll sideways (as below 1200 px) rather than run over the side cards. */
+  @media (max-width: 1320px) { #dept-page .agents-table-wrap.is-who { overflow-x: auto; } }
+  .dcw-cell small { display: block; font-size: 11px; color: var(--muted); }
+  .dcw-cell.is-low { color: var(--bad); font-weight: 600; }
   /* DID-2: how outside callers reached the person -- may wrap, it is a sentence. */
   .dc-via-line { white-space: normal; }
   .ob-split-sub .dc-via-line { margin-top: 6px; }

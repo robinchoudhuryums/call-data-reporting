@@ -720,7 +720,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   the build GAINED). **`queueSplitSample.js` is the SIXTH** (P-5): same
   helper, same R18e ext fallback, same pin, and `queue-split-sample.test.js`
   drives it against the REAL build too. NOT retroactive: a stored row keeps
-  its old numbers until the date is rebuilt (Operator State #67). The My Department pill
+  its old numbers until the date is rebuilt (Operator State #67). The My Department ⓘ
   states the selected dept's own start, or both (G5, `work-window-pill.test.js`);
   the agent app names the early queues (CL-8).
 
@@ -1906,7 +1906,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   (E2/E3/E4/E9) · the My Department export (one grid, CSV + TSV) · draggable
   modals · the Help FAB. The server rules inside them stay pinned where they
   were: INV-39 (the admin-field strip), INV-53 (floaters out of every total),
-  INV-06 (the work-window pill mirrors the pipeline constants).
+  INV-06 (the work-window text mirrors the pipeline constants).
 - **Floater-awareness in the agent reports (INV-53 expansion, Phase D+1).**
   The agent-level reports extend the Phase D My Department contract (the
   Performance and Compare Ranges reports carried it too, until both were

@@ -210,6 +210,19 @@ async function openDept(page, meta) {
       record('MFC-4: for a manager "Show in the agent table" opens the Direct view on this page, not the admin modal',
         before.label === 'Show in the agent table' && before.dir !== 'direct' && !after.modal && after.dir === 'direct' && after.rows > 0 && after.dcShown,
         JSON.stringify({ before: before, after: after }));
+      // DWC-1 is admin-only; DDS-1 is not.
+      await page.evaluate(() => document.querySelector('#agents-dc-tbody tr[data-agent]').click());
+      await page.waitForTimeout(1200);
+      const mg = await page.evaluate(() => ({
+        heads: document.querySelectorAll('#agents-dc-table > thead > tr:last-child > th').length,
+        who: document.querySelectorAll('.dcw-cell').length, note: !!(document.getElementById('agents-dc-who') || {}).offsetParent,
+        asked: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDirectCallerDepts').length,
+        sub: (document.querySelector('#ap-panel .ap-sub') || {}).textContent || '' }));
+      record('DWC-1: a manager\'s Direct view has no who-called columns or line, and never asks for them',
+        mg.heads === 6 && !mg.who && !mg.note && mg.asked === 0, JSON.stringify(mg));
+      record('DDS-1: a manager\'s panel under a Direct row counts direct calls too', /^Days with direct calls/.test(mg.sub), mg.sub);
+      await page.evaluate(() => document.querySelector('#agents-dc-tbody tr[data-agent]').click());
+      await page.waitForTimeout(500);
       await page.click('#dept-dir-switch [data-dir-pick="both"]');
       await page.waitForTimeout(600);
     }
@@ -488,8 +501,8 @@ async function openDept(page, meta) {
   // ---- DV-1: the four views ------------------------------------------------
   await pick('in');
   v = await view();
-  record('Inbound restores the original inbound table and Team Rings only, with no ⓘ',
-    v.dir === 'in' && v.inShown && !v.obShown && !v.dcShown && v.rings && !v.tob && !v.infoShown,
+  record('Inbound restores the original inbound table and Team Rings only; its ⓘ states the work window (WWP-2)',
+    v.dir === 'in' && v.inShown && !v.obShown && !v.dcShown && v.rings && !v.tob && v.infoShown && /^Queue calls are counted from /.test(v.info) && !/far end/.test(v.info),
     JSON.stringify({ dir: v.dir, i: v.inShown, o: v.obShown, rings: v.rings, tob: v.tob, info: v.infoShown }));
   record('the Inbound button reads pressed', (await pressed('in')) === 'true' && (await pressed('both')) === 'false');
   let stored = await page.evaluate(() => localStorage.getItem('cdr.dept.direction'));
@@ -683,10 +696,37 @@ async function openDept(page, meta) {
     record('DV-1: Direct shows the Direct table and the Team Direct Calls panel only, with no second request',
       dv.dir === 'direct' && dv.dc && !dv.inb && !dv.ob && !dv.rings && !dv.tob && dv.tdc && dv.calls === callsBefore,
       JSON.stringify(dv).slice(0, 200));
-    record('DV-1: one row per agent the report carries, headed Agent / Answered / missed / Ans % / Connected / not / Conn % / Avg talk',
+    record('DV-1: one row per agent the report carries, headed Agent / Answered / missed / Ans % / Connected / not / Conn % / Avg talk, then who called (admin)',
       dv.rows === d30.agents.length
-        && JSON.stringify(dv.heads) === JSON.stringify(['Agent', 'Answered / missed', 'Ans %', 'Connected / not', 'Conn %', 'Avg talk']),
+        && JSON.stringify(dv.heads) === JSON.stringify(['Agent', 'Answered / missed', 'Ans %', 'Connected / not', 'Conn %', 'Avg talk', 'Own dept', 'Other depts', 'Outside']),
       JSON.stringify(dv.heads));
+    // DWC-1 (owner 2026-12-29): the answer rate by who called -- one request
+    // for this window, the count under every rate, the low cell marked.
+    {
+      const who = require('./payloads/direct-callers.json');
+      const w = await page.evaluate(() => ({
+        rows: Array.from(document.querySelectorAll('#agents-dc-tbody tr[data-agent]')).map((r) => ({
+          agent: r.getAttribute('data-agent'),
+          cells: Array.from(r.querySelectorAll('.dcw-cell')).map((c) => c.textContent),
+          low: r.querySelectorAll('.dcw-cell.is-low').length,
+          tip: (r.querySelectorAll('.dcw-cell')[1] || { title: '' }).title })),
+        total: Array.from(document.querySelectorAll('#agents-dc-tfoot .dcw-cell')).map((c) => c.textContent),
+        note: (document.getElementById('agents-dc-who') || {}).textContent || '',
+        calls: (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getDirectCallerDepts').map((c) => c.args[0]),
+        wide: (function () { const x = document.getElementById('agents-dc-wrap'); return [x.scrollWidth, x.clientWidth, document.documentElement.scrollWidth, window.innerWidth]; })() }));
+      const cell = (c) => Math.round(c.rate) + '%' + c.answered + '/' + (c.answered + c.missed);
+      record('DWC-1: each agent\'s rate by own / other departments / outside equals the server\'s, with its count; the lower ones are marked',
+        w.rows.length === who.agents.length && w.rows.every((r) => { const a = who.agents.find((x) => x.agent === r.agent);
+          return r.cells[0] === cell(a.own) && r.cells[1] === (a.lower ? '▼ ' : '') + cell(a.other) && r.cells[2] === cell(a.outside) && r.low === (a.lower ? 1 : 0); })
+          && w.rows.some((r) => r.low) && w.rows.some((r) => !r.low),
+        JSON.stringify(w.rows.slice(0, 2)));
+      record('DWC-1: one request for the window the table shows; the total row and the line under the table say the pooled answer and the coverage',
+        w.calls.length === 1 && w.calls[0].department === 'CSR' && w.calls[0].to === d30.meta.to
+          && w.total[1] === cell(who.totals.other) && /by who called: own department \d+% \(\d+ of \d+\)/.test(w.note)
+          && /1 of the \d+ agents with 5 or more/.test(w.note) && /no roster column/.test(w.note) && /Covers \d+ of the \d+ days/.test(w.note),
+        JSON.stringify({ calls: w.calls, total: w.total, note: w.note }));
+      record('DWC-1: the three extra columns do not push the page sideways', w.wide[2] <= w.wide[3], JSON.stringify(w.wide));
+    }
     record('DV-1: the most-rung agent leads, and their bar adds up to every call that rang their line',
       dv.barSum === (a0.ibAnswered || 0) + (a0.ibMissedFree || 0) + (a0.ibMissedBusy || 0)
         && dv.nums.replace(/\s/g, '') === (a0.ibAnswered || 0) + '/' + (a0.ibMissedFree || 0)
@@ -722,6 +762,26 @@ async function openDept(page, meta) {
     await page.waitForTimeout(900);
     const dp = await page.evaluate(() => { const p = document.getElementById('ap-panel'); return { open: !!p, inDc: !!p && !!p.closest('#agents-dc-tbody') }; });
     record('DV-1: a Direct row opens the inline agent panel beneath it', dp.open && dp.inDc, JSON.stringify(dp));
+    // DDS-1 (owner 2026-12-29): the boxes under a Direct row count direct
+    // calls (they read "0 ans / 0 miss", the queue figures), and the day opens
+    // on its Direct calls tab; another view goes back to the queue figures.
+    {
+      const box = () => page.evaluate(() => { const p = document.getElementById('ap-panel');
+        const last = p ? Array.from(p.querySelectorAll('.ap-day')).pop() : null;
+        const strips = (window.__HARNESS__.calls || []).filter((c) => c.fn === 'getAgentDayStrip');
+        return { sub: p ? p.querySelector('.ap-sub').textContent : '', line: last ? last.querySelector('.ap-day-f').textContent : '', title: last ? last.title : '',
+          tab: p && p.querySelector('.ap-tab.is-on') ? p.querySelector('.ap-tab.is-on').getAttribute('data-ap-tab') : '',
+          view: strips.length ? strips[strips.length - 1].args[0].view : null }; });
+      const b1 = await box();
+      record('DDS-1: under a Direct row the day boxes count direct calls and the day opens on the Direct calls tab',
+        /^Days with direct calls/.test(b1.sub) && b1.line === '1 ans · 0 miss' && /calls? to colleagues/.test(b1.title) && b1.tab === 'direct' && b1.view === 'direct',
+        JSON.stringify(b1));
+      await pick('in'); await page.waitForTimeout(900);
+      const b2 = await box();
+      record('DDS-1: switching to Inbound reloads the open panel with the queue figures',
+        /^Days with activity/.test(b2.sub) && b2.line === '10 ans · 2 miss' && b2.tab === 'in', JSON.stringify(b2));
+      await pick('direct'); await page.waitForTimeout(900);
+    }
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);
 
     // A panel row opens the Direct view at that agent (from another view too).

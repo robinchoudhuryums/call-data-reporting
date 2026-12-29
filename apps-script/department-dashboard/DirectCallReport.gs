@@ -575,6 +575,149 @@ function directCallViaRows_(conn, scope, from, to) {
   }
 }
 
+// ── DWC-1 (owner 2026-12-29): who called -- own department vs others ────────
+//
+// The owner's question: do people answer a direct call from their own
+// department and let one from anywhere else ring? For each agent, the calls
+// that rang their own line in the work window, split by who placed them:
+//   own      -- a colleague who shares a roster department with the agent;
+//   other    -- a colleague rostered only in other departments;
+//   unlisted -- a colleague on no roster column, so their department is unknown
+//               (counted and shown, never guessed into either side);
+//   outside  -- an outside caller.
+// The rate is the Direct report's own: answered / (answered + missed while
+// free); a ring missed while already on another call is counted beside it.
+//
+// ADMIN-ONLY, on its own endpoint: getDirectCallReport's payload is cached and
+// manager-visible, so this must never ride in it. No name of a caller, no
+// number and no hash leaves here -- only departments and counts. The per-call
+// list (`direct_calls`) is the only store that names the caller; it starts
+// later than the per-day history and has no sheet copy, so meta says how many
+// of the window's days it covers and an outage reads "unavailable", never 0.
+
+var DIRECT_CALLER_GROUPS_ = ['own', 'other', 'unlisted', 'outside'];
+// The headline compares only agents with at least this many answerable calls
+// from EACH side, and calls the rates different past this many points.
+var DIRECT_CALLER_MIN_CALLS_ = 5;
+var DIRECT_CALLER_GAP_PTS_ = 10;
+
+/** PURE. A zeroed { own, other, unlisted, outside } block. */
+function dcCallerZero_() {
+  var out = {};
+  DIRECT_CALLER_GROUPS_.forEach(function (g) { out[g] = { answered: 0, missed: 0, busy: 0, rate: null }; });
+  return out;
+}
+
+/** PURE. Which group a call from `caller` (side 'int' | 'ext') is for this agent. */
+function dcCallerGroup_(side, caller, agentDepts, homesByName) {
+  if (side === 'ext') return 'outside';
+  var homes = (caller && Object.prototype.hasOwnProperty.call(homesByName, caller)) ? homesByName[caller] : null;
+  if (!homes || !homes.length) return 'unlisted';
+  return homes.some(function (d) { return agentDepts.indexOf(d) !== -1; }) ? 'own' : 'other';
+}
+
+/**
+ * PURE. rows: [{ agent, dept, side, caller, outcome, n }]; homesByName:
+ * { rosterName: [dept, ...] } (buildDeptsByAgent_, INV-04 exact). Returns
+ * { agents: [{ agent, dept, own, other, unlisted, outside, otherDepts }],
+ *   totals, compare: { agents, lower, minCalls, gapPts } }.
+ */
+function directCallerDeptsFold_(rows, homesByName) {
+  homesByName = homesByName || {};
+  var byKey = {}, totals = dcCallerZero_();
+  var add = function (cell, outcome, n) {
+    if (outcome === 'answered') cell.answered += n;
+    else if (outcome === 'missed_busy') cell.busy += n;
+    else cell.missed += n;
+  };
+  (rows || []).forEach(function (r) {
+    var agent = String((r && r.agent) || '').trim(), dept = String((r && r.dept) || '').trim();
+    var n = Number(r && r.n) || 0;
+    if (!agent || !n) return;
+    var key = JSON.stringify([agent, dept]);
+    var a = byKey[key];
+    if (!a) { a = byKey[key] = dcCallerZero_(); a.agent = agent; a.dept = dept; a.from = {}; }
+    var mine = (Object.prototype.hasOwnProperty.call(homesByName, agent) ? homesByName[agent] : []).concat(dept ? [dept] : []);
+    var caller = String((r && r.caller) || '').trim();
+    var g = dcCallerGroup_(r.side, caller, mine, homesByName);
+    add(a[g], r.outcome, n);
+    add(totals[g], r.outcome, n);
+    if (g === 'other') {
+      var from = homesByName[caller].join(' / ');
+      add(a.from[from] || (a.from[from] = { dept: from, answered: 0, missed: 0, busy: 0, rate: null }), r.outcome, n);
+    }
+  });
+  var rate = function (c) { c.rate = directCallAnswerRate_(c.answered, c.missed); return c; };
+  var compare = { agents: 0, lower: 0, minCalls: DIRECT_CALLER_MIN_CALLS_, gapPts: DIRECT_CALLER_GAP_PTS_ };
+  var agents = Object.keys(byKey).map(function (k) {
+    var a = byKey[k];
+    DIRECT_CALLER_GROUPS_.forEach(function (g) { rate(a[g]); });
+    a.otherDepts = Object.keys(a.from).map(function (d) { return rate(a.from[d]); }).sort(function (x, y) {
+      return (y.answered + y.missed + y.busy) - (x.answered + x.missed + x.busy) || (x.dept < y.dept ? -1 : 1);
+    });
+    delete a.from;
+    // Too few calls on either side says nothing either way.
+    a.comparable = (a.own.answered + a.own.missed) >= DIRECT_CALLER_MIN_CALLS_
+      && (a.other.answered + a.other.missed) >= DIRECT_CALLER_MIN_CALLS_;
+    a.lower = a.comparable && a.own.rate - a.other.rate >= DIRECT_CALLER_GAP_PTS_;
+    if (a.comparable) compare.agents++;
+    if (a.lower) compare.lower++;
+    return a;
+  });
+  DIRECT_CALLER_GROUPS_.forEach(function (g) { rate(totals[g]); });
+  return { agents: agents, totals: totals, compare: compare };
+}
+
+/**
+ * Public, ADMIN-ONLY: getDirectCallerDepts({ from, to, department }) for one
+ * department's agents. NOT cached (it follows live roster edits, and its only
+ * reader is one admin view). `from` / `to` are the window the Direct view is
+ * showing (already clamped to the last imported date).
+ */
+function getDirectCallerDepts(req) {
+  assertAdmin_();
+  var scope = directCallResolveRequest_(req);
+  if (!scope.dept) throw new Error('department is required.');
+  var out = { meta: { from: scope.from, to: scope.to, department: scope.dept, available: false,
+    days: 0, historyDays: 0, captureStart: null }, agents: [], totals: dcCallerZero_(),
+    compare: { agents: 0, lower: 0, minCalls: DIRECT_CALLER_MIN_CALLS_, gapPts: DIRECT_CALLER_GAP_PTS_ } };
+  var conn = null;
+  try {
+    conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
+    if (!conn) return out;
+    var win = "c.call_date BETWEEN '" + scope.from + "'::date AND '" + scope.to + "'::date"
+      + dcExcSql_(scope.from, scope.to, scope.dept);
+    var sql = "SELECT json_build_object("
+      + "'rows', (SELECT COALESCE(json_agg(t), '[]') FROM (SELECT c.agent_name AS agent, c.department AS dept, c.side, "
+      +   "CASE WHEN c.side = 'int' THEN c.other_name END AS caller, c.outcome, count(*) AS n FROM direct_calls c "
+      +   "WHERE c.direction = 'in' AND c.in_window AND c.department = " + directCallSqlLit_(scope.dept) + ' AND ' + win
+      +   ' GROUP BY 1, 2, 3, 4, 5) t), '
+      + "'days', (SELECT count(DISTINCT c.call_date) FROM direct_calls c WHERE " + win + '), '
+      + "'historyDays', (SELECT count(DISTINCT c.call_date) FROM direct_call_history c WHERE " + win + '), '
+      + "'captureStart', (SELECT to_char(min(c.call_date), 'YYYY-MM-DD') FROM direct_calls c)"
+      + ')::text AS j';
+    var stmt = conn.createStatement();
+    try { stmt.setQueryTimeout(30); } catch (eT) { /* best-effort bound */ }
+    var rs = stmt.executeQuery(sql);
+    var j = rs.next() ? rs.getString('j') : null;
+    if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'direct');
+    rs.close(); stmt.close();
+    var o = j ? JSON.parse(j) : null;
+    if (!o) return out;
+    var folded = directCallerDeptsFold_(o.rows || [], buildDeptsByAgent_());
+    out.agents = folded.agents; out.totals = folded.totals; out.compare = folded.compare;
+    out.meta.available = true;
+    out.meta.days = Number(o.days) || 0;
+    out.meta.historyDays = Number(o.historyDays) || 0;
+    out.meta.captureStart = o.captureStart || null;
+  } catch (e) {
+    Logger.log('getDirectCallerDepts: ' + (e && e.message ? e.message : e));
+  } finally {
+    if (conn) { try { conn.close(); } catch (e2) {} }
+  }
+  return out;
+}
+
 /**
  * CNH-1 (cycle 262 Batch 2, scan F3). A `line` group's number is judged by the
  * repair's own proof before anything reads it (Util.gs::dialInVerdict_), one

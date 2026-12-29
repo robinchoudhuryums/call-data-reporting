@@ -412,14 +412,6 @@
            below is the sticky element now (CSS position:sticky on
            #dept-page .controls), so the real date inputs stay reachable. -->
 
-      <!-- Work-window pill (E2). Populated from window.__WORK_WINDOW__
-           at init time so the strings come from the dashboard's
-           Config.gs rather than a hardcoded HTML literal. Tells
-           managers what time-of-day Rung / Missed / Answered /
-           TTT / ATT are scoped to (INV-06) for the SELECTED
-           department: the CSR queues start earlier (G5). -->
-      <div id="work-window-pill" class="work-window-pill" aria-label="Work window"></div>
-
       <!-- (R10-1: the quick-start chip row moved into the Help modal.) -->
 
       <div class="controls">
@@ -661,6 +653,8 @@
            with the Team Direct Calls card, TDC_). Rendered by dcViewRender_. -->
       <div id="agents-dc-wrap" class="agents-table-wrap" style="display:none;">
         <div id="agents-dc-note" class="ds-note" style="display:none;"></div>
+        <!-- DWC-1: who called, admin's own view only (dcwNoteText_). -->
+        <div id="agents-dc-who" class="ds-note" style="display:none;"></div>
         <table id="agents-dc-table" class="agents agents-ob agents-dc" aria-label="Agents: direct calls">
           <thead id="agents-dc-thead"></thead>
           <tbody id="agents-dc-tfoot" class="agents-totals"></tbody>
@@ -1826,7 +1820,7 @@
               <li><strong>TTT &middot; ATT</strong> &mdash; Total and Average Talk Time on answered queue calls.</li>
               <li><strong>Avg Abd Wait &middot; CSR Avg Abd Wait</strong> &mdash; average time abandoning callers waited, dept-wide and CSR-specific.</li>
             </ul>
-            <p>The work window is <strong>8:30 AM&ndash;5:00 PM CST</strong>, and starts at <strong>8:00 AM</strong> for the CSR queues. The pill on the page shows the one your department uses. Rings outside it appear in the Missed timeline but don&rsquo;t count toward Missed/Answered.</p>
+            <p>The work window is <strong>8:30 AM&ndash;5:00 PM CST</strong>, and starts at <strong>8:00 AM</strong> for the CSR queues. The &#9432; beside the agent table&rsquo;s title shows the one your department uses. Rings outside it appear in the Missed timeline but don&rsquo;t count toward Missed/Answered.</p>
           </section>
           <section class="help-topic" id="help-topic-source" hidden>
             <h3>Source &amp; floaters</h3>
@@ -1968,7 +1962,7 @@
             <ul>
               <li><strong>My table is empty.</strong> Check the From/To dates first. If they look right, the Diagnostics panel&rsquo;s &ldquo;Roster agents with no data in this range&rdquo; lists who was expected but absent.</li>
               <li><strong>Numbers look stale.</strong> Check the header freshness pill &mdash; if it&rsquo;s orange (36h+), the daily import likely hasn&rsquo;t run. Reports can serve a cached copy for up to 6 hours, but new mornings&rsquo; data refreshes them within minutes of the ingest.</li>
-              <li><strong>More missed timestamps than the Missed count.</strong> Rings outside the work window (the pill on the page) show in the timeline but don&rsquo;t count toward Missed.</li>
+              <li><strong>More missed timestamps than the Missed count.</strong> Rings outside the work window (see the &#9432; beside the agent table&rsquo;s title) show in the timeline but don&rsquo;t count toward Missed.</li>
               <li><strong>An agent shows in two departments.</strong> That&rsquo;s expected &mdash; agents can be on multiple rosters and appear under each.</li>
               <li><strong>Inbound vs QCD abandonment differ.</strong> They use different sources and definitions; Inbound is being vetted, which is why it&rsquo;s admin-only for now.</li>
             </ul>

@@ -1895,16 +1895,15 @@
     pill.style.display = '';
   }
 
-  // Work-window pill (E2, Phase E). Reads window.__WORK_WINDOW__
-  // (injected server-side by workWindowPayload_) and populates the
-  // static pill markup: at boot, and again whenever refresh() loads a
-  // department -- the CSR queues start half an hour earlier (G5, R49),
-  // so the window belongs to the SELECTED department.
-  function initWorkWindowPill_() {
-    const pill = $('work-window-pill');
-    if (!pill) return;
+  // The SELECTED department's work window as one plain sentence, for the ⓘ
+  // beside the agent table's title (obInfoSync_). From window.__WORK_WINDOW__
+  // (workWindowPayload_ on the server): the CSR queues start half an hour
+  // earlier (G5, R49), so the window belongs to the department. It was a pill
+  // across the top of the page (E2) until the owner asked for it to move out
+  // of the way (WWP-2, 2026-12-29).
+  function workWindowText_() {
     const ww = window.__WORK_WINDOW__;
-    if (!ww || (!ww.pst && !ww.cst)) return;
+    if (!ww || (!ww.pst && !ww.cst)) return '';
     const dept = getRequestedDept();
     const byDept = ww.byDept || {};
     const own = (dept && Object.prototype.hasOwnProperty.call(byDept, dept)) ? byDept[dept] : null;
@@ -1912,22 +1911,11 @@
     const both = !!(own && own.kind === 'both' && ww.earlyCst);
     const pst = early ? ww.earlyPst : ww.pst;
     const cst = early ? ww.earlyCst : ww.cst;
-    const parts = [];
-    if (pst) parts.push('<strong>' + escapeHtml(pst) + '</strong>');
-    if (cst) parts.push('<strong>' + escapeHtml(cst) + '</strong>');
     // '8:00 AM – 5:00 PM CST' -> '8:00 AM CST'
     const earlyStart = both ? String(ww.earlyCst).split(/\s+[–-]\s+/)[0] + ' CST' : '';
-    if (both) parts.push('some queues from <strong>' + escapeHtml(earlyStart) + '</strong>');
-    pill.innerHTML = 'Work window ' + parts.join('<span class="work-window-sep">&middot;</span>');
-    pill.setAttribute('data-window', early ? 'early' : (both ? 'both' : 'standard'));
-    pill.setAttribute('title',
-      'Rung / Missed / Answered / TTT / ATT columns are scoped to this work window. '
-      + (both ? 'Calls on ' + (own.earlyQueues || []).join(', ') + ' count from ' + earlyStart + '. ' : '')
-      + 'Calls before or after this window appear in the Missed Calls raw timestamps '
-      + 'but are not counted in the headline totals.');
-    // 'block', not '': the class itself is display:none, so clearing the inline
-    // style left the pill hidden from the day it shipped (WWP-1).
-    pill.style.display = 'block';
+    return 'Queue calls are counted from ' + (cst || pst) + (cst && pst ? ' (' + pst + ')' : '')
+      + (both ? '; calls on ' + (own.earlyQueues || []).join(', ') + ' from ' + earlyStart : '') + '. '
+      + 'Calls outside those hours show in the Missed Calls times but are not in these figures.';
   }
 
   function toIsoDate(d) {

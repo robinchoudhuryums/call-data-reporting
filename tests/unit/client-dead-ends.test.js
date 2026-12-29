@@ -460,7 +460,7 @@ test('F16 / F17: isAdminView_ is the admin who is NOT previewing a manager, and 
 test('F18: an open agent panel re-opens when its row now belongs to another department', function () {
   const re = between(src('script-10-escalations.html'), /function apReattach_\(/, /\n  \}\n/);
   assert.match(re, /const rowDept = rows\[idx\]\.getAttribute\('data-dept'\)/);
-  assert.match(re, /if \(win\.from !== AP_\.from \|\| win\.to !== AP_\.to \|\| rowDept !== AP_\.dept\) \{\s*const agent = AP_\.agent;\s*apClose_\(false\);\s*apOpen_\(agent, idx\);/);
+  assert.match(re, /if \(win\.from !== AP_\.from \|\| win\.to !== AP_\.to \|\| rowDept !== AP_\.dept \|\| apView_\(\) !== AP_\.view\) \{\s*const agent = AP_\.agent;\s*apClose_\(false\);\s*apOpen_\(agent, idx\);/);
 });
 
 test('F19: the missed section\'s stale-reply key carries the include switch', function () {

@@ -6,7 +6,7 @@ Phase: implement
 Scope: broad (/broad-scan, whole codebase)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-12-28
+Updated: 2026-12-29
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -62,8 +62,12 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-262-61 | docs + comments: nothing fails when a released surface is still described as admin-only; ST5 (E3), the generated table, is the lasting guard | -> roadmap (carried in docs/next-steps.md)
 - FO-262-62 | Data.gs applyQueueSplitToRows_ + script-5-dept.html: a renamed queue not yet mapped in Dept Config makes a longer window count NONE of the new days for that department, with nothing on My Department saying so (only Health `queue-unmapped`); the RingCentral switch must map every new name before the first import under it | -> this cycle (R3, G1k)
 - FO-262-63 | script-9-inbound-direct.html + dashboard.html: the Inbound "before 8:30 AM CST" row and window note, the Direct Calls note and the direct-line "Work hours" row state one start; Inbound already counts the CSR queues from 8:00 (PC-9) | -> next audit
+- FO-262-64 | dashboard script-10-escalations.html: an overdue escalation still shows a ⚑ flag, where the brief's red mark is now an exclamation mark; choice: change it too, or keep the two apart | -> decision
 
 ## OPEN NOW (read this first)
+- **2026-12-29 -- four owner requests after the PR 462 deploy DONE (block `.cycle/blocks/262-owner-notes-1229.md`).** WWP-2 the work-window pill is gone, its text leads the agent table's ⓘ; DDS-1 the panel under a Direct row counts direct calls (it read "0 ans / 0 miss", the queue figures); DWC-1 admin-only answer rate by who called (own department / other departments / outside) on the Direct view; the brief's red flag is a red exclamation mark.
+  **RingCentral:** the owner ran "Find test calls by date" (10/30 to 12/29). MISSING: one phone rang and another person answered, warm transfer, blind transfer, one user calling another. Not checkable: a hang-up on hold. So FIVE calls to stage, on one day, then paste "Check API access" and "Describe this export" for that day -> **R2**.
+  **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t (restarted from main after PR 462 merged); no PR (not asked). Owner-side: deploy the dashboard only; walk S56 / S57 / S67's new steps.
 - **2026-12-28 -- /broad-implement E2a (ST1, G5) DONE (block `.cycle/blocks/262-e2a-broad-implement.md`).** The My Department work-window line states the selected department's own start; it had never been visible since it shipped (WWP-1), now it is. New `same-day-any-window.test.js` drives every DQE reader over 28 windows across a queue rename and an id format change; it found no production fault.
   **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t, so E2a is part of PR 462 (open; the owner merges it). Owner-side: deploy the dashboard, check the line on CSR. Next: **R2**, once the owner pastes "Find test calls by date" and both reports for the staged day; else **R3** cannot start.
 - **2026-12-28 -- /broad-implement R1 (RingCentral cutover, part 1) DONE (block `.cycle/blocks/262-r1-broad-implement.md`).** G1a text call ids kept by all three id readers; G1b raw exports kept as `RC_Calls_<date>`; G1c a caller-free description of an export; G1m a read-only API check, added because the owner now has the Super Admin role. The plan block has a new API section (significant vs nice to have) and a nightly API pull as G1n in R3. Nothing converts or imports yet.

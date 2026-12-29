@@ -1,10 +1,11 @@
 'use strict';
 
-// G5 (cycle 262, E2a): the My Department work-window pill states the SELECTED
-// department's own start. The R49 floor is per QUEUE (the CSR family starts at
+// G5 (cycle 262, E2a) / WWP-2 (owner 2026-12-29): My Department states the
+// SELECTED department's own work window -- in the ⓘ beside the agent table's
+// title since WWP-2; it was a pill across the top of the page before. The R49 floor is per QUEUE (the CSR family starts at
 // 8:00 CST, everyone else at 8:30), so the server classifies each department
 // the viewer can open from its mapped queues -- standard, early, or both --
-// and the client re-reads it whenever a department loads. Rendered half:
+// and the client re-reads it on every paint of the table. Rendered half:
 // tools/ui-harness/drive-subqueue.js.
 
 const { test } = require('node:test');
@@ -97,31 +98,37 @@ function extractFn(text, name) {
   for (; i < text.length; i++) { if (text[i] === '{') depth++; else if (text[i] === '}' && --depth === 0) break; }
   return text.slice(start, i + 1);
 }
-function pill(ww, dept) {
-  const node = { innerHTML: '', attrs: {}, style: { display: 'none' }, setAttribute: function (k, v) { this.attrs[k] = v; } };
+function windowText(ww, dept) {
   // eslint-disable-next-line no-new-func
-  new Function('$', 'window', 'escapeHtml', 'getRequestedDept',
-    extractFn(src('script-1-core.html'), 'initWorkWindowPill_') + '\ninitWorkWindowPill_();')(
-    function () { return node; }, { __WORK_WINDOW__: ww }, String, function () { return dept; });
-  return { text: node.innerHTML.replace(/<[^>]+>/g, '').replace(/&middot;/g, '|'), title: node.attrs.title, win: node.attrs['data-window'], shown: node.style.display };
+  return new Function('window', 'getRequestedDept', extractFn(src('script-1-core.html'), 'workWindowText_') + '\nreturn workWindowText_();')(
+    { __WORK_WINDOW__: ww }, function () { return dept; });
 }
 
-test('G5: the pill reads the selected department -- early, standard, or both starts', function () {
+test('G5: the text reads the selected department -- early, standard, or both starts', function () {
   install({ CSR: { aliases: 'A_Q_CSR' }, Mixed: { queues: 'A_Q_Sales2, A_Q_Intake' } });
   const ww = J(h.call('workWindowPayload_', { role: 'admin', departments: ['CSR', 'Sales', 'Mixed'] }));
-  // WWP-1: .work-window-pill is display:none in the stylesheet, so '' would leave it hidden.
-  assert.match(src('styles.html'), /\.work-window-pill \{\s*display: none;/);
-  assert.equal(pill(ww, 'CSR').shown, 'block');
-  assert.equal(pill(ww, 'CSR').text, 'Work window 6:00 AM – 3:00 PM PST|8:00 AM – 5:00 PM CST');
-  assert.equal(pill(ww, 'Sales').text, 'Work window 6:30 AM – 3:00 PM PST|8:30 AM – 5:00 PM CST');
-  const mixed = pill(ww, 'Mixed');
-  assert.equal(mixed.text, 'Work window 6:30 AM – 3:00 PM PST|8:30 AM – 5:00 PM CST|some queues from 8:00 AM CST');
-  assert.match(mixed.title, /Calls on A_Q_Intake count from 8:00 AM CST/);
-  assert.equal(pill(ww, '').text, pill(ww, 'Sales').text, 'no department yet: the standard window');
-  assert.equal(pill({ pst: ww.pst, cst: ww.cst }, 'CSR').text, pill(ww, 'Sales').text, 'an older payload still renders');
+  assert.match(windowText(ww, 'CSR'), /^Queue calls are counted from 8:00 AM – 5:00 PM CST \(6:00 AM – 3:00 PM PST\)\. /);
+  assert.match(windowText(ww, 'Sales'), /^Queue calls are counted from 8:30 AM – 5:00 PM CST \(6:30 AM – 3:00 PM PST\)\. /);
+  assert.match(windowText(ww, 'Mixed'), /^Queue calls are counted from 8:30 AM – 5:00 PM CST \(6:30 AM – 3:00 PM PST\); calls on A_Q_Intake from 8:00 AM CST\. /);
+  assert.equal(windowText(ww, ''), windowText(ww, 'Sales'), 'no department yet: the standard window');
+  assert.equal(windowText({ pst: ww.pst, cst: ww.cst }, 'CSR'), windowText(ww, 'Sales'), 'an older payload still renders');
+  assert.equal(windowText(undefined, 'CSR'), '', 'nothing injected: no text, so no empty tooltip');
 });
 
-test('G5: the page injects the payload and re-reads it on every department load', function () {
+test('WWP-2: the pill is gone from the page; the ⓘ leads with the window where queue figures show, never in the Direct view', function () {
   assert.match(src('Code.gs'), /tmpl\.workWindowJson = JSON\.stringify\(workWindowPayload_\(user\)\)\.replace\(\/<\/g, '\\\\u003c'\);/);
-  assert.match(extractFn(src('script-5-dept.html'), 'refresh'), /^function refresh\(\) \{\s*const dept = getRequestedDept\(\);\s*initWorkWindowPill_\(\);/);
+  ['dashboard.html', 'styles.html', 'script-1-core.html', 'script-2-chrome.html', 'script-5-dept.html'].forEach(function (f) {
+    assert.ok(!/work-window-pill|initWorkWindowPill_/.test(src(f)), f);
+  });
+  const info = function (dir) {
+    const el = { attrs: {}, style: {}, setAttribute: function (k, v) { this.attrs[k] = v; } };
+    // eslint-disable-next-line no-new-func
+    new Function('$', 'workWindowText_', 'OB_INFO_CONNECTED_', 'OB_INFO_EXPORT_', extractFn(src('script-5-dept.html'), 'obInfoSync_') + '\nobInfoSync_(' + JSON.stringify(dir) + ', "");')(
+      function () { return el; }, function () { return 'WINDOW.'; }, 'CONNECTED.', 'EXPORT.');
+    return { text: el.attrs.title, shown: el.style.display !== 'none' };
+  };
+  assert.deepEqual(info('in'), { text: 'WINDOW.', shown: true }, 'Inbound had no ⓘ before');
+  assert.match(info('both').text, /^WINDOW\. CONNECTED\./);
+  assert.match(info('out').text, /^CONNECTED\./, 'no queue figure in the Outbound view');
+  assert.ok(!/WINDOW/.test(info('direct').text), 'direct calls keep their own fixed window');
 });

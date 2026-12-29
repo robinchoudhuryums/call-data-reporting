@@ -402,7 +402,7 @@ function inboundEarlyQueueSet_() {
 
 /**
  * G5 (cycle 262): which work window a department's figures are counted in, for
- * the My Department pill -- the R49 floor is per QUEUE, so the answer comes
+ * the My Department window text -- the R49 floor is per QUEUE, so the answer comes
  * from the department's mapped queues, its one-level sub-queues included (a
  * parent's page always shows the combined table).
  *   { kind: 'standard' }                      every queue starts at the standard time
@@ -441,10 +441,10 @@ function deptWorkWindowKind_(dept, earlySet) {
 }
 
 /**
- * G5: what the client's work-window pill reads (window.__WORK_WINDOW__): the
+ * G5: what the client's work-window text reads (window.__WORK_WINDOW__): the
  * standard strings, the early ones, and `byDept` -- one deptWorkWindowKind_ per
  * department THIS viewer can open that is not plain standard. Best-effort: any
- * failure leaves byDept empty and the pill reads the standard window.
+ * failure leaves byDept empty and the text reads the standard window.
  */
 function workWindowPayload_(user) {
   const out = { pst: DASHBOARD_WORK_WINDOW.pst, cst: DASHBOARD_WORK_WINDOW.cst,

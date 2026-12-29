@@ -176,7 +176,7 @@ function renderDashboard_(user) {
   const dashboardUrl = PropertiesService.getScriptProperties()
     .getProperty('DASHBOARD_URL') || '';
   tmpl.dashboardUrlJson = JSON.stringify(dashboardUrl).replace(/</g, '\\u003c');
-  // Work-window pill content (E2, Phase E). Server-side so a future
+  // Work-window text (E2, Phase E). Server-side so a future
   // pipeline-side window change can be picked up by editing the
   // shared dashboard Config.gs constant rather than hand-syncing a
   // hardcoded HTML string. G5: plus the CSR family's earlier start (R49) for

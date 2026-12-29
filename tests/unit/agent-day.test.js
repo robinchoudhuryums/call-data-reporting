@@ -508,6 +508,7 @@ test('a window wholly before outbound capture costs no Neon query', function () 
 
 test('the strip’s Neon read is bound, grouped by day, and LABELLED', function () {
   assert.match(SRC, /AND agent_name = \? GROUP BY call_date/);
+  assert.match(SRC, /FROM direct_call_history WHERE call_date BETWEEN \?::date AND \?::date AND agent_name = \?/);
   assert.match(SRC, /neonNoteEgress_\(j \? j\.length : 0, 'agentDay'\)/);
   const body = SRC.slice(SRC.indexOf('\nfunction getAgentDayStrip('));
   assert.ok(body.indexOf('agentDayAuthorize_(') !== -1, 'the strip shares the day view’s entitlement');
@@ -639,7 +640,84 @@ test('RC-7: insurer labels reach managers on the day view -- the gate is manager
   assert.match(src, /agentDayFetchCapture_\(scope\.agentName, scope\.date, \{ insurer: insurerOk \}\)/);
   assert.match(src, /agentDayLabelContext_\(scope, cap, insurerOk\)/);
   // DRL-1: the direct-call list keeps its OWN gate -- the Direct Calls release switch, not the insurer one.
-  assert.match(src, /var directReleased = typeof directVettingGated_ === 'function' && !directVettingGated_\(\);[\s\S]{0,300}?var directOk = \(isAdmin \|\| directReleased\) && !directPaused;/,
+  assert.match(src, /function agentDayDirectAccess_\(user\) \{\s*var released = typeof directVettingGated_ === 'function' && !directVettingGated_\(\);[\s\S]{0,200}?ok: \(\(!!user && user\.role === 'admin'\) \|\| released\) && !paused/,
     'the admin-only direct-call list keeps its own gate');
-  assert.match(src, /var dir = directOk \? agentDayDirect_/);
+  assert.match(src, /var dir = directAccess\.ok \? agentDayDirect_/);
+});
+
+// ── DDS-1 (owner 2026-12-29) ──
+// The Direct view's row read "16 answered / 18 missed" and every day box under
+// it "0 ans / 0 miss": the row counts calls to the agent's own line, the boxes
+// counted queue rings. The Direct view now asks for direct figures.
+function directRows_() {
+  return [
+    { d: '2026-11-03', a: 2, m: 3, b: 1, ot: 4, oc: 2, ox: 5 },
+    { d: '2026-11-05', a: 1, m: 0, b: 0, ot: 0, oc: 0, ox: 0 },
+    { d: '2026-11-06', a: 0, m: 0, b: 0, ot: 0, oc: 0, ox: 0 },   // a stored row with nothing in it
+  ];
+}
+
+test('DDS-1: the Direct strip is the direct counts per day, newest first; an empty stored day is not a day', function () {
+  const r = plain(h.call('agentDayDirectStripDays_', directRows_(), 31));
+  assert.equal(r.totalActiveDays, 2);
+  assert.deepEqual(r.days.map(function (d) { return d.date; }), ['2026-11-05', '2026-11-03']);
+  assert.deepEqual(r.days[1], { date: '2026-11-03', directAnswered: 2, directMissed: 3, directBusy: 1,
+    directOut: 4, directOutConnected: 2, directOutside: 5 });
+  assert.equal(h.call('agentDayDirectStripDays_', directRows_(), 1).days.length, 1, 'capped, the total still says 2');
+  // A day whose only calls were missed while busy, or placed, is still a day.
+  ['b', 'ot', 'ox'].forEach(function (k) {
+    const row = { d: '2026-11-07', a: 0, m: 0, b: 0, ot: 0, oc: 0, ox: 0 }; row[k] = 1;
+    assert.equal(h.call('agentDayDirectStripDays_', [row], 31).totalActiveDays, 1, k);
+  });
+});
+
+test('DDS-1: view "direct" reads the direct store for the ROW\'s department and never the queue or outbound data', function () {
+  const f = freshAgentDay_();
+  const asked = [];
+  f.ctx.agentDayFetchDalRows_ = function () { throw new Error('the queue read is not needed'); };
+  f.ctx.agentDayFetchOutboundByDay_ = function () { throw new Error('nor the outbound read'); };
+  f.ctx.directVettingGated_ = function () { return false; };
+  let paused = false;
+  f.ctx.reportPausedFor_ = function (k, u) { return k === 'direct' && paused && u.role !== 'admin'; };
+  f.ctx.exceptionDayMark_ = function (d) { return d === '2026-11-05' ? { reason: 'Outage' } : null; };
+  f.ctx.getDashboardNeonConn_ = function () {
+    const bound = [];
+    return { prepareStatement: function (sql) {
+      return { setString: function (i, v) { bound[i - 1] = v; }, close: function () {},
+        executeQuery: function () { asked.push([/AND department = \?/.test(sql), bound.slice()]);
+          let n = 0; return { next: function () { return n++ === 0; }, getString: function () { return JSON.stringify(directRows_()); }, close: function () {} }; } };
+    }, close: function () {} };
+  };
+  f.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR', 'Sales'] };
+  const out = plain(f.call('getAgentDayStrip', { agentName: 'Cross Over', from: '2026-11-01', to: '2026-11-30', department: 'Sales', view: 'direct' }));
+  assert.deepEqual(asked[0], [true, ['2026-11-01', '2026-11-30', 'Cross Over', 'Sales']]);
+  assert.equal(out.meta.view, 'direct');
+  assert.equal(out.meta.directAvailable, true);
+  assert.equal(out.meta.totalActiveDays, 2);
+  assert.equal(out.days[0].exceptionDay, 'Outage', 'an exception day is marked, as in the other views');
+  // A row filed under a department that is not a roster home: every department
+  // the agent has rows under, rather than a home's zeros.
+  f.call('getAgentDayStrip', { agentName: 'Cross Over', from: '2026-11-01', to: '2026-11-30', department: 'Power', view: 'direct' });
+  assert.deepEqual(asked[1], [false, ['2026-11-01', '2026-11-30', 'Cross Over']]);
+  // Paused (#99): nothing is read for a manager.
+  paused = true;
+  const p = plain(f.call('getAgentDayStrip', { agentName: 'Cross Over', from: '2026-11-01', to: '2026-11-30', department: 'Sales', view: 'direct' }));
+  assert.equal(asked.length, 2);
+  assert.deepEqual([p.days.length, p.meta.directPaused, p.meta.directAvailable], [0, true, false]);
+});
+
+test('DDS-1: with Neon down the strip falls back to the sheet copy the row falls back to; neither readable is said, not zeros', function () {
+  const f = freshAgentDay_();   // Neon null
+  f.state.testUser = { email: 'm@x.com', role: 'manager', department: 'CSR', departments: ['CSR'] };
+  f.ctx.directVettingGated_ = function () { return false; };
+  const row = function (dept, agent) {
+    return { date: '2026-11-03', dept: dept, agent: agent, ibIntAnswered: 1, ibExtAnswered: 2, ibIntMissedFree: 3, ibExtMissedFree: 4,
+      ibIntMissedBusy: 5, ibExtMissedBusy: 6, obIntTotal: 7, obIntConnected: 6, obExtTotal: 8 };
+  };
+  f.ctx.directCallSheetRows_ = function () { return { rows: [row('CSR', 'Ann Agent'), row('Sales', 'Ann Agent'), row('CSR', 'Bob')] }; };
+  const req = { agentName: 'Ann Agent', from: '2026-11-01', to: '2026-11-30', department: 'CSR', view: 'direct' };
+  const out = plain(f.call('getAgentDayStrip', req));
+  assert.deepEqual(out.days, [{ date: '2026-11-03', directAnswered: 3, directMissed: 7, directBusy: 11, directOut: 7, directOutConnected: 6, directOutside: 8 }]);
+  f.ctx.directCallSheetRows_ = function () { return null; };
+  assert.equal(f.call('getAgentDayStrip', req).meta.directAvailable, false);
 });

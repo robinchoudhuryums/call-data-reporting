@@ -1295,8 +1295,26 @@ RECENT active days ship, with `totalActiveDays` beside them so the client says
 "31 most recent of N" whenever it cut days off; (3) outbound on an uncaptured
 day (before 2026-07-10, or Neon down) is NULL, never 0. Not cached and not
 usage-logged -- the panel opens on its newest day, and that `getAgentDay` call
-logs the `agentDay` row. A one-day window skips the strip. The Individual
+logs the `agentDay` row. A one-day window skips the strip. **`view: 'direct'`
+(DDS-1, owner 2026-12-29)** is the strip under a row of the Direct view: per-day
+answered / missed / busy / placed from `direct_call_history` for the row's
+department (else its sheet copy, the row's own fallback), a day ACTIVE on any
+of them, no queue or outbound read, and the Direct release switch and pause
+(`agentDayDirectAccess_`, #98 / #99). The Individual
 Report the row used to open directly is the panel's first button.
+
+**Who called -- own department vs others (DWC-1, owner 2026-12-29, ADMIN
+ONLY).** `DirectCallReport.gs::getDirectCallerDepts({ from, to, department })`
+splits each agent's incoming work-window direct calls by the caller's ROSTER
+department: `own` (shares any roster department with the agent), `other`
+(rostered, shares none), `unlisted` (a colleague on no roster column --
+counted and shown, never guessed into a side) and `outside`. The rate is the
+report's (answered / answered + missed while free; busy beside it). It reads
+`direct_calls`, the only store that names the caller, so it starts later than
+the daily history, has no sheet copy (an outage reads "unavailable") and says
+how many of the window's days it covers. Departments and counts only: no
+caller's name, number or hash is returned. A parent and its sub-queue are
+DIFFERENT departments here; the cell's hover text lists each one.
 
 **Who was on the other end -- LABELS only (Step 2 1b, owner 2026-10-16).**
 Inbound rows carry `from`, outbound rows `to` and `callback`. No number or

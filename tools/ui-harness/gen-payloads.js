@@ -505,6 +505,36 @@ dump('summary-30d', h.call('getDepartmentSummary', { department: 'CSR', from: s3
                    { dept: 'Sales', ib_answered: 90, ib_missed_free: 20, ib_missed_busy: 5, ob_total: 40 }],
       coverageStart: days[0] });
   dump('direct-all-clean', h.call('getDirectCallReport', { from: asked[0], to: LATEST, department: '' }));
+  // DWC-1: who called -- the REAL getDirectCallerDepts over direct_calls-shaped
+  // groups that add up to the CSR rows above. The first agent answers their own
+  // department and lets the others ring; the per-call list lacks 3 days.
+  {
+    const rows = [], held = presentShort.filter(function (d) { return d >= asked[0]; });
+    const put = function (a, side, caller, outcome, n) { if (n > 0) rows.push({ agent: a.agent, dept: a.dept, side: side, caller: caller, outcome: outcome, n: n }); };
+    const home = h.call('buildDeptsByAgent_'), names = Object.keys(home);
+    const csrName = names.filter(function (n) { return home[n].indexOf('CSR') !== -1; })[0];
+    const farName = names.filter(function (n) { return home[n].indexOf('CSR') === -1; })[0];
+    csr.forEach(function (a, i) {
+      put(a, 'int', csrName, 'answered', i === 0 ? 9 : a.ib_int_answered);
+      put(a, 'int', csrName, 'missed_free', 1);
+      put(a, 'int', farName, 'answered', i === 0 ? 1 : 5);
+      put(a, 'int', farName, 'missed_free', i === 0 ? 7 : 1);
+      put(a, 'int', i === 0 ? 'Nobody Rostered' : null, 'missed_busy', a.ib_int_missed_busy);
+      put(a, 'ext', null, 'answered', a.ib_ext_answered);
+      put(a, 'ext', null, 'missed_free', a.ib_ext_missed_free);
+      put(a, 'ext', null, 'missed_busy', a.ib_ext_missed_busy);
+    });
+    h.ctx.getDashboardNeonConn_ = function () {
+      return { createStatement: function () {
+        return { executeQuery: function () {
+          let n = 0;
+          return { next: function () { return n++ === 0; }, close: function () {},
+            getString: function () { return JSON.stringify({ rows: rows, days: held.length - 3, historyDays: held.length, captureStart: '2026-03-18' }); } };
+        }, close: function () {} };
+      }, close: function () {} };
+    };
+    dump('direct-callers', h.call('getDirectCallerDepts', { from: asked[0], to: mxShort, department: 'CSR' }));
+  }
   dump('direct-meta', { asked: { from: asked[0], to: LATEST }, gap: gap, dataThrough: mxShort });
   h.ctx.getDashboardNeonConn_ = realConn;
 }

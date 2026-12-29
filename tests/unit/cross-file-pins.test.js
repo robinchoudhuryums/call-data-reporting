@@ -1203,7 +1203,7 @@ test('DRL-1: the Direct Calls release switch and the manager surfaces are releas
   assert.match(gs, /if \(directVettingGated_\(\) && user\.role !== 'admin'\) \{/,
     'the report\'s admin-only throw no longer reads the switch');
   assert.match(read('AgentDay.gs', DASH),
-    /var directReleased = typeof directVettingGated_ === 'function' && !directVettingGated_\(\);[\s\S]{0,300}?var directOk = \(isAdmin \|\| directReleased\) && !directPaused;/,
+    /function agentDayDirectAccess_\(user\) \{\s*var released = typeof directVettingGated_ === 'function' && !directVettingGated_\(\);[\s\S]{0,200}?ok: \(\(!!user && user\.role === 'admin'\) \|\| released\) && !paused/,
     'the agent panel\'s per-call list no longer reads the switch');
 
   const html = read('dashboard.html', DASH);

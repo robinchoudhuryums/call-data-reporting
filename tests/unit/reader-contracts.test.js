@@ -114,6 +114,7 @@ const CONTRACTS = {
   'InboundReport.gs::getDeptDayAbandons':     { cap: 'none:one department-day', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'none' },
   'InboundReport.gs::getCallJourney':         { cap: 'none:one call', exceptions: 'marked', include: 'not read', journey: 'disclosed', cache: 'none' },
   'DirectCallReport.gs::getDirectCallReport': { cap: 'own:DIRECT_CALL_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
+  'DirectCallReport.gs::getDirectCallerDepts': { cap: 'own:DIRECT_CALL_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'none' },   // DWC-1, admin only
   'OutboundReport.gs::getOutboundReport':     { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: '6h+degraded' },
   'OutboundReport.gs::sendOutboundReportEmail': { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'not read', journey: 'none', cache: 'none' },
   'OutboundReport.gs::getOutboundUncalled':   { cap: 'own:OUTBOUND_MAX_RANGE_DAYS', exceptions: 'applied', include: 'honoured', journey: 'none', cache: 'none' },

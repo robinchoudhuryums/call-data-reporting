@@ -2605,10 +2605,19 @@ stay pinned by INV-39, INV-53 and INV-06.
   `getDirectCallReport` per dept + window (pinned in `brief-accordion.test.js`).
   **The Direct button has its own release** (`DIRECT_VETTING_GATE_`, open to
   managers since 2026-12-14, #98), separate from the switch's 6c one, so
-  `obEffectiveDir_` drops a stored 'direct' to 'both' unless `tdcActive_()`. **AT-1:** the view's standing explainer
+  `obEffectiveDir_` drops a stored 'direct' to 'both' unless `tdcActive_()`.
+  **DWC-1 (owner 2026-12-29), the one ADMIN-ONLY part of this view:** three more
+  columns -- Own dept / Other depts / Outside, the answer rate when free by who
+  called, each over its count -- and a line above the table with the pooled
+  answer and the days covered. Its own request (`getDirectCallerDepts`,
+  `DCW_`), sent only under `isAdminView_()`: never in View as Manager and never
+  inside the manager-visible `getDirectCallReport` payload. ▼ marks an agent
+  with 5+ answerable calls from each side whose rate for other departments is
+  10+ points lower. **AT-1:** the view's standing explainer
   (Connected, the off-roster dialler count, "Export and Copy still produce the
   inbound table", Direct's busy rule) is the `#dqe-table-info` ⓘ beside the
-  table title (`obInfoSync_`, hidden on Inbound); only state notes (Neon
+  table title (`obInfoSync_`; since WWP-2 it leads with the work window, so Inbound has
+  one too); only state notes (Neon
   down, capture start, a data gap) stay visible over the table. The Step 3 /
   Batch D history follows.
 - **"How this is counted" is an ⓘ, not a fold or a paragraph (IC-1..IC-4,
@@ -3002,7 +3011,13 @@ stay pinned by INV-39, INV-53 and INV-06.
   a drag-select inside a row is not a click. Every `render()` wipes the tbody,
   so `apReattach_` (end of `render()`) re-inserts the SAME node under the
   agent's row, re-opens it on a changed window, and closes it when the agent
-  is gone (dept switch, a collapsed sub-queue group). The inner `.ap` is
+  is gone (dept switch, a collapsed sub-queue group). **DDS-1 (owner
+  2026-12-29): under a row of the DIRECT view the panel is a direct-call panel**
+  -- `apView_()` sends `view: 'direct'`, the boxes count the calls to and from
+  the agent's own line (so they add up to the row; queue rings read "0 ans ·
+  0 miss" there) and the day opens on its Direct calls tab. The view is part of
+  the panel's identity (`AP_.view`, the prefetch key), so switching the table
+  into or out of Direct re-opens the panel. The inner `.ap` is
   sticky-left, sized to `.agents-table-wrap` by JS and `contain: inline-size`,
   so it never widens the table (QF-3: it is framed as a TRAY of the open row --
   the row's 3px accent rail continues down its left edge, a 1px accent line
@@ -3126,18 +3141,20 @@ stay pinned by INV-39, INV-53 and INV-06.
 - **Phase E UI surfaces** (the `E#` codes appear in code comments across
   script.html / styles.html / Code.gs / IndividualReport.gs / Data.gs, so
   they stay attached to their affordance). Four client surfaces, each with a
-  data dependency worth knowing: (**E2**) the **work-window pill**
-  (`#work-window-pill`) reads `window.__WORK_WINDOW__`, injected by
+  data dependency worth knowing: (**E2**) the **work window**, in the ⓘ
+  beside the agent table's title (`workWindowText_`, shown first in
+  `obInfoSync_` on Inbound and Inbound + outbound; the Direct view states its
+  own fixed window) -- a pill across the top of the page until WWP-2 (owner
+  2026-12-29). It reads `window.__WORK_WINDOW__`, injected by
   `renderDashboard_` from `Config.gs::DASHBOARD_WORK_WINDOW` -- the dashboard's
   read-only mirror of cdr-import's pipeline constants, so **changing those
-  constants requires syncing this one** (INV-06). Since G5 the pill belongs to
+  constants requires syncing this one** (INV-06). Since G5 the window belongs to
   the SELECTED department: the payload (`workWindowPayload_`, InboundReport.gs)
   also carries the CSR family's earlier window (R49) and, in `byDept`, which
   departments are on it (`early`) or on both (`both`, with the early queue
-  names for the tooltip); `refresh()` repaints it on every department load. A
+  names); every table paint re-reads it. A
   department absent from `byDept` is standard, so a failed config read shows
-  the standard window, never nothing. Its class is `display:none`, so the
-  client must SET a display (`block`), not clear it (WWP-1). (**E3**) the `.diagnostics`
+  the standard window, never nothing. (**E3**) the `.diagnostics`
   block's severity chip: `.diag-severity-warn` for 1-5 issues,
   `.diag-severity-bad` for >5, off the same
   `rosterWithNoData.length + queueOnlyMatched.length` total the collapsible
@@ -3265,7 +3282,8 @@ stay pinned by INV-39, INV-53 and INV-06.
   The queue-wait verdict is server-side
   (`queueHealth.perQueue[].wait`, InsightsReport.gs). Each tier renders as an
   ICON (Step 1, owner 2026-10-16: `insBriefTierIconHtml_` -- green thumbs-up,
-  amber exclamation mark, red flag, grey circle-with-dash), aria-hidden, with
+  amber exclamation mark, red the same mark in red since 2026-12-29, grey
+  circle-with-dash), aria-hidden, with
   its word (On track / Watch / Needs attention / No signal) kept in `.sr-only`
   and the `title`, so colour is never the only carrier; red uses `--warn`, amber the
   new `--caution` (same values as `--stale`, defined at every `--stale`

@@ -1813,6 +1813,7 @@
     // a new one would be: dropping its key orphaned it and sent the same
     // request again (a date typed, then Refresh pressed -- two loads in a row).
     if (typeof TDC_ !== 'undefined' && !TDC_.loading) { TDC_.key = null; }                    // Team Direct Calls + the Direct view
+    if (typeof DCW_ !== 'undefined' && !DCW_.loading) { DCW_.key = null; }                    // DWC-1: who called
     if (typeof INS_OB_ !== 'undefined' && INS_OB_.cur) { INS_OB_.key = null; }                // Outbound summary section
     if (typeof INS_CB_ !== 'undefined' && (INS_CB_.data || INS_CB_.error)) { INS_CB_.key = null; }   // Callbacks
     var dl = (typeof OB_DL_VIEWS_ !== 'undefined') ? OB_DL_VIEWS_['ins-dl'] : null;           // Direct lines
@@ -1822,7 +1823,6 @@
 
   function refresh() {
     const dept = getRequestedDept();
-    initWorkWindowPill_();   // G5: the window is the selected department's own
     // R17g: keep the sticky-strip workday count live from the client mirror
     // on every run; an Insights render for the same window refines it with
     // the server's INV-35 number.
@@ -5307,17 +5307,23 @@
     obDir_ = d;
     try { localStorage.setItem(OB_DIR_KEY_, obDir_); } catch (err) {}
     obViewSync_();
+    // The other views repaint their table, which carries an open agent panel
+    // along; the Inbound table is only shown again, so the panel stayed behind
+    // in the hidden one (DDS-1).
+    if (obEffectiveDir_() === 'in' && typeof apReattach_ === 'function') apReattach_();
   }
   // AT-1 (owner 2026-11-02): the view's standing explainer is the ⓘ beside the
-  // table title -- hidden on the plain inbound view, which has none.
+  // table title. WWP-2: the queue figures' work window leads it wherever they
+  // show (Inbound, Inbound + Outbound); the Direct view states its own rule.
   var OB_INFO_CONNECTED_ = 'Connected means the far end answered — a person, voicemail or a phone menu.';
   var OB_INFO_EXPORT_ = 'Export and Copy still produce the inbound table.';
   function obInfoSync_(dir, extra) {
     var el = $('dqe-table-info');
     if (!el) return;
-    var txt = '';
+    var ww = (dir === 'in' || dir === 'both') ? workWindowText_() : '';
+    var txt = ww;
     if (dir === 'out' || dir === 'both') {
-      txt = OB_INFO_CONNECTED_ + (extra ? ' ' + extra : '') + ' ' + OB_INFO_EXPORT_;
+      txt = (ww ? ww + ' ' : '') + OB_INFO_CONNECTED_ + (extra ? ' ' + extra : '') + ' ' + OB_INFO_EXPORT_;
     } else if (dir === 'direct') {
       txt = 'The Direct Calls report’s figures for each agent: calls to and from their own extension, not the '
         + 'department queues, in the work window. A ring missed while they were already on another call is “busy” '
@@ -5673,7 +5679,97 @@
     if (k === 'obTotal') return Number(a.obTotal) || 0;
     if (k === 'obConnectRate') return dcConnRate_(a);
     if (k === 'att') return Number(a.ibAttSec) || 0;
+    if (k === 'whoOwn' || k === 'whoOther' || k === 'whoOutside') {   // DWC-1
+      var w = dcwFor_(a), c = w && w[{ whoOwn: 'own', whoOther: 'other', whoOutside: 'outside' }[k]];
+      return c && c.rate != null ? Number(c.rate) : null;
+    }
     return null;
+  }
+
+  // ── DWC-1 (owner 2026-12-29, admin view only): who called ───────────────
+  // Beside each agent's direct figures, their answer rate by who placed the
+  // call: their own department, other departments, outside callers. Its own
+  // admin-gated request (getDirectCallerDepts), sent only while the Direct
+  // view is on screen in an admin's own view -- never in View as Manager, and
+  // never part of the manager-visible getDirectCallReport payload.
+  var DCW_ = { key: null, data: null, error: null, loading: false, seq: 0 };
+  function dcwOn_() { return typeof isAdminView_ === 'function' && isAdminView_(); }
+  function dcwSync_(d) {
+    var m = (d && d.meta) || {}, dept = getRequestedDept();
+    if (!dcwOn_() || !dept || !m.from || !m.to || m.available === false || m.noDataInRange) return;
+    var key = dept + '|' + m.from + '|' + m.to + (excIncludeOn_() ? '|x' : '');
+    if (DCW_.key !== key) { DCW_.key = key; DCW_.data = null; DCW_.error = null; DCW_.loading = false; DCW_.seq++; }
+    if (DCW_.data || DCW_.error || DCW_.loading) return;
+    var tok = ++DCW_.seq;
+    DCW_.loading = true;
+    google.script.run
+      .withSuccessHandler(function (r) {
+        if (tok !== DCW_.seq) return;
+        DCW_.loading = false; DCW_.data = r || null;
+        if (!r) DCW_.error = 'the server returned nothing';
+        dcViewRender_();
+      })
+      .withFailureHandler(function (err) {
+        if (tok !== DCW_.seq) return;
+        DCW_.loading = false; DCW_.error = (err && err.message) ? err.message : String(err);
+        dcViewRender_();
+      })
+      .getDirectCallerDepts(excReq_({ from: m.from, to: m.to, department: dept }));
+  }
+  function dcwReady_() { return !!(DCW_.data && DCW_.data.meta && DCW_.data.meta.available); }
+  function dcwFor_(a) {
+    if (!dcwReady_()) return null;
+    return (DCW_.data.agents || []).filter(function (x) { return x.agent === a.agent && x.dept === (a.dept || ''); })[0] || null;
+  }
+  function dcwCount_(c) {
+    var n = c.answered + c.missed;
+    if (!n) return c.busy + ' missed while on another call';
+    return c.answered + ' of ' + n + ' answered' + (c.busy ? ' (+' + c.busy + ' while on another call)' : '');
+  }
+  // One group's cell: the rate, and the answered / answerable count under it --
+  // the count is always there, because most of these samples are small.
+  function dcwCellHtml_(w, g, low) {
+    var c = w && w[g];
+    if (!c || !(c.answered + c.missed + c.busy)) return DCW_.loading ? '<span class="cell-zero">…</span>' : zeroCell_('–');
+    var tip = dcwCount_(c);
+    if (g === 'other') {
+      tip += (w.otherDepts || []).map(function (x) { return ' · ' + x.dept + ': ' + dcwCount_(x); }).join('');
+      if (w.unlisted && (w.unlisted.answered + w.unlisted.missed + w.unlisted.busy)) {
+        tip += ' · Colleagues on no roster column (not counted here): ' + dcwCount_(w.unlisted);
+      }
+      if (low) tip += ' · ' + Math.round(w.own.rate - w.other.rate) + ' points below calls from their own department';
+    }
+    return '<span class="dcw-cell' + (low ? ' is-low' : '') + '" title="' + escapeHtml(tip) + '">'
+      + (c.rate == null ? '–' : (low ? '▼ ' : '') + Math.round(c.rate) + '%')
+      + '<small>' + (c.answered + c.missed ? c.answered + '/' + (c.answered + c.missed) : c.busy + ' busy') + '</small></span>';
+  }
+  function dcwTdsHtml_(w) {
+    return ['own', 'other', 'outside'].map(function (g) {
+      return '<td class="num">' + dcwCellHtml_(w, g, g === 'other' && !!(w && w.lower)) + '</td>';
+    }).join('');
+  }
+  // The line under the table's notes: the pooled answer, how many agents show
+  // it, and what the figures cover.
+  function dcwNoteText_() {
+    if (DCW_.error) return 'Who called: could not be read (' + DCW_.error + ').';
+    if (DCW_.loading) return 'Who called: loading…';
+    if (!DCW_.data) return '';
+    if (!dcwReady_()) return 'Who called: unavailable right now (the per-call list could not be read).';
+    var t = DCW_.data.totals || {}, c = DCW_.data.compare || {}, m = DCW_.data.meta;
+    if (!m.days) return 'Who called: no per-call records in these dates' + (m.captureStart ? ' (they start ' + m.captureStart + ').' : '.');
+    var say = function (label, x) { return label + ' ' + (x && x.rate != null ? Math.round(x.rate) + '% (' + x.answered + ' of ' + (x.answered + x.missed) + ')' : '– (no calls)'); };
+    var out = 'Answered when free, by who called: ' + say('own department', t.own) + ' · ' + say('other departments', t.other) + ' · '
+      + say('outside callers', t.outside) + '. '
+      + (c.agents ? c.lower + ' of the ' + c.agents + ' agent' + (c.agents === 1 ? '' : 's') + ' with ' + c.minCalls
+          + ' or more calls from each side answered other departments at least ' + c.gapPts + ' points less often (▼).'
+        : 'No agent has ' + c.minCalls + ' or more calls from both sides yet, so there is nothing to compare per person.');
+    var u = t.unlisted || {}, un = (u.answered || 0) + (u.missed || 0) + (u.busy || 0);
+    if (un) out += ' ' + fmtNumber(un) + ' call' + (un === 1 ? '' : 's') + ' came from colleagues on no roster column, left out of both sides.';
+    if (m.historyDays > m.days) {
+      out += ' Covers ' + m.days + ' of the ' + m.historyDays + ' days in this table: the per-call list '
+        + (m.captureStart && m.captureStart > m.from ? 'starts ' + m.captureStart + '.' : 'has gaps.');
+    }
+    return out;
   }
   function dcSortList_(list) {
     var k = DC_VIEW_.sortKey, dir = DC_VIEW_.sortDir === 'asc' ? 1 : -1;
@@ -5782,13 +5878,21 @@
     var thead = $('agents-dc-thead'), tbody = $('agents-dc-tbody'), tfoot = $('agents-dc-tfoot'), note = $('agents-dc-note');
     if (!wrap || !thead || !tbody || !tfoot || obEffectiveDir_() !== 'direct') return;
     dcWire_();
+    var who = dcwOn_(), span = who ? 9 : 6;   // DWC-1: three admin-only columns
+    var tbl = thead.closest ? thead.closest('table') : null;
+    if (tbl) tbl.classList.toggle('is-who', who);
+    wrap.classList.toggle('is-who', who);
+    if (!who && /^who/.test(DC_VIEW_.sortKey)) { DC_VIEW_.sortKey = 'rang'; DC_VIEW_.sortDir = 'desc'; }
     thead.innerHTML = '<tr class="lb-groups"><th aria-hidden="true"></th>'
       + '<th colspan="2" class="lb-g lb-g--in">Rang their line ' + obLegendHtml_([['good', 'answered'], ['bad', 'missed'], ['busy', 'busy']]) + '</th>'
       + '<th colspan="2" class="lb-g lb-g--out">Called colleagues ' + obLegendHtml_([['oconn', 'connected'], ['oreal', 'not']]) + '</th>'
-      + '<th aria-hidden="true"></th></tr>'
+      + '<th aria-hidden="true"></th>'
+      + (who ? '<th colspan="3" class="lb-g lb-g--who" title="Admin only. Answered of the calls that rang while they were free, by who placed them.">Answered, by who called <span class="help-admin-tag">admin</span></th>' : '')
+      + '</tr>'
       + '<tr>' + dcThHtml_('agent', 'Agent') + dcThHtml_('rang', 'Answered / missed', 'lb-th-bar')
       + dcThHtml_('ibAnswerRate', 'Ans %', 'num') + dcThHtml_('obTotal', 'Connected / not', 'lb-th-bar')
-      + dcThHtml_('obConnectRate', 'Conn %', 'num') + dcThHtml_('att', 'Avg talk', 'num') + '</tr>';
+      + dcThHtml_('obConnectRate', 'Conn %', 'num') + dcThHtml_('att', 'Avg talk', 'num')
+      + (who ? dcThHtml_('whoOwn', 'Own dept', 'num') + dcThHtml_('whoOther', 'Other depts', 'num') + dcThHtml_('whoOutside', 'Outside', 'num') : '') + '</tr>';
     // The table and the card share one payload AND one loading rule: while a
     // window loads (the card's own request, or the page's), the last figures
     // for this department stay in the table under its frost (tdcHeld_).
@@ -5804,8 +5908,11 @@
       if (m.missingCount) notes.push(m.missingCount + ' workday' + (m.missingCount === 1 ? '' : 's') + ' with no data, left out.');
     }
     if (note) { note.textContent = notes.join(' '); note.style.display = notes.length ? '' : 'none'; }
+    if (who && TDC_.data) dcwSync_(TDC_.data);   // DWC-1: only for the window on screen, never a held one
+    var whoNote = $('agents-dc-who'), whoTxt = who && d && (d.agents || []).length ? dcwNoteText_() : '';
+    if (whoNote) { whoNote.textContent = whoTxt; whoNote.style.display = whoTxt ? '' : 'none'; }
     obInfoSync_('direct', '');
-    if (!d) { tbody.innerHTML = TDC_.error ? '<tr><td colspan="6" class="ob-empty">Direct calls are unavailable.</td></tr>' : ''; tfoot.innerHTML = ''; return; }
+    if (!d) { tbody.innerHTML = TDC_.error ? '<tr><td colspan="' + span + '" class="ob-empty">Direct calls are unavailable.</td></tr>' : ''; tfoot.innerHTML = ''; return; }
     var agents = d.agents || [];
     var inMax = 0, outMax = 0;
     agents.forEach(function (a) {
@@ -5820,7 +5927,7 @@
         + '<td class="num">' + dcRateHtml_(a) + '</td>'
         + '<td class="lb-bar-td">' + dcOutCellHtml_(a, outMax) + '</td>'
         + '<td class="num">' + (dcConnRate_(a) != null ? Math.round(dcConnRate_(a)) + '%' : zeroCell_('–')) + '</td>'
-        + '<td class="num">' + dcTalkHtml_(a) + '</td></tr>';
+        + '<td class="num">' + dcTalkHtml_(a) + '</td>' + (who ? dcwTdsHtml_(dcwFor_(a)) : '') + '</tr>';
     };
     var depts = [];
     agents.forEach(function (a) { var x = a.dept || ''; if (depts.indexOf(x) === -1) depts.push(x); });
@@ -5828,21 +5935,21 @@
     if (depts.length > 1) {
       depts.forEach(function (x) {
         var mine = agents.filter(function (a) { return (a.dept || '') === x; });
-        body += '<tr class="subq-group-head ob-group-head"><td colspan="6">' + escapeHtml(x || '—')
+        body += '<tr class="subq-group-head ob-group-head"><td colspan="' + span + '">' + escapeHtml(x || '—')
           + ' <span class="subq-count">' + mine.length + ' agent' + (mine.length === 1 ? '' : 's') + '</span></td></tr>'
           + dcSortList_(mine).map(rowHtml).join('');
       });
     } else {
       body = dcSortList_(agents).map(rowHtml).join('');
     }
-    if (!agents.length) body = '<tr><td colspan="6" class="ob-empty">No direct calls by this department’s agents in this range.</td></tr>';
+    if (!agents.length) body = '<tr><td colspan="' + span + '" class="ob-empty">No direct calls by this department’s agents in this range.</td></tr>';
     tbody.innerHTML = body;
     var k = d.kpis || {};
     tfoot.innerHTML = agents.length ? '<tr><td class="agents-total-label">Total</td>'
       + '<td class="lb-bar-td">' + dcInCellHtml_(k, 0) + '</td><td class="num">' + dcRateHtml_(k) + '</td>'
       + '<td class="lb-bar-td">' + dcOutCellHtml_(k, 0) + '</td>'
       + '<td class="num">' + (dcConnRate_(k) != null ? Math.round(dcConnRate_(k)) + '%' : '') + '</td>'
-      + '<td class="num">' + dcTalkHtml_(k) + '</td></tr>' : '';
+      + '<td class="num">' + dcTalkHtml_(k) + '</td>' + (who ? dcwTdsHtml_(dcwReady_() ? DCW_.data.totals : null) : '') + '</tr>' : '';
     if (typeof apReattach_ === 'function') apReattach_();
   }
   // MFC-4 (cycle 262, scan F9): the Reports-menu Direct Calls modal is the
