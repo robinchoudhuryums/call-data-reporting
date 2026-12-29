@@ -191,7 +191,9 @@ test('the per-call surfaces are deliberately NOT clamped (no latest date exists)
 
 test('R30: IR defaults its To to the latest DATA date, not today', function () {
   const text = read('script-6-ir.html');
-  assert.ok(/\$\('ir-to'\)\.value\s*=\s*\(typeof latestDqeIso_[\s\S]{0,120}latestDqeIso_/.test(text),
+  // IRV-2 holds it in `to` first (From is worked out from the same date);
+  // individual-direct.test.js runs the function.
+  assert.ok(/const to = \(typeof latestDqeIso_[\s\S]{0,120}latestDqeIso_[^\n]*\n\s*if \(\$\('ir-to'\)\) \$\('ir-to'\)\.value = to;/.test(text),
     "IR's default To must use latestDqeIso_. Defaulting to today makes every "
     + 'ordinary open an over-long window (the R18 divisor bug) and fires the '
     + 'clamp on a window the user never chose.');

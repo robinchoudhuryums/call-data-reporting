@@ -391,6 +391,7 @@ test('CNH-2: a table that cannot be read is said; one the capture has not create
 // number on trust fails this test.
 const DIAL_IN_READERS_WITHOUT_GUARD = {
   'AgentDay.gs': 'reads it to CLASSIFY a call (their line / a main line) and to look up a DIAL_IN_LABELS label; the number itself never enters its payload',
+  'IndividualDirect.gs': 'hands the rows to agentDayDirect_ for the same labels (IRD-1); individual-direct.test.js asserts no number in the whole payload',
 };
 const GUARD_RE = /dialInShown_\(|dialInVerdict_\(|directCallGuardViaRows_\(|inboundGuardDialInRows_\(/;
 
@@ -407,9 +408,11 @@ test('CNH-1 sweep: every dashboard file that reads a stored dial-in applies the 
   Object.keys(DIAL_IN_READERS_WITHOUT_GUARD).forEach(function (f) {
     assert.ok(readers.indexOf(f) !== -1, f + ' no longer reads a dial-in -- drop it from the exemption list');
   });
-  // The exempt file's claim: it has no output key that carries the number.
-  const ad = fs.readFileSync(path.join(DASH, 'AgentDay.gs'), 'utf8');
-  assert.ok(!/\bdialIn\s*:/.test(ad) && !/\bdial_in(_number)?\s*:/.test(ad), 'AgentDay.gs must not ship the number');
+  // The exempt files' claim: no output key carries the number.
+  Object.keys(DIAL_IN_READERS_WITHOUT_GUARD).forEach(function (f) {
+    const src = fs.readFileSync(path.join(DASH, f), 'utf8');
+    assert.ok(!/\bdialIn\s*:/.test(src) && !/\bdial_in(_number)?\s*:/.test(src), f + ' must not ship the number');
+  });
 });
 
 test('CNH-1 sweep: every `dialIn:` a dashboard file writes into a payload comes through the guard', function () {

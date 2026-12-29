@@ -1478,6 +1478,7 @@ test('SEC-1: every public DQE/QCD report RPC caps its client window', function (
   const RPCS = {
     'Data.gs': ['getDepartmentSummary'],
     'IndividualReport.gs': ['getIndividualReport', 'getIndividualReportInit'],
+    'IndividualDirect.gs': ['getIndividualDirect'],   // IRD-1
     'InsightsReport.gs': ['getInsightsReport', 'sendInsightsReportEmail'],
     'MissedCallsReport.gs': ['getMissedCallsReport', 'getMissedCallsSlice'],
     'QCDReport.gs': ['getQcdAllDepartments'],

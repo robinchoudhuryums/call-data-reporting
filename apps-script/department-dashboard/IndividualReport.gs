@@ -11,13 +11,17 @@
  * Public entries (callable via google.script.run):
  *   getIndividualReportInit({ department })
  *     -> { department, agents: [..roster names..], defaultStart, defaultEnd }
- *   getIndividualReport({ department, from, to, agents: [..names..] })
+ *   getIndividualReport({ department, from, to, agents: [..names..],
+ *                         priorFrom?, priorTo?, priorMode? })
  *     -> { meta, dateLabel, trendData, summaryData, teamAvg, deptStats, mode }
  *   sendIndividualReportEmail({ imageBase64, dateLabel })
- *     -> { to } (the recipient email; the active user)
+ *     -> { to }: the active user, or -- with sendToAgent -- the agent the
+ *        report is about (irResolveAgentRecipient_)
+ * The report's Direct calls section is its own request: getIndividualDirect
+ * (IndividualDirect.gs).
  *
- * Authorization: managers limited to their own dept; admins can pick
- * any dept that exists in the dept list. Same model as Data.gs.
+ * Authorization: managers limited to the departments they are assigned;
+ * admins and all-department managers can pick any that exists (assertDeptAccess_).
  *
  * Calculation notes:
  *   - Per-agent summary % Answered, TTT (sum), and ATT (weighted by
@@ -28,6 +32,8 @@
  *     denominator, so unanswered/abandoned days don't drag the ATT
  *     down -- matches the user's "only times the agent actually
  *     spoke with a caller" intent.
+ *   - The three COUNT tiles compare with the team per CREDITED day (P8, #94);
+ *     the per-agent window figures below stay in the payload.
  *   - Team avg per-agent: teamTotal / activeAgentCount, where
  *     activeAgentCount = count of roster members with ANY call
  *     activity (rung/answered/missed > 0) in the selected range
@@ -75,7 +81,7 @@ const INDIVIDUAL_CACHE_KEY_PREFIX = 'individual:v16';   // v16: F11 the prevPeri
 function getIndividualReportInit(req) {
   const email = Session.getActiveUser().getEmail();
   const user = resolveUser_(email);
-  if (user.role === 'none') throw new Error('Not authorized.');
+  assertManagerOrAdmin_(user);   // A-1: the allowlist, never a role-none check
 
   const dept = String((req && req.department) || '').trim();
   if (!dept) throw new Error('Department is required.');
@@ -135,7 +141,7 @@ function getIndividualReport(req) {
   setExceptionIncludeFromReq_(req);   // #81: an ADMIN's "include exception days" (else off) -- before any cache key
   const email = Session.getActiveUser().getEmail();
   const user = resolveUser_(email);
-  if (user.role === 'none') throw new Error('Not authorized.');
+  assertManagerOrAdmin_(user);   // A-1: the allowlist, never a role-none check
 
   const dept = String((req && req.department) || '').trim();
   if (!dept) throw new Error('Department is required.');

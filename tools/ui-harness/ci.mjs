@@ -75,7 +75,7 @@ const SETUP = [
 // Raise it in the commit that adds checks; lower it only with checks removed.
 const STAGES = [
   // SPEED-2: one shard per role; each boots, walks and checks only its role.
-  ['node', ['drive-smoke.js', 'admin'], 'boot / console / blank-canvas / overflow (admin)', 132],
+  ['node', ['drive-smoke.js', 'admin'], 'boot / console / blank-canvas / overflow (admin)', 139],
   ['node', ['drive-smoke.js', 'manager'], 'boot / console / blank-canvas / overflow (manager)', 107],
   // The admin modals + the Escalations worklist. These have thorough
   // SERVER-side pins and, until this stage, no assertion that any of them

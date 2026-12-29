@@ -363,6 +363,7 @@ is canonical and reflects current code.
 | Main per-agent table | `Data.gs` | `getDepartmentSummary` | `summary:v29:` | no |
 | Missed Calls Report | `MissedCallsReport.gs` | `getMissedCallsReport` | `missed:v18:` | no |
 | Individual / Peer Comparison | `IndividualReport.gs` | `getIndividualReportInit`, `getIndividualReport`, `sendIndividualReportEmail` | `individual:v16:`, `individual_active:v3:` | no |
+| Individual Report -- Direct calls section (IRD-1: long-term direct calls per person) | `IndividualDirect.gs` | `getIndividualDirect` | none (never cached; #98 / #99 checked per request) | no (follows the Direct release and pause) |
 | Performance Report | RETIRED (PR->Insights consolidation; `PerformanceReport.gs` deleted -- `deltaBlock_` moved to `Util.gs`; legacy `#/report/performance` deep links land on Insights) | — | — | — |
 | Compare Ranges | RETIRED (CR->Insights consolidation; `CompareRangesReport.gs` deleted -- Insights custom-prior mode + the vs-Prior chart basis replace it; legacy `#/report/compare` deep links land on Insights) | — | — | — |
 | Company Overview | `CompanyOverview.gs` | `getCompanyOverview` | `companyOverview:v32` | partial (admin-only `companyAggregate`, `pipelineFreshness`, `orphanNag`, `unmappedQcd` fields; plus the tiles' direct-line row, always; the tiles' `outbound` line only while its release switch is on (released 2026-12-02) or reporting is paused, #99) |

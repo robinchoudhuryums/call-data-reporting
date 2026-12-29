@@ -1317,6 +1317,24 @@ how many of the window's days it covers. Departments and counts only: no
 caller's name, number or hash is returned. A parent and its sub-queue are
 DIFFERENT departments here; the cell's hover text lists each one.
 
+**The long view of ONE person -- the Individual Report's Direct calls section
+(IRD-1, owner 2026-12-29).** `IndividualDirect.gs::getIndividualDirect({
+department, from, to, agents })`, its own request and never cached, so the
+release switch and the pause (#98 / #99) are checked each time. Rules:
+(1) TWO stores with two start dates. Totals (colleagues / outside, answered /
+missed / busy) and the monthly trend come from `direct_call_history`, or its
+sheet copy through the same fold (`irDirectFold_`, disclosed). Time of day,
+colleagues and the call list come from `direct_calls`, for ONE agent only; it
+starts later, is pruned at `callDays` (#57) and has no sheet copy, so an
+unreadable list says so and the totals stand. (2) A month no one has rows for
+is null, never zero. (3) Only names on the requested roster are read; others
+come back in `meta.offRoster` with no figures. A listed person's rows are NOT
+narrowed by the row's own department: the report is about the person, so
+someone who changed team keeps their history. (4) A call placed to an OUTSIDE
+number is an outbound call (P2) and is left out. (5) No number, dial-in, hash or
+call id is returned; an outside caller is only how they arrived, worded by the
+agent panel's own `agentDayDirect_`. Pinned by `individual-direct.test.js`.
+
 **Who was on the other end -- LABELS only (Step 2 1b, owner 2026-10-16).**
 Inbound rows carry `from`, outbound rows `to` and `callback`. No number or
 outside name exists in the capture, so a label is: a STAFF member (an internal

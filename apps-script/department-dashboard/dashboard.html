@@ -1854,7 +1854,8 @@
           </section>
           <section class="help-topic" id="help-topic-individual" hidden>
             <h3>Individual Report</h3>
-            <p>Per-agent KPI tiles (with a &ldquo;Team&rdquo; average marker, share-of-dept, and a sparkline; the three count tiles compare with the team <em>per day worked</em> &mdash; a day with no calls is not counted and a day marked partial counts as its share) plus three trend chart tabs (Volume / Efficiency / Duration) and a 12-month window. Pick <strong>2+ agents</strong> for a peer-comparison view with a shared legend &mdash; click a legend chip to isolate one agent across all charts. The <strong>ALL</strong> button stacks all three charts; click a tab to return to one. Optionally compare each agent against their own prior window (None / year-ago / preceding period / custom).</p>
+            <p>Per-agent KPI tiles (with a &ldquo;Team&rdquo; average marker, share-of-dept, and a sparkline; the three count tiles compare with the team <em>per day worked</em> &mdash; a day with no calls is not counted and a day marked partial counts as its share) plus three trend chart tabs (Volume / Efficiency / Duration) and a 12-month window. Pick <strong>2+ agents</strong> for a peer-comparison view with a shared legend &mdash; click a legend chip to isolate one agent across all charts. The <strong>ALL</strong> button stacks all three charts; click a tab to return to one. Optionally compare each agent against their own earlier window (none, a year ago, the period just before, or your own dates).</p>
+            <p><strong>Direct calls</strong> at the bottom covers calls to a person&rsquo;s own line, which the queue figures above do not include: answered, missed and busy, from colleagues and from outside callers, month by month. Pick <strong>one agent</strong> to also see the time of day, which colleagues called and each call. Call-by-call records start later than the totals; the section says from which day.</p>
           </section>
           <section class="help-topic" id="help-topic-insights" hidden>
             <h3>Insights</h3>
@@ -2055,6 +2056,9 @@
             <label for="ir-preset">Quick select</label>
             <select id="ir-preset">
               <option value="custom">Custom range</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="thisWeek">This week</option>
+              <option value="lastWeek">Last week</option>
               <option value="thisMonth">This month</option>
               <option value="lastMonth">Last month</option>
               <option value="last30">Last 30 days</option>
@@ -2079,7 +2083,7 @@
             <select id="ir-compare-mode">
               <option value="none">No comparison</option>
               <option value="yoy">Same window one year prior</option>
-              <option value="prevPeriod">Immediately-preceding period</option>
+              <option value="prevPeriod">Period just before (same working days)</option>
               <option value="custom">Custom prior range&hellip;</option>
             </select>
           </div>
@@ -2169,7 +2173,7 @@
             <label class="ir-edit-date-field">Compare
               <select id="ir-edit-compare-mode">
                 <option value="none">No comparison</option>
-                <option value="prevPeriod">Immediately-preceding period</option>
+                <option value="prevPeriod">Period just before (same working days)</option>
                 <option value="yoy">Same window one year prior</option>
               </select>
             </label>
@@ -2236,10 +2240,19 @@
             <div class="ir-chart-canvas-wrap"><canvas id="ir-eff-chart" role="img" aria-label="Efficiency: percent answered, for the selected agents"></canvas></div>
           </div>
           <div class="ir-chart-wrap" id="ir-wrap-dur" data-panel="dur" role="tabpanel" aria-labelledby="ir-tab-dur" style="display:none;">
-            <div class="ir-chart-header">Duration (ATT)</div>
+            <div class="ir-chart-header">Average talk time per answered call</div>
             <div class="ir-chart-canvas-wrap"><canvas id="ir-dur-chart" role="img" aria-label="Duration: average talk time, for the selected agents"></canvas></div>
           </div>
         </div>
+
+        <!-- IRD-1: calls to and from the person's own line, over the report's
+             dates. Filled by irDirectLoad_ (its own request; #98 / #99). -->
+        <section class="ir-direct" id="ir-direct" aria-labelledby="ir-direct-h" style="display:none;">
+          <h3 class="ir-direct-h" id="ir-direct-h">Direct calls</h3>
+          <p class="ir-direct-sub">Calls to their own line in work hours, not through a queue, so they are not in the figures above.
+            <strong>Busy</strong> means the line rang while they were already on a call; it is not counted as missed.</p>
+          <div id="ir-direct-body" aria-live="polite"></div>
+        </section>
       </div>
       </div>
     </div>

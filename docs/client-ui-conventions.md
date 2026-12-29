@@ -3767,3 +3767,25 @@ to SAY so beside the figure, never to recompute it.
     tiles) and `drive-deptoutbound.js` (the four Insights surfaces).
 - Pinned by `partial-days.test.js`; rendered by `drive-admin.js` (the editor)
   and `drive-deptoutbound.js` (the row line and its title as a manager).
+
+## The Individual Report's Direct calls section (IRD-1)
+
+- `#ir-direct`, under the queue charts; `irRenderReport` calls `irDirectLoad_`,
+  which asks once per report (a cached paint and its fresh twin share a request)
+  and paints `loading` / `ok` / `error` / `paused` into `data-state`. Only an
+  `ok` section prints or is exported.
+- Its charts live in `irDirectCharts_`, NOT `irChartInstances`: the label
+  toggle destroys and redraws that list. The shared agent legend must walk both,
+  so it uses `irAllCharts_()`.
+- Stack order is answered, BUSY, missed. Green beside red is the pair a
+  colour-blind reader confuses; busy between them keeps every edge readable. The
+  fills are the app's `.ob-seg-*` outcome colours, read from the page.
+- Its column headers carry their own definitions (`IR_DIRECT_TIPS_`): the shared
+  glossary's "Missed" and "% answered" describe queue rings.
+- The image exports leave out the closed lists and the buttons; the copy mailed
+  to the AGENT also leaves out the table naming their colleagues.
+- Same pass (IRV-1..4): the % answered goal line is the department's own
+  standard; the default dates are month-to-date of the latest DATA date; a named
+  range is worked out again on each visit and refreshes the agent groups; a
+  tile's team figure wraps instead of being cut.
+- Pinned by `individual-direct.test.js`; rendered by `drive-smoke.js` (admin).

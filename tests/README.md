@@ -115,6 +115,7 @@ tests/
     dept-config.test.js       DeptConfig.gs: INV-54 override accessors + validators; CLN-6 the modal's "default" source note; DCD-1 Save all defaults (the plan, active rows written with the in-force values, an inactive row left alone, a refused row reported, one publish, admin-only)
     compute-summary.test.js   Data.gs: computeSummary_ — INV-02/04/05/23/53, S35 parity, E5 prior-window, summary v24 idle rows (an all-zero agent gets no My Department row, from the build or the queue split),
     individual-report.test.js IndividualReport.gs: INV-25 weighted ATT, INV-53 floaters, INV-26 exclude, auth
+    individual-direct.test.js IndividualDirect.gs (IRD-1): gates, roster-only names, totals / trend fold, Neon vs sheet, what is not covered is said, no number leaves; client notes, default dates, preset restore (IRV)
     canonicalization.test.js  cdr-report/cdr-import buildDQEHistoricalData.js: INV-24/INV-46 + INV-16 cross-project
     pipeline-build.test.js    buildDQEHistoricalData end-to-end: INV-07 window legs, INV-08 TTT attribution, INV-20 PST→CST slots, INV-21 parentMap, dup guard
     digest-wow.test.js        Digest.gs: WoW "driver" narrative (#11) reusing INV-48 — gain/drop drivers, threshold, narrative HTML + escaping

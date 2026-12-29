@@ -192,7 +192,9 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       return { meta: { department: req.department, dates: (req && req.dates) || [], computeMs: 9, partMs: {} }, days: days };
     },
     getIndividualReportInit: function () { return P['ir-init']; },
-    getIndividualReport: function () { return P['ir-report']; },
+    // IRD-1: one agent alone is its own payload; its Direct calls section too.
+    getIndividualReport: function (req) { return P[(req && (req.agents || []).join() === 'Anna Reyes') ? 'ir-report-one' : 'ir-report']; },
+    getIndividualDirect: function (req) { return P[(req && (req.agents || []).length === 1) ? 'ir-direct-one' : 'ir-direct-two']; },
     getInsightsReportInit: function () { return P['insights-init']; },
     // R17d: span-aware, like getDepartmentSummary. The dept page's default
     // window is a single day (INV-43), and only that payload exercises the

@@ -4732,7 +4732,9 @@ When something looks wrong, before assuming a code bug, check:
     note, until their source is re-imported (#56). The dashboard serves it
     from `getAgentDay` to admins and, since the 2026-12-14 release (#98), to a
     manager for their own department's agents (not while direct reporting is
-    paused, #99); the hash is never selected and an outside party is a label. Since P10 Transfer retries reads it as well
+    paused, #99); the hash is never selected and an outside party is a label. Since
+    IRD-1 (2026-12-29) the Individual Report's Direct calls section reads it too
+    (one agent: time of day, colleagues, each call). Since P10 Transfer retries reads it as well
     (the inbound internal rows of the people tried first, to say whether each
     was free or on a call, #89). Joins the Neon backup (#28, monthly files),
     the restore list and the retention prune (#57, the per-call horizon).
@@ -5208,7 +5210,8 @@ When something looks wrong, before assuming a code bug, check:
     beside the switch; the Insights Outbound and Callbacks sections; the
     Overview tile's Outbound row; the agent panel's Outbound tab, its outbound
     figures and the day strip; the day quick view; for Direct, the Team Direct
-    Calls panel, the Direct button and the agent panel's Direct tab. **Admins
+    Calls panel, the Direct button, the agent panel's Direct tab and the
+    Individual Report's Direct calls section. **Admins
     keep the real figures**; View-as shows the manager page. (Since MFC-8,
     2026-12-24, a View-as opened right after Save shows the new state; no
     reload is needed for your own preview.) Managers pick a

@@ -3668,6 +3668,47 @@
   .ir-charts-all { display: flex; flex-direction: column; gap: 14px; }
   .ir-charts-all .ir-chart-wrap { height: 300px; }
 
+  /* IRD-1: the Individual Report's Direct calls section. */
+  .ir-direct { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .ir-direct-h { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--ink); }
+  .ir-direct-sub { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-width: 78ch; }
+  .ir-direct-wait, .ir-direct-none { font-size: 12.5px; color: var(--muted); padding: 8px 0; margin: 0; }
+  .ir-direct-cap { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  .ir-direct .ds-note { margin: 0 0 12px; }
+  .ir-direct h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink); }
+  .ir-direct-scroll { overflow-x: auto; }
+  .ir-direct-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .ir-direct-tbl th, .ir-direct-tbl td { position: static; padding: 6px 10px; text-align: right; white-space: nowrap;
+    border: 0; border-top: 1px solid var(--line); background: transparent; }
+  .ir-direct-tbl thead th { cursor: default; border-top: 0; font: 500 10.5px var(--mono); letter-spacing: 0.04em; text-transform: none;
+    color: var(--muted); vertical-align: bottom; }
+  .ir-direct-tbl thead th.grp { text-align: center; }
+  .ir-direct-tbl th.gloss::after { position: absolute; }   /* the hover mark must not push a header off its figures */
+  .ir-direct-tbl tr > :first-child, .ir-direct-tbl[data-ird="calls"] th, .ir-direct-tbl[data-ird="calls"] td { text-align: left; }
+  .ir-direct-tbl thead tr + tr > :first-child { text-align: right; }
+  .ir-direct-tbl tbody th { font: inherit; letter-spacing: normal; text-transform: none; color: var(--ink); }
+  .ir-direct-tbl td.m { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .ir-direct-tbl td.wrap, .ir-direct-tbl[data-ird="who"] tbody th { white-space: normal; min-width: 120px; }
+  .ir-direct-tbl tr.is-total > * { font-weight: 600; }
+  .ir-direct-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 14px 0 6px; font-size: 12px; color: var(--ink); }
+  .ir-direct-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .ir-direct-legend i { width: 11px; height: 11px; border-radius: 2px; }
+  .ir-direct-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; margin-bottom: 12px; }
+  .ir-direct-chart { border: 1px solid var(--line); border-radius: 2px; background: var(--paper-card); padding: 12px 14px; }
+  .ir-direct-canvas { position: relative; height: 210px; }
+  .ir-direct > div > .ir-direct-chart { margin: 14px 0 12px; }
+  .ir-direct-who { border: 1px solid var(--line); border-radius: 2px; background: var(--paper-card); padding: 12px 14px; }
+  .ir-direct details { margin: 0 0 12px; }
+  .ir-direct summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink); padding: 4px 0; }
+  .ir-direct-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 0 8px; font-size: 12px; color: var(--muted); }
+  .ir-direct-filter label { display: inline-flex; align-items: center; gap: 6px; }
+  .ir-direct-filter select { font: inherit; width: auto; color: var(--ink); background: var(--paper-card); border: 1px solid var(--line);
+    border-radius: var(--r); padding: 2px 6px; }
+  .ir-direct-n { margin-left: auto; font-family: var(--mono); font-size: 11px; }
+  .ir-direct-list { max-height: 360px; overflow: auto; border: 1px solid var(--line); background: var(--paper-card); }
+  .ir-direct-after { color: var(--muted); font-family: var(--sans, inherit); font-size: 11.5px; }
+  @media (max-width: 760px) { .ir-direct-pair { grid-template-columns: minmax(0, 1fr); } }
+
   /* Reset .btn defaults that look out of place inside the modal. */
   #individual-modal .btn { width: auto; }
 
@@ -6187,6 +6228,8 @@
     body.ir-printing #ir-edit-popover,
     body.ir-printing .ir-editing-edit,
     body.ir-printing .ir-copy-tsv,
+    body.ir-printing .ir-direct-filter, body.ir-printing .ir-direct .link-btn,
+    body.ir-printing .ir-direct details:not([open]), body.ir-printing .ir-direct:not([data-state="ok"]),
     body.ir-printing #ir-results-status {
       display: none !important;
     }
@@ -6198,6 +6241,8 @@
     }
     body.ir-printing .ir-chart-wrap { page-break-inside: avoid; }
     body.ir-printing .ir-summary-card { page-break-inside: avoid; }
+    body.ir-printing .ir-direct-chart, body.ir-printing .ir-direct-who, body.ir-printing .ir-direct tr { page-break-inside: avoid; }
+    body.ir-printing .ir-direct-list { max-height: none !important; overflow: visible !important; }
 
     /* (UD-7: the pr-printing / cr-printing blocks for the retired Performance
        + Compare Ranges modals were deleted -- both reports live in Insights.) */
@@ -7634,6 +7679,7 @@
   }
   .ds-kpi__compare {
     display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap;   /* IRV-4: the chip drops below rather than cutting "Team 0:03:29" short */
     gap: 6px; margin-top: 6px;
   }
   .ds-kpi__team {

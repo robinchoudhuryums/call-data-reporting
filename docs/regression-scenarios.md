@@ -85,7 +85,7 @@ S11 | Individual Report renders for one agent with monthly trend | Subsystem: De
     - Open dashboard. Click Individual Report.
     - Pick a single agent + a date range that includes activity.
     - Generate.
-    - MFC-11 (2026-12-24): with an exception day (#81) marked for ONE department only, open that department's Individual Report, pick "Previous period" over a window that follows the day: the "Comparing against … to …" hint names the same window the generated report's comparison header shows (it used to be a day off).
+    - MFC-11 (2026-12-24): with an exception day (#81) marked for ONE department only, open that department's Individual Report, pick "Period just before (same working days)" over a window that follows the day: the "Comparing against … to …" hint names the same window the generated report's comparison header shows (it used to be a day off).
   Expected: KPI tiles per agent (with sparklines), insights callout (if rules trigger), three trend charts in tabs (Volume / Efficiency / Duration). 1 agent = "Individual Performance Report" title. Edit-selection popover in the results header re-runs without going back to the form.
 
 S12 | Individual Report peer comparison with shared legend | Subsystem: Department Dashboard
@@ -925,3 +925,16 @@ S81 | RingCentral exports are described and kept without entering the dashboard 
     - Check API access (read-only)… for the same day (needs Operator State #108's set-up): the VERDICT line, and a call count close to the export's for that day.
     - Find test calls by date (read-only)…, blank for 30 days: each staged call reads FOUND with dates or MISSING, and no phone number or caller's name appears.
   Expected: no new row on the Pipeline Health sheet, no `Call_Legs_` tab created, and the dashboard's "Data through" date does not move.
+
+S82 | Individual Report: Direct calls over a long period, for one agent and for several (IRD-1, IRV-1..4) | Subsystem: Department Dashboard
+  Steps:
+    - Open Individual Report without touching the dates: From is the 1st of the month the latest data falls in, never later than To. Pick Last 3 months, one agent who takes direct calls, Generate.
+    - Scroll to "Direct calls" at the bottom. Compare "From colleagues" and "From outside callers" (answered / missed / busy) with that agent's row in the Direct Calls report for the same dates: equal, for an agent whose department did not change in the period.
+    - The two monthly charts share one scale; "Monthly figures" opens the same numbers as a table. Months before direct records began are blank, not zero.
+    - Below: the note names the day call-by-call records start; "Time of day" and "Calls with colleagues" count work hours only. Open "Each call": newest first, filters narrow it and say how many show; Download gives the same rows. No phone number, call id or caller's name anywhere.
+    - Pick two agents: one row each and one line each, in the same colours as the charts above; clicking a name in the shared legend dims the other line here too.
+    - Email image to yourself: the section is in the image without the call list. Email to agent: no colleague is named in it.
+    - Health -> pause Direct call reporting; as a manager, reach the Individual Report from an agent's panel: the section says it is under construction and shows no figure. Unpause.
+    - % answered chart: with a target set for that department, the Goal line sits at that target.
+    - Narrow the window: every tile's "Team ..." figure is whole.
+  Expected: queue figures above the section are unchanged by it; what a period does not cover is said in words, never shown as zero.

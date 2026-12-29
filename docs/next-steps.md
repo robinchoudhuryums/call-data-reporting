@@ -83,6 +83,9 @@ Diagnostics Only" menu item · F37 (deferred).
   scheduled; weigh it against the RingCentral move.
 - **FO-262-61 -- a guard on "who can see this" prose.** Carried by E3 (ST5, the
   generated released / admin-only table).
+- **FO-262-66 / FO-262-68 -- the Individual Report beyond IRD-1.** One person's
+  OUTBOUND calls over a long period, beside the queue and direct figures, and a
+  comparison with an earlier period for the direct ones. Not scheduled.
 
 **Before cycle 262:** every owner plan and scan batch in the table
 is implemented (cycle 261 included and deployed; the 2026-12-14..17 owner

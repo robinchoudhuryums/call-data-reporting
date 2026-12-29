@@ -670,6 +670,28 @@ function emptyAgentDay_(scope, horizons) {
 }
 
 /**
+ * DID-3: every company number seen with a phone-menu step in the 120 days up to
+ * `dateIso` -- the main lines, beside DIAL_IN_LABELS -- or null when the read
+ * failed (then only DIAL_IN_LABELS and a call's own menu step mark a main line).
+ * `surface` = the caller's egress label. Shared with IndividualDirect.gs.
+ */
+function agentDayMainLines_(conn, dateIso, surface) {
+  try {
+    var mq = conn.prepareStatement("SELECT COALESCE(json_agg(DISTINCT dial_in), '[]')::text AS j FROM direct_calls "
+      + "WHERE via = 'menu' AND dial_in IS NOT NULL AND call_date >= ?::date - " + (typeof DIRECT_VIA_MAIN_LOOKBACK_DAYS !== 'undefined' ? DIRECT_VIA_MAIN_LOOKBACK_DAYS : 120));
+    mq.setString(1, dateIso);
+    var mrs = mq.executeQuery();
+    var mj = mrs.next() ? mrs.getString('j') : null;
+    mrs.close(); mq.close();
+    if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(mj ? mj.length : 0, surface);
+    return JSON.parse(mj || '[]');
+  } catch (eM) {
+    Logger.log('agentDayMainLines_ read skipped (DID-3): ' + (eM && eM.message ? eM.message : eM));
+    return null;
+  }
+}
+
+/**
  * Read the day's capture rows for one agent over ONE connection.
  *
  * Two queries, both bounded by the (call_date, ...) PK prefix:
@@ -815,18 +837,7 @@ function agentDayFetchCapture_(agentName, dateIso, opts) {
       // Read only when a row carries `via`, so the column exists.
       out.mainLines = null;
       if (out.direct.some(function (r) { return r && r.via; })) {
-        try {
-          var mq = conn.prepareStatement("SELECT COALESCE(json_agg(DISTINCT dial_in), '[]')::text AS j FROM direct_calls "
-            + "WHERE via = 'menu' AND dial_in IS NOT NULL AND call_date >= ?::date - " + (typeof DIRECT_VIA_MAIN_LOOKBACK_DAYS !== 'undefined' ? DIRECT_VIA_MAIN_LOOKBACK_DAYS : 120));
-          mq.setString(1, dateIso);
-          var mrs = mq.executeQuery();
-          var mj = mrs.next() ? mrs.getString('j') : null;
-          mrs.close(); mq.close();
-          if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(mj ? mj.length : 0, 'agentDay');
-          out.mainLines = JSON.parse(mj || '[]');
-        } catch (eM) {
-          Logger.log('agentDayFetchCapture_ main-line read skipped (DID-3): ' + (eM && eM.message ? eM.message : eM));
-        }
+        out.mainLines = agentDayMainLines_(conn, dateIso, 'agentDay');
       }
     } catch (eD) {
       Logger.log('agentDayFetchCapture_ direct read skipped: ' + (eD && eD.message ? eD.message : eD));
