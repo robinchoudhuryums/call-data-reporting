@@ -381,3 +381,89 @@ test('RC-1: a "no data in range" payload is not cached; the day shows once its r
   assert.ok(!out2.meta.noDataInRange, 'the landed day is read, not the pinned empty one');
   assert.equal(out2.kpis.ibAnswered, 30);
 });
+
+// ── DWC-1 (owner 2026-12-29): who called -- own department vs others ────────
+const WHO = [
+  // Anna (CSR): answers CSR colleagues, lets Sales ring.
+  { agent: 'Anna', dept: 'CSR', side: 'int', caller: 'Bob', outcome: 'answered', n: 9 },
+  { agent: 'Anna', dept: 'CSR', side: 'int', caller: 'Bob', outcome: 'missed_free', n: 1 },
+  { agent: 'Anna', dept: 'CSR', side: 'int', caller: 'Carl', outcome: 'answered', n: 1 },
+  { agent: 'Anna', dept: 'CSR', side: 'int', caller: 'Carl', outcome: 'missed_free', n: 4 },
+  { agent: 'Anna', dept: 'CSR', side: 'int', caller: 'Carl', outcome: 'missed_busy', n: 2 },
+  { agent: 'Anna', dept: 'CSR', side: 'int', caller: 'Zed Manager', outcome: 'answered', n: 3 },
+  { agent: 'Anna', dept: 'CSR', side: 'int', caller: null, outcome: 'missed_free', n: 1 },
+  { agent: 'Anna', dept: 'CSR', side: 'ext', caller: null, outcome: 'answered', n: 6 },
+  // Bob (CSR): too few calls from Sales to say anything.
+  { agent: 'Bob', dept: 'CSR', side: 'int', caller: 'Anna', outcome: 'answered', n: 8 },
+  { agent: 'Bob', dept: 'CSR', side: 'int', caller: 'Carl', outcome: 'missed_free', n: 1 },
+];
+const HOMES = { Anna: ['CSR'], Bob: ['CSR'], Carl: ['Sales'], Both: ['CSR', 'Sales'] };
+
+test('DWC-1: calls split by the caller\'s roster department; an unrostered colleague is unknown, never "another department"', function () {
+  const r = JSON.parse(JSON.stringify(h.call('directCallerDeptsFold_', WHO, HOMES)));
+  const anna = r.agents[0], bob = r.agents[1];
+  assert.deepEqual(anna.own, { answered: 9, missed: 1, busy: 0, rate: 90 });
+  assert.deepEqual(anna.other, { answered: 1, missed: 4, busy: 2, rate: 20 }, 'a ring missed on another call is beside the rate, not in it');
+  assert.deepEqual(anna.unlisted, { answered: 3, missed: 1, busy: 0, rate: 75 });
+  assert.deepEqual(anna.outside, { answered: 6, missed: 0, busy: 0, rate: 100 });
+  assert.deepEqual(anna.otherDepts, [{ dept: 'Sales', answered: 1, missed: 4, busy: 2, rate: 20 }]);
+  assert.equal(anna.lower, true);
+  assert.deepEqual([bob.comparable, bob.lower], [false, false], 'one missed call from Sales is not evidence');
+  assert.deepEqual(r.compare, { agents: 1, lower: 1, minCalls: 5, gapPts: 10 });
+  assert.deepEqual(r.totals.own, { answered: 17, missed: 1, busy: 0, rate: 94.4 });
+  // Every call lands in exactly one group.
+  const n = WHO.reduce(function (t, x) { return t + x.n; }, 0);
+  assert.equal(Object.keys(r.totals).reduce(function (t, g) { return t + r.totals[g].answered + r.totals[g].missed + r.totals[g].busy; }, 0), n);
+});
+
+test('DWC-1: a caller on two rosters counts as own when either is the agent\'s', function () {
+  assert.equal(h.call('dcCallerGroup_', 'int', 'Both', ['CSR'], HOMES), 'own');
+  assert.equal(h.call('dcCallerGroup_', 'int', 'Both', ['Power'], HOMES), 'other');
+  assert.equal(h.call('dcCallerGroup_', 'int', 'constructor', ['CSR'], HOMES), 'unlisted', 'an object key is not a roster name');
+  assert.equal(h.call('dcCallerGroup_', 'ext', 'Bob', ['CSR'], HOMES), 'outside');
+});
+
+test('DWC-1: admin only; asks for work-window incoming calls of one department; no name, number or hash in the reply', function () {
+  const sqls = [];
+  installAdmin(function () {
+    return { createStatement: function () {
+      return { executeQuery: function (sql) { sqls.push(sql);
+        return rsFor(JSON.stringify({ rows: WHO, days: 4, historyDays: 5, captureStart: '2026-03-18' })); }, close: function () {} };
+    }, close: function () {} };
+  });
+  const req = { from: '2026-06-01', to: '2026-06-07', department: 'CSR' };
+  const out = JSON.parse(JSON.stringify(h.call('getDirectCallerDepts', req)));
+  assert.equal(sqls.length, 1);
+  assert.match(sqls[0], /c\.direction = 'in' AND c\.in_window AND c\.department = 'CSR' AND c\.call_date BETWEEN '2026-06-01'::date AND '2026-06-07'::date/);
+  assert.ok(!/other_hash|dial_in|other_ext/.test(sqls[0]));
+  // Exception days (#81) are left out of the calls AND of both day counts.
+  const realNotIn = h.ctx.exceptionNotInSql_;
+  h.ctx.exceptionNotInSql_ = function (col, from, to, dept, dcol) { return ' AND EXC[' + [col, from, to, dept, dcol].join() + ']'; };
+  try { h.call('getDirectCallerDepts', req); } finally { h.ctx.exceptionNotInSql_ = realNotIn; }
+  assert.equal(sqls.pop().split('EXC[c.call_date,2026-06-01,2026-06-07,CSR,c.department]').length - 1, 3);
+  assert.deepEqual(out.meta, { from: '2026-06-01', to: '2026-06-07', department: 'CSR', available: true, days: 4, historyDays: 5, captureStart: '2026-03-18' });
+  // Anna calls nobody's reply but her own row: only agents, departments, counts.
+  assert.ok(!/Carl|Zed Manager/.test(JSON.stringify(out)), 'the callers\' names stay on the server');
+  assert.throws(function () { h.call('getDirectCallerDepts', { from: '2026-06-01', to: '2026-06-07', department: '' }); }, /department is required/);
+  h.state.userEmail = 'manager@x.com';
+  assert.throws(function () { h.call('getDirectCallerDepts', req); }, /admin/i, 'a CSR manager is refused their own department too');
+  assert.equal(sqls.length, 1);
+});
+
+test('DWC-1: with Neon down it says unavailable -- there is no sheet copy to fall back to', function () {
+  installAdmin(function () { return null; });
+  const out = h.call('getDirectCallerDepts', { from: '2026-06-01', to: '2026-06-07', department: 'CSR' });
+  assert.equal(out.meta.available, false);
+  assert.equal(out.agents.length, 0);
+});
+
+test('DWC-1: the client asks only from an admin\'s own view, never in the shared payload', function () {
+  const dir = path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
+  const s5 = fs.readFileSync(path.join(dir, 'script-5-dept.html'), 'utf8');
+  assert.match(s5, /function dcwOn_\(\) \{ return typeof isAdminView_ === 'function' && isAdminView_\(\); \}/);
+  assert.equal((s5.match(/\.getDirectCallerDepts\(/g) || []).length, 1);
+  assert.match(s5, /if \(!dcwOn_\(\) \|\| !dept/);
+  const gs = fs.readFileSync(path.join(dir, 'DirectCallReport.gs'), 'utf8');
+  const shared = gs.slice(gs.indexOf('\nfunction computeDirectCallReport_('), gs.indexOf('\nfunction directCallViaRows_('));
+  assert.ok(!/directCallerDeptsFold_|DIRECT_CALLER/.test(shared), 'the manager-visible report never carries it');
+});

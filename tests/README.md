@@ -115,6 +115,7 @@ tests/
     dept-config.test.js       DeptConfig.gs: INV-54 override accessors + validators; CLN-6 the modal's "default" source note; DCD-1 Save all defaults (the plan, active rows written with the in-force values, an inactive row left alone, a refused row reported, one publish, admin-only)
     compute-summary.test.js   Data.gs: computeSummary_ — INV-02/04/05/23/53, S35 parity, E5 prior-window, summary v24 idle rows (an all-zero agent gets no My Department row, from the build or the queue split),
     individual-report.test.js IndividualReport.gs: INV-25 weighted ATT, INV-53 floaters, INV-26 exclude, auth
+    individual-direct.test.js IndividualDirect.gs (IRD-1): gates, roster-only names, totals / trend fold, Neon vs sheet, what is not covered is said, no number leaves; client notes, default dates, preset restore (IRV)
     canonicalization.test.js  cdr-report/cdr-import buildDQEHistoricalData.js: INV-24/INV-46 + INV-16 cross-project
     pipeline-build.test.js    buildDQEHistoricalData end-to-end: INV-07 window legs, INV-08 TTT attribution, INV-20 PST→CST slots, INV-21 parentMap, dup guard
     digest-wow.test.js        Digest.gs: WoW "driver" narrative (#11) reusing INV-48 — gain/drop drivers, threshold, narrative HTML + escaping
@@ -438,6 +439,10 @@ tests/
                               (BRS-8: the Call_Legs horizon is read from the
                               CDR Import workbook; unset / unopened are
                               said, never an empty list),
+                              no-weekend-email (WKE-1: scheduled emails are
+                              skipped or HELD to the next working day on a
+                              weekend / company holiday; the sweep over every
+                              engine that emails; cdr-import's quiet drain),
                               digest-freshness-gate (EGC-3: a missing day with later days on file defers, then sends naming the hole; R31/R32: every cadence
                               sends only once its window's last day exists
                               on the DQE source -- DEFERRED + one-shot retry
@@ -573,10 +578,11 @@ tests/
                               rename is pinned as the one flagged exception;
                               a new DQE reader fails until it is driven or
                               exempt with a reason),
-                              work-window-pill (G5: the My Department pill's
-                              start per department -- standard / early / both
+                              work-window-pill (G5: the My Department work
+                              window per department -- standard / early / both
                               from the mapped queues, the viewer's own
-                              departments only, the client re-read),
+                              departments only; WWP-2: it is the table's ⓘ
+                              text, the pill is gone),
                               manager-numbers (QSV-5: the mixed-basis signal on My Department / IR / Insights and the note's wording; QSV-1..3, cycle 262: the quiet-day repro through getDepartmentSummary -- a day alone equals the day inside a week; the prior window's own verdict across a renamed queue; the picker's Active group on narrowed figures, both read sources -- plus broad-scan 2026-11-09 Batch 3, the NUM family: NUM-1 CSR transfer figures leave out exception days; NUM-2 the Insights key separates an agent-free run from a whole-roster pick; NUM-3 a department's callback figures match its Callbacks-by-department row -- the engine sees other teams' attempts, obEpMineOnly_ keeps the dept's own episodes, SQL + sheet twin; NUM-4 one Overview tile takes one queue-split verdict, verdictFromIso; NUM-5 the Transfer retries filter folds a sub-queue; NUM-6 the Overview note when the latest day is an exception day, the client functions run in a vm; NUM-7 / NUM-8 the combined view's crossover de-dup with a one-dept exception day and with an unmapped sub-queue; NUM-9 the outbound-only agent day; NUM-10 the Direct tab's ordered read and its summary bound),
                               exception-days-engines (broad-scan 2026-11-09 Batch 4, the EXD family: EXD-1 a sweep that every excMarkText_ use in markup is escaped; EXD-2 the admin include switch through the REAL resolver, end to end on My Department, the no-bare-resolveUser_ sweep and the editor's audit rows; EXD-3 the queue report poll's EXCEPTION-DAY outcome, its preview / manual wording and the digest's exception-day note; EXD-4 the agent-low reason's no-data day and duplicate-row fold, and the rule History's exception-day verdict with its client rendering; EXD-5 reportSig_ and the outbound view key carry the include switch),
                               exception-days-rest (broad-scan cycle 260 expansion E1 / G1, EXC-3: an episode whose FIRST attempt fell on an exception day leaves the callback figures and the per-day series while a dial placed on that day still answers an earlier caller; a one-department day leaves that department's view and not the company's; the raw counts drop the day in the SQL and in the sheet twin while the event rows keep it for the engine; the direct-line figures in both sources; source pins for the insurer daily drill and the two drill lists (the alert reason's shared fetcher stays unfiltered); the email note's wording against the client's, its escaping, and its presence in the five report emails; the client's part-of-page note and the include switch on the three inbound drill calls -- the heatmap's own cases are in heatmap-fallback; FO-261-9: the outbound report, its drills and the department-day abandons drill read the admin include switch before their cache key, excReqPage_ sends it everywhere but the Overview with excPageKey_ on every memo key, emails and the queue report stay excluded),

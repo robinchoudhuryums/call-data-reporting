@@ -505,6 +505,36 @@ dump('summary-30d', h.call('getDepartmentSummary', { department: 'CSR', from: s3
                    { dept: 'Sales', ib_answered: 90, ib_missed_free: 20, ib_missed_busy: 5, ob_total: 40 }],
       coverageStart: days[0] });
   dump('direct-all-clean', h.call('getDirectCallReport', { from: asked[0], to: LATEST, department: '' }));
+  // DWC-1: who called -- the REAL getDirectCallerDepts over direct_calls-shaped
+  // groups that add up to the CSR rows above. The first agent answers their own
+  // department and lets the others ring; the per-call list lacks 3 days.
+  {
+    const rows = [], held = presentShort.filter(function (d) { return d >= asked[0]; });
+    const put = function (a, side, caller, outcome, n) { if (n > 0) rows.push({ agent: a.agent, dept: a.dept, side: side, caller: caller, outcome: outcome, n: n }); };
+    const home = h.call('buildDeptsByAgent_'), names = Object.keys(home);
+    const csrName = names.filter(function (n) { return home[n].indexOf('CSR') !== -1; })[0];
+    const farName = names.filter(function (n) { return home[n].indexOf('CSR') === -1; })[0];
+    csr.forEach(function (a, i) {
+      put(a, 'int', csrName, 'answered', i === 0 ? 9 : a.ib_int_answered);
+      put(a, 'int', csrName, 'missed_free', 1);
+      put(a, 'int', farName, 'answered', i === 0 ? 1 : 5);
+      put(a, 'int', farName, 'missed_free', i === 0 ? 7 : 1);
+      put(a, 'int', i === 0 ? 'Nobody Rostered' : null, 'missed_busy', a.ib_int_missed_busy);
+      put(a, 'ext', null, 'answered', a.ib_ext_answered);
+      put(a, 'ext', null, 'missed_free', a.ib_ext_missed_free);
+      put(a, 'ext', null, 'missed_busy', a.ib_ext_missed_busy);
+    });
+    h.ctx.getDashboardNeonConn_ = function () {
+      return { createStatement: function () {
+        return { executeQuery: function () {
+          let n = 0;
+          return { next: function () { return n++ === 0; }, close: function () {},
+            getString: function () { return JSON.stringify({ rows: rows, days: held.length - 3, historyDays: held.length, captureStart: '2026-03-18' }); } };
+        }, close: function () {} };
+      }, close: function () {} };
+    };
+    dump('direct-callers', h.call('getDirectCallerDepts', { from: asked[0], to: mxShort, department: 'CSR' }));
+  }
   dump('direct-meta', { asked: { from: asked[0], to: LATEST }, gap: gap, dataThrough: mxShort });
   h.ctx.getDashboardNeonConn_ = realConn;
 }
@@ -564,6 +594,62 @@ dump('ir-report', h.call('getIndividualReport', {
   department: 'CSR', from: s30.from, to: s30.to,
   agents: ['Anna Reyes', 'Carla Diaz'],
 }));
+// IRD-1: one agent on their own, so the Direct calls section renders its
+// one-agent form (the two-agent payload above renders the comparison).
+dump('ir-report-one', h.call('getIndividualReport', {
+  department: 'CSR', from: s30.from, to: s30.to, agents: ['Anna Reyes'],
+}));
+// IRD-1: the section's own payload from the REAL getIndividualDirect, over
+// direct_call_history / direct_calls-shaped answers. Records begin five months
+// before the window; one workday has no rows; the call-by-call records start
+// inside the window; more calls exist than the list holds.
+{
+  const ird = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'NeonCoverage.gs', 'InsightsReport.gs', 'OutboundReport.gs',
+    'DirectCallReport.gs', 'AgentDay.gs', 'IndividualDirect.gs'] });
+  const inWin = days.filter(function (d) { return d >= s30.from && d <= s30.to; });
+  const mk = function (n) { const p = LATEST.split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1 - n, 15)).toISOString().slice(0, 7); };
+  const zero = { ai: 0, fi: 0, bi: 0, ti: 0, ax: 0, fx: 0, bx: 0, tx: 0 };
+  const names = ['Anna Reyes', 'Carla Diaz'];
+  const fig = function (n, i) { return { agent: n, ai: 96 - 40 * i, fi: 14 - 5 * i, bi: 9, ti: 11520 - 4800 * i, ax: 41 + 22 * i, fx: 12, bx: 6 + i, tx: 9840 + 5280 * i }; };
+  const months = [5, 4, 3, 2, 1, 0].map(mk);
+  const hist = {
+    win: names.map(fig),
+    trend: [].concat.apply([], names.map(function (n, i) { return months.map(function (m, k) {
+      return Object.assign({}, zero, { agent: n, m: m, ai: 60 + 9 * k - 30 * i, fi: 8 + (k % 3) * 4, bi: 5 + k, ax: 22 + 5 * k + 12 * i, fx: 6 + (k % 2) * 5, bx: 3 + k % 3 }); }); })),
+    dates: inWin.filter(function (d, i) { return i !== 4; }), months: months, start: months[0] + '-02', max: LATEST,
+  };
+  const row = function (i) {
+    const out = i % 5 === 4, ext = !out && i % 3 === 0, oc = out ? ['connected', 'not_connected'][i % 2] : ['answered', 'answered', 'missed_free', 'missed_busy'][i % 4];
+    return { d: inWin[inWin.length - 1 - Math.floor(i / 20) % 15], call_start: String(7 + i % 9).padStart(2, '0') + ':1' + (i % 6) + ':00', direction: out ? 'out' : 'in', side: ext ? 'ext' : 'int',
+      outcome: oc, ring_sec: out ? null : 4 + i % 25, talk_sec: /answered|^connected/.test(oc) ? 35 + (i * 37) % 600 : 0, in_window: i % 9 !== 8,
+      other_name: ext ? null : ['Cal Colleague', 'Bea Buddy', 'Dee Dial', null][i % 4], other_ext: ext ? null : '31' + (i % 4),
+      via: ext ? ['straight', 'menu'][i % 2] : null, dial_in: ext ? ['12145550101', '18005550100'][i % 2] : null, busy_with: oc === 'missed_busy' ? 'an outside caller' : null };
+  };
+  const who = [];
+  ['Cal Colleague', 'Bea Buddy', 'Dee Dial', 'Eli Ext', 'Flo Phone', 'Gus Line', 'Hana Hall', 'Ivo Inn', 'Jo Jones', 'Kit King'].forEach(function (n, i) {
+    who.push({ name: n, ext: null, direction: 'in', outcome: 'answered', n: 20 - 2 * i });
+    if (i < 6) who.push({ name: n, ext: null, direction: 'in', outcome: 'missed_free', n: 1 + i % 3 });
+    if (i < 4) who.push({ name: n, ext: null, direction: 'out', outcome: 'connected', n: 8 - i }, { name: n, ext: null, direction: 'out', outcome: 'not_connected', n: 2 });
+  });
+  const hours = [];
+  for (let k = 6; k <= 14; k++) { hours.push({ h: k, outcome: 'answered', n: 9 + (k * 7) % 11 }, { h: k, outcome: 'missed_free', n: 1 + k % 4 }, { h: k, outcome: 'missed_busy', n: k % 3 }); }
+  const calls = { total: 412, after: 33, hours: hours, who: who, rows: Array.from({ length: 301 }, function (_, i) { return row(i); }), dates: inWin.slice(3), start: inWin[3] };
+  ird.ctx.resolveUser_ = function () { return { role: 'admin', email: 'admin@ums.com' }; };
+  ird.ctx.getAllDepartments_ = function () { return ['CSR']; };
+  ird.ctx.getRosterForDepartment_ = function () { return { names: names }; };
+  ird.ctx.isIsoDate_ = h.ctx.isIsoDate_;
+  ird.ctx.exceptionDaysNoteFor_ = function () { return []; };
+  ird.ctx.getCompanyHolidayRanges_ = function () { return []; };
+  ird.ctx.openSpreadsheet_ = function () { return { getSheetByName: function () { return null; } }; };
+  const rsOf = function (j) { let n = 0; return { next: function () { return n++ === 0; }, getString: function () { return JSON.stringify(j); }, close: function () {} }; };
+  ird.ctx.getDashboardNeonConn_ = function () {
+    return { close: function () {},
+      createStatement: function () { return { setQueryTimeout: function () {}, close: function () {}, executeQuery: function (sql) { return rsOf(sql.indexOf('WITH k AS') === 0 ? calls : hist); } }; },
+      prepareStatement: function () { return { setString: function () {}, close: function () {}, executeQuery: function () { return rsOf(['18005550100']); } }; } };
+  };
+  dump('ir-direct-one', ird.call('getIndividualDirect', { department: 'CSR', from: s30.from, to: s30.to, agents: ['Anna Reyes'] }));
+  dump('ir-direct-two', ird.call('getIndividualDirect', { department: 'CSR', from: s30.from, to: s30.to, agents: names }));
+}
 dump('ir-init', h.call('getIndividualReportInit', { department: 'CSR' }));
 
 // Insights (Phase 2): agent-free whole-dept run over the launcher window

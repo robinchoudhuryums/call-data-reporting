@@ -14,6 +14,8 @@ const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 // watermark and emails the admins. The scan is a pure helper; the trigger is
 // exercised end-to-end against a fake Pipeline Health sheet.
 const h = loadGas({ files: ['Config.gs', 'Util.gs', 'PipelineWatch.gs'] });
+// The engines read the calendar (WKE-1, no-weekend-email.test.js); here every day is a working day.
+h.ctx.isNonWorkingDay_ = function () { return false; };
 
 const HDR = ['Timestamp', 'Step', 'Status', 'Rows', 'Duration (ms)', 'Notes'];
 

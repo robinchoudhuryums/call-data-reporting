@@ -667,6 +667,14 @@ function runCoachingDelivery_() {
   try {
     var props = PropertiesService.getScriptProperties();
     if (String(props.getProperty('COACHING_DELIVERY_ENABLED') || '') !== 'true') return;
+    if (isNonWorkingDay_()) {   // WKE-1: a holiday Monday -> the next working day
+      var heldTo = holdRunUntilWorkingDay_('runCoachingDeliveryHeld_', COACHING_DELIVERY_HOUR_);
+      if (heldTo) {
+        props.setProperty('COACHING_DELIVERY_LAST', new Date().toISOString());
+        props.setProperty('COACHING_DELIVERY_LAST_RESULT', 'HELD: a weekend or company holiday -- sends on ' + heldTo);
+        return;
+      }
+    }
     // SF-4: stamp the START -- a run killed at the 6-minute ceiling records no
     // outcome, so the Health row reads INTERRUPTED when this is newer than
     // COACHING_DELIVERY_LAST (the ENG-5 pair the digests and queue report use).
@@ -684,6 +692,12 @@ function runCoachingDelivery_() {
     } catch (pe) { /* best-effort */ }
     Logger.log('runCoachingDelivery_ failed: ' + (e && e.message ? e.message : e));
   }
+}
+
+/** WKE-1: the held run's own one-shot. */
+function runCoachingDeliveryHeld_() {
+  clearHeldRun_('runCoachingDeliveryHeld_');
+  runCoachingDelivery_();
 }
 
 /**
@@ -1087,6 +1101,7 @@ function uninstallCoachingDeliveryTrigger() {
 }
 
 function uninstallCoachingDeliveryTrigger_() {
+  clearHeldRun_('runCoachingDeliveryHeld_');
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'runCoachingDelivery_') ScriptApp.deleteTrigger(t);
   });

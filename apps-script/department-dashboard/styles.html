@@ -394,32 +394,6 @@
   }
   .freshness-pill--subtle:not(.is-stale) .freshness-date { color: var(--muted); }
 
-  /* Work-window pill (E2, Phase E). Inline mono kicker below the
-     dept-page controls explaining what time-of-day the Rung /
-     Missed / Answered / TTT / ATT columns are scoped to. Lighter
-     weight than the freshness pill -- this is reference info, not
-     a status indicator. Hidden until the client populates it from
-     window.__WORK_WINDOW__. */
-  .work-window-pill {
-    display: none;
-    margin: 0 0 12px;
-    padding: 4px 10px;
-    font-family: var(--mono);
-    font-size: 10px;
-    line-height: 1.4;
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-    color: var(--muted);
-    background: var(--paper-2);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    width: max-content;
-    max-width: 100%;   /* G5: a department on both starts has a longer line -- wrap, never widen the page */
-    box-sizing: border-box;
-  }
-  .work-window-pill strong { color: var(--ink); font-weight: 500; }
-  .work-window-pill .work-window-sep { color: var(--line-2, var(--line)); margin: 0 6px; }
-
   /* Days-to-violation forecast banner (E9, Phase E). Compact
      warn-soft block above the QCD KPI tiles when a linear regression
      on the last 7 days of abandonedPct projects an abandon-threshold
@@ -3694,6 +3668,47 @@
   .ir-charts-all { display: flex; flex-direction: column; gap: 14px; }
   .ir-charts-all .ir-chart-wrap { height: 300px; }
 
+  /* IRD-1: the Individual Report's Direct calls section. */
+  .ir-direct { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .ir-direct-h { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--ink); }
+  .ir-direct-sub { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-width: 78ch; }
+  .ir-direct-wait, .ir-direct-none { font-size: 12.5px; color: var(--muted); padding: 8px 0; margin: 0; }
+  .ir-direct-cap { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  .ir-direct .ds-note { margin: 0 0 12px; }
+  .ir-direct h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink); }
+  .ir-direct-scroll { overflow-x: auto; }
+  .ir-direct-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .ir-direct-tbl th, .ir-direct-tbl td { position: static; padding: 6px 10px; text-align: right; white-space: nowrap;
+    border: 0; border-top: 1px solid var(--line); background: transparent; }
+  .ir-direct-tbl thead th { cursor: default; border-top: 0; font: 500 10.5px var(--mono); letter-spacing: 0.04em; text-transform: none;
+    color: var(--muted); vertical-align: bottom; }
+  .ir-direct-tbl thead th.grp { text-align: center; }
+  .ir-direct-tbl th.gloss::after { position: absolute; }   /* the hover mark must not push a header off its figures */
+  .ir-direct-tbl tr > :first-child, .ir-direct-tbl[data-ird="calls"] th, .ir-direct-tbl[data-ird="calls"] td { text-align: left; }
+  .ir-direct-tbl thead tr + tr > :first-child { text-align: right; }
+  .ir-direct-tbl tbody th { font: inherit; letter-spacing: normal; text-transform: none; color: var(--ink); }
+  .ir-direct-tbl td.m { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .ir-direct-tbl td.wrap, .ir-direct-tbl[data-ird="who"] tbody th { white-space: normal; min-width: 120px; }
+  .ir-direct-tbl tr.is-total > * { font-weight: 600; }
+  .ir-direct-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 14px 0 6px; font-size: 12px; color: var(--ink); }
+  .ir-direct-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .ir-direct-legend i { width: 11px; height: 11px; border-radius: 2px; }
+  .ir-direct-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; margin-bottom: 12px; }
+  .ir-direct-chart { border: 1px solid var(--line); border-radius: 2px; background: var(--paper-card); padding: 12px 14px; }
+  .ir-direct-canvas { position: relative; height: 210px; }
+  .ir-direct > div > .ir-direct-chart { margin: 14px 0 12px; }
+  .ir-direct-who { border: 1px solid var(--line); border-radius: 2px; background: var(--paper-card); padding: 12px 14px; }
+  .ir-direct details { margin: 0 0 12px; }
+  .ir-direct summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink); padding: 4px 0; }
+  .ir-direct-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 0 8px; font-size: 12px; color: var(--muted); }
+  .ir-direct-filter label { display: inline-flex; align-items: center; gap: 6px; }
+  .ir-direct-filter select { font: inherit; width: auto; color: var(--ink); background: var(--paper-card); border: 1px solid var(--line);
+    border-radius: var(--r); padding: 2px 6px; }
+  .ir-direct-n { margin-left: auto; font-family: var(--mono); font-size: 11px; }
+  .ir-direct-list { max-height: 360px; overflow: auto; border: 1px solid var(--line); background: var(--paper-card); }
+  .ir-direct-after { color: var(--muted); font-family: var(--sans, inherit); font-size: 11.5px; }
+  @media (max-width: 760px) { .ir-direct-pair { grid-template-columns: minmax(0, 1fr); } }
+
   /* Reset .btn defaults that look out of place inside the modal. */
   #individual-modal .btn { width: auto; }
 
@@ -3820,9 +3835,10 @@
   .agents .ap-arrow:hover { color: var(--ink); }
   .agents .ap-strip { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; flex: 1 1 auto;
     min-width: 0; padding-bottom: 4px; }
-  .agents .ap-day { flex: 0 0 106px; display: flex; flex-direction: column; align-items: flex-start;
+  .agents .ap-day { flex: 0 0 128px; display: flex; flex-direction: column; align-items: flex-start;
     border: 1px solid var(--line); border-radius: var(--r); background: var(--paper-card);
     padding: 5px 8px; cursor: pointer; font: inherit; color: inherit; text-align: left; }
+  .agents .ap-day.gloss::after { content: none; }
   .agents .ap-day:hover { border-color: var(--accent); }
   .agents .ap-day.is-on { border-color: var(--accent); background: var(--accent-soft);
     box-shadow: inset 0 -2px 0 var(--accent); }
@@ -3835,6 +3851,7 @@
   .agents .ap-day-f b { color: var(--good); font-weight: 600; }
   .agents .ap-day-f i { font-style: normal; color: var(--warn); }
   .agents .ap-day-f.ap-day-ob { color: var(--dir-out); }
+  .agents .ap-day-k { font-weight: 600; color: var(--ink); }
   .agents .ap-note { font-size: 11.5px; color: var(--muted); margin: 0 0 12px; }
   .agents .ap-daybar { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; }
   .agents .ap-daybar-t { font: 600 13px/1.2 var(--mono); }
@@ -4820,6 +4837,7 @@
      shared .ds-note (warn edge) when the list may be short of the truth. */
   .cl-coverage.is-quiet { margin: 6px 0 12px; font-size: 12px; line-height: 1.5; color: var(--muted); }
   .cl-coverage .cl-last-contact { color: var(--ink); }
+  .cl-coverage-head { font-weight: 700; color: var(--warn); margin-bottom: 2px; }
   .cl-coverage.is-warn .cl-coverage-line { color: var(--ink); }
   .cl-raw-row .cl-chip { flex: none; }
   .cl-history-date { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--ink); font-weight: 600; }
@@ -5961,6 +5979,20 @@
   /* DO-1: the Direct figures' small "+N to outside numbers" line. */
   .dc-ext-line { font-size: 11px; color: var(--muted); font-weight: 400; white-space: nowrap; margin-top: 1px; }
   .lb-bar-td .dc-ext-line { text-align: right; }
+  /* DWC-1: the admin-only "who called" cells -- the rate over its count. */
+  .dcw-cell { display: inline-block; white-space: nowrap; }
+  /* Three more columns in the same width: tighter cells and headers, so the
+     table still fits its column (AC-1 leaves nothing to clip an overflow). */
+  .agents-dc.is-who th, .agents-dc.is-who td { padding-left: 7px; padding-right: 7px; }
+  .agents-dc.is-who thead th { font-size: 10px; letter-spacing: 0.06em; }
+  .agents-dc.is-who thead th.num .arrow { margin-left: 1px; }
+  .agents-dc.is-who thead tr.lb-groups th { white-space: normal; vertical-align: bottom; }
+  #dept-page .agents-dc.is-who td.lb-bar-td { min-width: 128px; width: 19%; }
+  /* Between 1200 px and here the side column leaves less than the table needs:
+     scroll sideways (as below 1200 px) rather than run over the side cards. */
+  @media (max-width: 1320px) { #dept-page .agents-table-wrap.is-who { overflow-x: auto; } }
+  .dcw-cell small { display: block; font-size: 11px; color: var(--muted); }
+  .dcw-cell.is-low { color: var(--bad); font-weight: 600; }
   /* DID-2: how outside callers reached the person -- may wrap, it is a sentence. */
   .dc-via-line { white-space: normal; }
   .ob-split-sub .dc-via-line { margin-top: 6px; }
@@ -6196,6 +6228,8 @@
     body.ir-printing #ir-edit-popover,
     body.ir-printing .ir-editing-edit,
     body.ir-printing .ir-copy-tsv,
+    body.ir-printing .ir-direct-filter, body.ir-printing .ir-direct .link-btn,
+    body.ir-printing .ir-direct details:not([open]), body.ir-printing .ir-direct:not([data-state="ok"]),
     body.ir-printing #ir-results-status {
       display: none !important;
     }
@@ -6207,6 +6241,8 @@
     }
     body.ir-printing .ir-chart-wrap { page-break-inside: avoid; }
     body.ir-printing .ir-summary-card { page-break-inside: avoid; }
+    body.ir-printing .ir-direct-chart, body.ir-printing .ir-direct-who, body.ir-printing .ir-direct tr { page-break-inside: avoid; }
+    body.ir-printing .ir-direct-list { max-height: none !important; overflow: visible !important; }
 
     /* (UD-7: the pr-printing / cr-printing blocks for the retired Performance
        + Compare Ranges modals were deleted -- both reports live in Insights.) */
@@ -7643,6 +7679,7 @@
   }
   .ds-kpi__compare {
     display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap;   /* IRV-4: the chip drops below rather than cutting "Team 0:03:29" short */
     gap: 6px; margin-top: 6px;
   }
   .ds-kpi__team {
@@ -9012,6 +9049,11 @@ tr.subq-group-head.ob-group-head:hover td { background: var(--accent-soft); }
 .ob-list-actions .ob-howto-tip, .ov-cbdept-controls .ob-howto-tip { margin-left: auto; }
 .ob-howto-tip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .ds-tooltip.ds-tooltip--wide { max-width: 380px; }
+/* DCH-1: a day card's tooltip -- one row per line of the card. */
+.ds-tooltip .ap-tip-row { display: grid; grid-template-columns: 30px 1fr; gap: 6px; margin-top: 5px; }
+.ds-tooltip .ap-tip-row b { font: 600 11px/1.6 var(--mono); color: var(--ink); }
+.ds-tooltip .ap-tip-row i { display: block; font-style: normal; font-size: 11px; line-height: 1.45; color: var(--muted); }
+.ds-tooltip.ds-tooltip--rich > p { margin: 6px 0 0; }
 .ds-tooltip .ds-tip-list { margin: 4px 0 0; padding-left: 16px; }
 .ds-tooltip .ds-tip-list li { margin: 3px 0; }
 .ds-tooltip.ds-tooltip--wide p { margin: 6px 0 0; color: var(--ink-muted, var(--muted)); }

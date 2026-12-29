@@ -1801,6 +1801,26 @@
         + ' not in the call records yet, so a call on ' + (gap.from === gap.to ? 'that day' : 'those days')
         + ' is missing from them.');
     }
+    // CLR-3 (owner 2026-12-29): workdays absent from the MIDDLE of the records
+    // -- what an outage leaves behind once the next good import has landed.
+    const holes = meta.recordsMissing || [];
+    if (holes.length) {
+      warn = true;
+      const one = holes.length === 1;
+      const unchecked = holes.filter(function (d) { return ((raw && raw.dates) || []).indexOf(d) === -1; }).length;
+      lines.push(holes.length + ' workday' + (one ? '' : 's') + ' in this range ' + (one ? 'has' : 'have')
+        + ' no call records or only part of them (' + holes.slice(0, 8).join(', ') + (holes.length > 8 ? ', and ' + (holes.length - 8) + ' more' : '')
+        + '), so a call on ' + (one ? 'that day' : 'those days') + ' can be missing from them.'
+        + (unchecked && raw && raw.available
+          ? ' ' + (one ? 'It' : unchecked === holes.length ? 'They' : unchecked + ' of them') + ' could not be checked in the raw call data either.' : '')
+        + ' To restore ' + (one ? 'it' : 'them') + ', run CDR Tools → Make a date whole… in the CDR Import workbook.');
+    }
+    const starts = meta.recordsFrom || {};
+    const early = ['inbound', 'outbound'].filter(function (k) { return starts[k] && meta.from && meta.from < starts[k]; });
+    if (early.length) {
+      lines.push('Call records begin ' + early.map(function (k) { return starts[k] + ' (' + k + ')'; }).join(' and ')
+        + '; earlier calls are not listed one by one.');
+    }
     if (raw && raw.available && raw.dates && raw.dates.length) {
       const n = raw.dates.length;
       lines.push('The raw call data was searched for the ' + n + ' day' + (n === 1 ? '' : 's')
@@ -1813,11 +1833,13 @@
       lines.push(raw.unreached.length + ' more day' + (raw.unreached.length === 1 ? ' was' : 's were')
         + ' not reached in time — look up a shorter range to cover ' + (raw.unreached.length === 1 ? 'it' : 'them') + '.');
     }
-    if (gap) {
+    if (gap || holes.length) {
       if (!raw || !raw.available) {
         lines.push(raw && raw.reason === 'not-configured'
           ? 'The raw call data could not be searched: the dashboard has no CDR_IMPORT_SS_ID property (Operator State #95).'
           : 'The raw call data could not be searched.');
+      } else if (!gap) {
+        // The holes line above already said which days were not checked.
       } else if (!(raw.dates && raw.dates.length) && !(raw.unreached && raw.unreached.length)) {
         lines.push('No raw call data is held for ' + (gap.from === gap.to ? 'that day' : 'those days')
           + ', so ' + (gap.from === gap.to ? 'it' : 'they') + ' cannot be checked here.');
@@ -1928,6 +1950,7 @@
           + (history.length ? ' (+' + history.length + ' earlier day-summar' + (history.length === 1 ? 'y' : 'ies') + ')' : ''));
       }
       if (rawCalls.length) parts.push(rawCalls.length + ' from the raw call data');   // CLR-2
+      if (cover.warn) parts.push('may be incomplete');   // CLR-3
       title.textContent = parts.join(' · ')
         + (calls.length && calls[0].insurer ? ' · ' + calls[0].insurer : '');
     }
@@ -1947,6 +1970,7 @@
     const lastC = clLastContact_(calls, outCalls, rawCalls, history);
     let html = '<div class="cl-coverage ' + (cover.warn ? 'ds-note is-warn' : 'is-quiet') + '" role="' + (cover.warn ? 'alert' : 'note') + '">'
       + '<div>'
+      + (cover.warn ? '<div class="cl-coverage-head">This list may be incomplete</div>' : '')
       + (lastC ? '<div class="cl-last-contact"><strong>Last contact on record:</strong> ' + escapeHtml(clDayLabel_(lastC.date))
         + ' (' + (lastC.dir === 'out' ? 'outbound' : 'inbound') + ')'
         + (cover.warn ? ' — the records are not complete, see below' : '') + '</div>' : '')
@@ -2962,7 +2986,7 @@
   //     never disagree about what a day means.
 
   var AP_ = { agent: null, idx: 0, from: '', to: '', seq: 0, strip: null,
-              date: null, tab: 'in', days: {}, node: null, dept: '',
+              date: null, tab: 'in', days: {}, node: null, dept: '', view: '',
               dsumAll: false,     // ADT-2: the Direct summary lists every colleague
               // P2: the Direct list's sort + filter (kept across days and tabs).
               dview: { sort: 'time', desc: false, way: 'all', outcome: 'all' } };
@@ -2983,6 +3007,11 @@
     if (dir === 'direct') return $('agents-dc-tbody');
     return $('agents-tbody');
   }
+
+  // DDS-2 (owner 2026-12-29): opened from a row of the DIRECT view, the day
+  // starts on its Direct calls tab.
+  function apView_() { return document.body.getAttribute('data-dir') === 'direct' ? 'direct' : ''; }
+  function apFirstTab_() { return apView_() === 'direct' ? 'direct' : 'in'; }
 
   function apRowsFor_(agent) {
     const tb = apTbody_();
@@ -3097,7 +3126,7 @@
     // else the page's dept) -- the server narrows the panel's DQE figures to it
     // under QUEUE_SPLIT_SCOPE=dept, so the panel agrees with the row.
     AP_.dept = tr.getAttribute('data-dept') || (typeof getRequestedDept === 'function' ? getRequestedDept() : '') || '';
-    AP_.strip = null; AP_.date = null; AP_.tab = 'in'; AP_.days = {};
+    AP_.strip = null; AP_.date = null; AP_.tab = apFirstTab_(); AP_.days = {};
     const row = document.createElement('tr');
     row.className = 'ap-row';
     row.id = 'ap-panel';
@@ -3225,7 +3254,7 @@
   (function apPreWire_() {
     const rowOf = function (t) {
       const tr = t && t.closest && t.closest('tr[data-agent]');
-      return (tr && tr.closest('#agents-tbody, #agents-ob-tbody')) ? tr : null;
+      return (tr && tr.closest('#agents-tbody, #agents-ob-tbody, #agents-dc-tbody')) ? tr : null;
     };
     document.addEventListener('mouseover', function (e) {
       const tr = rowOf(e.target);
@@ -3248,8 +3277,67 @@
     const a = Number(d.answered) || 0, m = Number(d.missed) || 0;
     if (!(a + m)) return '';
     const rate = Math.round(a / (a + m) * 100);
-    return '<span class="ap-day-rate' + answerTierCls_(rate, dept) + '" title="Inbound answer rate: '
-      + a + ' answered, ' + m + ' missed">' + rate + '%</span>';
+    return '<span class="ap-day-rate' + answerTierCls_(rate, dept) + '">' + rate + '%</span>';
+  }
+
+  // DCH-1 (owner 2026-12-29): what each figure on a day card means, on the
+  // app's own tooltip (`.gloss` + data-gloss-rich), one row per line of the
+  // card with that day's numbers in words. The card keeps its plain `title`
+  // for touch and print; every value here is a number or fixed text except the
+  // exception reason, which is admin-typed and escaped.
+  function apDayTipHtml_(d, dept, o) {
+    const n = function (v) { return fmtNumber(Number(v) || 0); };
+    const a = Number(d.answered) || 0, m = Number(d.missed) || 0;
+    const row = function (k, now, what) {
+      return '<div class="ap-tip-row"><b>' + k + '</b><span>' + now + '<i>' + what + '</i></span></div>';
+    };
+    let h = '<span class="ds-tip-title">' + escapeHtml(apWeekday_(d.date) + ', ' + apShortDate_(d.date)) + '</span>';
+    if (a + m) {
+      const std = answerStdFor_(dept);
+      h += row(Math.round(a / (a + m) * 100) + '%', 'queue answer rate',
+        'Answered ÷ (answered + missed), queue calls only.' + (std && isFinite(Number(std.target)) ? ' Target ' + Number(std.target) + '%.' : ''));
+    }
+    h += row('Q', n(a) + ' answered · ' + n(m) + ' missed',
+      'Calls a department queue rang to this person in work hours. Missed means they did not pick up; someone else may have.');
+    let dNow, dWhat = 'Calls to their own line in work hours, not through a queue.';
+    if (d.directAnswered == null) {
+      dNow = o.directPaused ? 'under construction' : 'not available for this day';
+    } else {
+      const split = function (all, inside) { return all ? ' (' + n(inside) + ' from colleagues, ' + n(all - inside) + ' from outside)' : ''; };
+      dNow = n(d.directAnswered) + ' answered' + split(d.directAnswered, Number(d.directAnsweredInt) || 0)
+        + ' · ' + n(d.directMissed) + ' missed' + split(d.directMissed, Number(d.directMissedInt) || 0)
+        + (d.directBusy ? ' · ' + n(d.directBusy) + ' busy' : '');
+      if (d.directBusy) dWhat += ' Busy = rang while they were already on a call; not counted as missed.';
+    }
+    h += row('D', dNow, dWhat);
+    h += o.outboundOn
+      ? row('Out', n(d.outbound) + ' outbound', 'Calls they placed to an outside number, answered or not.')
+      : row('Out', o.outboundPaused ? 'under construction' : 'not captured for this day', 'Calls they placed to an outside number.');
+    if (d.exceptionDay) h += '<p>' + escapeHtml(excMarkText_(d.exceptionDay)) + '</p>';
+    return h;
+  }
+
+  // DDS-2 (owner 2026-12-29): a day box counts queue calls ("Q") and calls to
+  // the agent's own line ("D") on separate lines, the same in every view, so
+  // neither is read as the other. The hover text spells D out.
+  function apDayLineHtml_(tag, a, m) {
+    return '<span class="ap-day-f" data-ap-line="' + tag + '"><span class="ap-day-k">' + tag + ':</span> <b>'
+      + fmtNumber(a || 0) + '</b> ans · <i>' + fmtNumber(m || 0) + '</i> miss</span>';
+  }
+  function apDayDirectHtml_(d) {
+    if (d.directAnswered == null) return '<span class="ap-day-f" data-ap-line="D"><span class="ap-day-k">D:</span> –</span>';
+    // Only rings missed while on another call: "0 ans · 0 miss" would read as none.
+    if (!d.directAnswered && !d.directMissed && d.directBusy) {
+      return '<span class="ap-day-f" data-ap-line="D"><span class="ap-day-k">D:</span> ' + fmtNumber(d.directBusy) + ' busy</span>';
+    }
+    return apDayLineHtml_('D', d.directAnswered, d.directMissed);
+  }
+  function apDayDirectTitle_(d, paused) {
+    if (d.directAnswered == null) return paused ? 'direct call reporting under construction' : 'direct calls not available for this day';
+    const split = function (n, i) { return n ? ' (' + i + ' from colleagues, ' + (n - i) + ' from outside)' : ''; };
+    return 'direct: ' + d.directAnswered + ' answered' + split(d.directAnswered, d.directAnsweredInt || 0)
+      + ', ' + d.directMissed + ' missed' + split(d.directMissed, d.directMissedInt || 0)
+      + (d.directBusy ? ', ' + d.directBusy + ' missed while on another call' : '');
   }
 
   function apStripHtml_(strip, selected) {
@@ -3268,21 +3356,25 @@
     // tint is that dept's standard -- the same one the Answer % column uses.
     const dept = meta.department || (typeof getRequestedDept === 'function' ? getRequestedDept() : '');
     const stripObPaused = !!meta.outboundPaused || reportPaused_('outbound');
+    const dirPaused = !!meta.directPaused || reportPaused_('direct');
     const boxes = days.map(function (d) {
       const on = d.date === selected;
       // RP-1 (#99): paused -> the dash, with the reason in the title.
       const obOn = d.outboundCaptured && !stripObPaused;
       const ob = obOn ? fmtNumber(d.outbound || 0) + ' outbound' : 'outbound –';
-      return '<button type="button" class="ap-day' + (on ? ' is-on' : '') + (d.exceptionDay ? ' is-exception' : '') + '" data-ap-date="' + escapeHtml(d.date) + '"'
+      return '<button type="button" class="ap-day gloss' + (on ? ' is-on' : '') + (d.exceptionDay ? ' is-exception' : '') + '" data-ap-date="' + escapeHtml(d.date) + '"'
         + ' aria-pressed="' + (on ? 'true' : 'false') + '"'
-        + ' title="' + escapeHtml(d.date) + (obOn ? '' : (stripObPaused ? ' · outbound reporting under construction' : ' · outbound not captured'))
+        + ' title="' + escapeHtml(d.date) + ' · queue: ' + fmtNumber(d.answered || 0) + ' answered, ' + fmtNumber(d.missed || 0) + ' missed · '
+        + escapeHtml(apDayDirectTitle_(d, dirPaused)) + (obOn ? '' : (stripObPaused ? ' · outbound reporting under construction' : ' · outbound not captured'))
         // EXD-1: the reason is admin-typed free text -- escaped like every
         // other string that reaches markup (it sat raw inside this attribute).
-        + (d.exceptionDay ? ' · ' + escapeHtml(excMarkText_(d.exceptionDay)) : '') + '">'   // EXC-2 (#81)
+        + (d.exceptionDay ? ' · ' + escapeHtml(excMarkText_(d.exceptionDay)) : '') + '"'   // EXC-2 (#81)
+        + ' data-gloss-rich="' + escapeHtml(apDayTipHtml_(d, dept, { directPaused: dirPaused, outboundPaused: stripObPaused, outboundOn: obOn })) + '">'
         + '<span class="ap-day-top"><span class="ap-day-w">' + escapeHtml(apWeekday_(d.date)) + '</span>'
         +   apDayRateHtml_(d, dept) + '</span>'
         + '<span class="ap-day-d">' + escapeHtml(apShortDate_(d.date)) + '</span>'
-        + '<span class="ap-day-f"><b>' + fmtNumber(d.answered || 0) + '</b> ans · <i>' + fmtNumber(d.missed || 0) + '</i> miss</span>'
+        + apDayLineHtml_('Q', d.answered, d.missed)
+        + apDayDirectHtml_(d)
         + '<span class="ap-day-f' + (obOn ? ' ap-day-ob' : '') + '">' + ob + '</span>'
         + '</button>';
     }).join('');
@@ -3291,8 +3383,10 @@
       ? 'Showing the ' + days.length + ' most recent of ' + total + ' days with activity in ' + span
         + ' (oldest first). Narrow the dates above to reach earlier days.'
       : total + ' day' + (total === 1 ? '' : 's') + ' with activity in ' + span + ' (oldest first).';
+    note += ' Q = queue calls (the % is their answer rate); D = calls to their own line in work hours.';
+    if (meta.directAvailable === false && !dirPaused) note += ' Direct calls could not be read just now.';
     if (meta.outboundAvailable === false) {
-      note += ' Outbound counts could not be read just now, so the strip shows inbound only.';
+      note += ' Outbound counts could not be read just now.';
     }
     return '<div class="ap-strip-wrap">'
       + '<button type="button" class="ap-arrow" data-ap-scroll="-1" aria-label="Earlier days">‹</button>'
@@ -3331,7 +3425,7 @@
 
   function apSelectDay_(date) {
     AP_.date = date;
-    AP_.tab = 'in';
+    AP_.tab = apFirstTab_();
     if (AP_.node) {
       AP_.node.querySelectorAll('.ap-day').forEach(function (b) {
         const on = b.getAttribute('data-ap-date') === date;

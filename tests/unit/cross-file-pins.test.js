@@ -263,6 +263,10 @@ const DQE_SHEET_ONLY_ALLOWED = {
   // Admin-gated live-wiring probe: opens the sheet BY LITERAL to report
   // whether it exists/has rows -- a reachability check, not a data read;
   // its DQE data probes go through the DAL separately.
+  // CLR-3: the lookup compares Neon's per-call dates with the days the IMPORT
+  // wrote; read from Neon, a Neon that stopped receiving days would be compared
+  // with itself. A trimmed sheet only narrows what it can claim.
+  'CallerLookup.gs': 'date column only: which days the import wrote, to compare Neon against',
   'SmokeCheck.gs': 'live-wiring probe of the sheet itself; the data reads are DAL-routed',
   // F30 (cycle 261): the Health page sizes the DQE sheet's GRID (getMaxRows x
   // getMaxColumns) to forecast the repair-backup workbook -- metadata only,
@@ -1203,7 +1207,7 @@ test('DRL-1: the Direct Calls release switch and the manager surfaces are releas
   assert.match(gs, /if \(directVettingGated_\(\) && user\.role !== 'admin'\) \{/,
     'the report\'s admin-only throw no longer reads the switch');
   assert.match(read('AgentDay.gs', DASH),
-    /var directReleased = typeof directVettingGated_ === 'function' && !directVettingGated_\(\);[\s\S]{0,300}?var directOk = \(isAdmin \|\| directReleased\) && !directPaused;/,
+    /function agentDayDirectAccess_\(user\) \{\s*var released = typeof directVettingGated_ === 'function' && !directVettingGated_\(\);[\s\S]{0,200}?ok: \(\(!!user && user\.role === 'admin'\) \|\| released\) && !paused/,
     'the agent panel\'s per-call list no longer reads the switch');
 
   const html = read('dashboard.html', DASH);
@@ -1474,6 +1478,7 @@ test('SEC-1: every public DQE/QCD report RPC caps its client window', function (
   const RPCS = {
     'Data.gs': ['getDepartmentSummary'],
     'IndividualReport.gs': ['getIndividualReport', 'getIndividualReportInit'],
+    'IndividualDirect.gs': ['getIndividualDirect'],   // IRD-1
     'InsightsReport.gs': ['getInsightsReport', 'sendInsightsReportEmail'],
     'MissedCallsReport.gs': ['getMissedCallsReport', 'getMissedCallsSlice'],
     'QCDReport.gs': ['getQcdAllDepartments'],

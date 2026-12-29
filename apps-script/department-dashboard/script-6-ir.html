@@ -252,7 +252,10 @@
       // which auto-generates once the roster loads (#1 Part B). Direct opens
       // show the setup form as before.
       if (irPendingAutoRun_) showIrDrillLoading_();
-      else showIrForm();
+      else {
+        if (irFormWin_() === irDefaultWin_) setIrDefaultDates();   // IRV-2: untouched since boot
+        showIrForm();
+      }
       ensureIrRoster();
     }
     function closeModal() {
@@ -459,6 +462,7 @@
       if (irLastData) irRenderSummary(irLastData.summaryData, irLastData.teamAvg);
     });
 
+    irDirectInit_();   // IRD-1
     // Defaults: this-month-to-date.
     setIrDefaultDates();
     // Restore last-used form state if any. Runs after default
@@ -503,6 +507,11 @@
     if (prefs.preset && $('ir-preset')) $('ir-preset').value = prefs.preset;
     if (prefs.from   && $('ir-from'))   $('ir-from').value   = prefs.from;
     if (prefs.to     && $('ir-to'))     $('ir-to').value     = prefs.to;
+    // IRV-3 (2026-12-29): a named range is re-worked from today. The saved
+    // dates were the ones it meant on the last visit, so "Last 30 days"
+    // reopened over an older month.
+    const named = (prefs.preset && prefs.preset !== 'custom') ? datePresetRange_(prefs.preset) : null;
+    if (named) { $('ir-from').value = named.from; $('ir-to').value = named.to; }
     if (prefs.compareMode && $('ir-compare-mode')) $('ir-compare-mode').value = prefs.compareMode;
     if (prefs.priorFrom   && $('ir-prior-from'))   $('ir-prior-from').value   = prefs.priorFrom;
     if (prefs.priorTo     && $('ir-prior-to'))     $('ir-prior-to').value     = prefs.priorTo;
@@ -543,25 +552,31 @@
     }); });
   }
 
+  // The window setIrDefaultDates last wrote, so an untouched form can take the
+  // real one on open: at boot the latest data date has not arrived yet.
+  var irDefaultWin_ = '';
+  function irFormWin_() { return ($('ir-from') ? $('ir-from').value : '') + '..' + ($('ir-to') ? $('ir-to').value : ''); }
   function setIrDefaultDates() {
-    // Match the main dashboard's default behavior: current month to
-    // today. Lets a manager glance at the report without futzing
-    // with dates first.
+    // Month to date, through the latest day with data. Lets a manager glance
+    // at the report without setting dates first.
     const today = new Date();
-    const first = new Date(today.getFullYear(), today.getMonth(), 1);
     const isoOf = function (d) {
       const m = String(d.getMonth() + 1).padStart(2, '0');
       const day = String(d.getDate()).padStart(2, '0');
       return d.getFullYear() + '-' + m + '-' + day;
     };
-    if ($('ir-from')) $('ir-from').value = isoOf(first);
     // R30: default to the latest date WITH DATA, not today. Today's ingest has
     // not landed while a manager is looking (the pipeline builds the previous
     // day), so a To of today made IR's default window over-long by at least a
     // day -- the R18 bug, living in a default nobody chose. It also meant the
     // new clamp fired on every ordinary open, which is how this was found.
-    if ($('ir-to'))   $('ir-to').value   = (typeof latestDqeIso_ !== 'undefined' && latestDqeIso_)
-      ? latestDqeIso_ : isoOf(today);
+    const to = (typeof latestDqeIso_ !== 'undefined' && latestDqeIso_) ? latestDqeIso_ : isoOf(today);
+    if ($('ir-to')) $('ir-to').value = to;
+    // IRV-2 (2026-12-29): the first of THAT date's month. Taken from today, the
+    // first days of a month opened on From = Jan 1, To = Dec 31, and the run
+    // was then corrected to a single day.
+    if ($('ir-from')) $('ir-from').value = to.slice(0, 8) + '01';
+    irDefaultWin_ = irFormWin_();
   }
 
   function showIrForm() {
@@ -1037,6 +1052,11 @@
     $('ir-from').value = r.from;
     $('ir-to').value   = r.to;
     irSavePrefs_();
+    // IRV-3: written by code, so neither field's own change handler ran -- the
+    // Active / No activity groups and the "Comparing against" line kept
+    // describing the dates before the pick.
+    scheduleActiveAgentRefetch_();
+    if ($('ir-compare-mode')) $('ir-compare-mode').dispatchEvent(new Event('change'));
   }
   function resetIrPreset() {
     const p = $('ir-preset');
@@ -1312,6 +1332,7 @@
     reportHeadline_('ir-headline', 'individual-results', irHeadline_(data));
     irRenderSummary(data.summaryData, data.teamAvg);
     irRenderCharts(data);
+    irDirectLoad_(data.meta);   // IRD-1: its own request, below the queue charts
   }
 
   /**
@@ -1597,7 +1618,7 @@
       // agent appears in TEAM_AVG_EXCLUDES[dept] so the manager sees
       // why their numbers don't move the team average. INV-26.
       const excludedPill = agent.excludedFromTeamAvg
-        ? ' <span class="ir-excluded-pill" title="Per TEAM_AVG_EXCLUDES, this agent\'s numbers are subtracted from BOTH numerator and denominator of the team average (INV-26).">EXCLUDED FROM TEAM AVG</span>'
+        ? ' <span class="ir-excluded-pill" title="This person takes only a few calls, so they are left out of the team average the cards compare with. Their calls still count in department totals. An admin sets the list in Dept Config.">EXCLUDED FROM TEAM AVG</span>'
         : '';
       // Floater QUEUE chip (INV-53 expansion). Only floaters get a
       // chip on the IR card -- roster agents are implicit (no chip
@@ -2247,18 +2268,17 @@
     irCreateChart($('ir-vol-chart'), 'Call Volume', labels, volData,
                   { isPercent: false, isTimeMinutes: false, showLabels: showLabels, sharedLegend: data.mode === 'comparison' });
 
-    // Efficiency chart: % Answered per agent + a 95% goal line.
+    // Efficiency chart: % Answered per agent + the department's goal line.
     const effData = agents.map(function (ag, i) {
       const color = IR_CHART_COLORS[i % IR_CHART_COLORS.length];
       return makeDs(ag + ' %',
                     datasets[ag].map(function (x) { return Number(x.pct.toFixed(1)); }),
                     color, { agent: ag });
     });
-    // G-3: the goal line follows the admin-tunable answer-rate standard
-    // (ANSWER_TARGETS, seed 92) like every other surface -- it was the one
-    // remaining hardcoded literal (95, matching no documented standard), so
-    // tuning the target left this chart preaching a different number.
-    const irGoalPct = (typeof answerTarget_ === 'function') ? answerTarget_('global') : 92;
+    // IRV-1 (2026-12-29): the REPORT DEPARTMENT's own standard, the one the
+    // cards above are tinted against (R23) -- the line stayed on the company
+    // figure, so a card could read green under a line it sat below.
+    const irGoalPct = (typeof answerStdFor_ === 'function') ? answerStdFor_(irLastDept_).target : 92;
     effData.push({
       label: 'Goal', data: new Array(labels.length).fill(irGoalPct),
       borderColor: THEME.muted, borderDash: [4, 4], pointRadius: 0,
@@ -2329,7 +2349,7 @@
         if (ev.shiftKey) {
           const willHide = !chip.classList.contains('inactive');
           chip.classList.toggle('inactive', willHide);
-          irChartInstances.forEach(function (chart) {
+          irAllCharts_().forEach(function (chart) {
             chart.data.datasets.forEach(function (ds, idx) {
               if (ds._irAgent === agent) chart.getDatasetMeta(idx).hidden = willHide;
             });
@@ -2357,7 +2377,7 @@
   }
 
   function irHighlightAgent_(agent) {
-    irChartInstances.forEach(function (chart) {
+    irAllCharts_().forEach(function (chart) {
       chart.data.datasets.forEach(function (ds) {
         if (ds._irAgent && ds.hexColor) {
           // Faded if a specific agent is highlighted and this isn't them.
@@ -2408,7 +2428,6 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        devicePixelRatio: 1,
         plugins: {
           title:   { display: true, text: title },
           legend:  {
@@ -2477,7 +2496,11 @@
   // html2canvas; the only difference is the destination of the
   // resulting data URL.
 
-  function irBuildCanvas(onDone) {
+  /**
+   * `forAgent` = the copy mailed to the agent themself: it leaves out the table
+   * naming the colleagues who called (the agent app never names a teammate).
+   */
+  function irBuildCanvas(onDone, forAgent) {
     const root = $('individual-results');
     if (!root) return;
     // G-2: html2canvas loads from a CDN tag; if it was blocked, the
@@ -2537,6 +2560,12 @@
           clonedDoc.querySelectorAll('.ir-copy-tsv').forEach(function (b) { b.style.display = 'none'; });
           const status = clonedDoc.getElementById('ir-results-status');
           if (status) status.style.display = 'none';
+          // IRD-1: the Direct calls section, without its controls and call list;
+          // left out whole while it is loading or could not be read.
+          const direct = clonedDoc.getElementById('ir-direct');
+          if (direct && direct.getAttribute('data-state') !== 'ok') direct.style.display = 'none';
+          clonedDoc.querySelectorAll('#ir-direct details, #ir-direct button' + (forAgent ? ', #ir-direct .ir-direct-who' : ''))
+            .forEach(function (el) { el.style.display = 'none'; });
 
           // In the tabbed UI only the active chart panel is visible,
           // but a captured image should include all three. Force all
@@ -2644,7 +2673,7 @@
           restore();
         })
         .sendIndividualReportEmail(req);
-    });
+    }, !!(extra && extra.sendToAgent));
   }
 
   /**
@@ -2723,6 +2752,393 @@
     item.disabled = !one;
     item.title = one ? ('Email this report to ' + agents[0])
                      : 'Select a single agent to enable this';
+  }
+
+  // -- Direct calls section (IRD-1, owner 2026-12-29) --------------------
+  // Below the queue charts: calls to and from the person's OWN line over the
+  // report's dates. Its own request (getIndividualDirect, IndividualDirect.gs)
+  // so the release switch and the pause (#98 / #99) are checked every time and
+  // the cached Individual payload stays as it was. One agent: totals split by
+  // colleagues / outside, month by month, time of day, who called, and each
+  // call. Two or more: one row each and one trend line each.
+  var irDirect_ = { sig: '', at: 0, state: '', data: null, seq: 0, way: 'all', outcome: 'all', allWho: false };
+  var irDirectCharts_ = [];
+  var IR_DIRECT_WHO_TOP_ = 8;
+  var IR_DIRECT_FRESH_MS_ = 60000;   // a cached paint and its fresh twin ask once
+
+  /** Every chart the shared agent legend drives: the three queue charts + the direct one. */
+  function irAllCharts_() { return irChartInstances.concat(irDirectCharts_); }
+
+  function irDirectHost_() { return $('ir-direct-body'); }
+  function irDirectState_(state) {
+    irDirect_.state = state;
+    const sec = $('ir-direct');
+    if (sec) { sec.style.display = ''; sec.setAttribute('data-state', state); }
+  }
+  function irDirectDestroyCharts_() {
+    irDirectCharts_.forEach(function (c) { try { c.destroy(); } catch (e) {} });
+    irDirectCharts_ = [];
+  }
+
+  function irDirectLoad_(meta, force) {
+    const host = irDirectHost_();
+    if (!host || !meta) return;
+    if (reportPaused_('direct')) {   // RP-1: the server refuses too
+      irDirect_.seq++; irDirect_.sig = ''; irDirect_.data = null;
+      irDirectDestroyCharts_();
+      irDirectState_('paused');
+      host.innerHTML = reportPausedNoteHtml_('direct');
+      return;
+    }
+    const req = { department: meta.department, from: meta.from, to: meta.to, agents: (meta.agents || []).slice() };
+    const sig = reportSig_(req);
+    if (!force && sig === irDirect_.sig && (irDirect_.state === 'loading'
+        || (irDirect_.state === 'ok' && Date.now() - irDirect_.at < IR_DIRECT_FRESH_MS_))) return;
+    const seq = ++irDirect_.seq;
+    irDirect_.sig = sig; irDirect_.data = null;
+    irDirect_.way = 'all'; irDirect_.outcome = 'all'; irDirect_.allWho = false;
+    irDirectDestroyCharts_();
+    irDirectState_('loading');
+    host.innerHTML = '<div class="ir-direct-wait">' + DS_EQ_HTML_ + 'Loading direct calls…</div>';
+    google.script.run
+      .withSuccessHandler(function (data) {
+        if (seq !== irDirect_.seq) return;   // a newer report owns the section
+        irDirect_.data = data; irDirect_.at = Date.now();
+        irDirectState_('ok');
+        irDirectRender_();
+      })
+      .withFailureHandler(function (err) {
+        if (seq !== irDirect_.seq) return;
+        irDirectState_('error');
+        host.innerHTML = '<div class="ds-note ir-direct-fail">Direct calls could not be loaded: '
+          + escapeHtml(err && err.message ? err.message : String(err))
+          + ' <button type="button" class="link-btn" data-ird-retry>Try again</button></div>';
+      })
+      .getIndividualDirect(excReq_(req));
+  }
+
+  /** PURE. What the figures do not cover, in plain sentences (never a silent short total). */
+  function irDirectNotes_(d) {
+    const m = d.meta, out = [];
+    const day = function (iso) { return isoDateShort_(iso) + ', ' + String(iso).slice(0, 4); };
+    if (m.fallbackSource === 'sheet') out.push('The database could not be read, so these totals come from the Direct Call History sheet.');
+    if (m.historyStart && m.from < m.historyStart) out.push('Direct call records start on ' + day(m.historyStart) + '; earlier days are not in these figures.');
+    if (m.noDataInRange) {
+      out.push('No direct call data for these dates yet' + (m.dataThrough ? ' — it runs through ' + day(m.dataThrough) + '.' : '.'));
+    } else if (m.clampedTo) {
+      out.push('Direct call data runs through ' + day(m.dataThrough) + ', so later days are not in these figures.');
+    }
+    if (m.missingCount) {
+      out.push(m.missingCount + ' workday' + (m.missingCount === 1 ? ' has' : 's have') + ' no direct call records ('
+        + (m.missingDates || []).slice(0, 5).map(isoDateShort_).join(', ') + (m.missingCount > 5 ? ', …' : '') + '), so the totals leave '
+        + (m.missingCount === 1 ? 'it' : 'them') + ' out.');
+    }
+    if ((m.offRoster || []).length) {
+      out.push(m.offRoster.join(', ') + (m.offRoster.length === 1 ? ' is' : ' are') + ' not on the ' + m.department
+        + ' roster. Direct calls belong to a person’s own team, so run the report from there to see them.');
+    }
+    return out;
+  }
+
+  /** PURE. The chart, legend and table colour classes, bottom of the stack first (busy between the two keeps them apart for a colour-blind reader). */
+  var IR_DIRECT_PARTS_ = [
+    { key: 'answered', label: 'Answered', cls: 'good' },
+    { key: 'busy', label: 'Busy', cls: 'busy' },
+    { key: 'missed', label: 'Missed', cls: 'bad' },
+  ];
+  // Own definitions: the shared glossary's "Missed" / "% answered" describe
+  // QUEUE rings (another agent may have answered), which is untrue of a line.
+  var IR_DIRECT_TIPS_ = {
+    'Answered': 'Direct calls that were picked up, in work hours.',
+    'Missed': 'Direct calls that rang and were not picked up while they were free.',
+    'Busy': 'Direct calls that rang while they were already on a call. Not counted as missed, and left out of % answered.',
+    '% answered': 'Answered as a share of answered + missed. Busy calls are left out.',
+    'Avg talk': 'Average talk time per answered direct call.',
+    'Connected': 'Of the calls they made to this colleague, how many were picked up. That can include voicemail.',
+  };
+  function irDirectTh_(label) {
+    return '<th class="gloss" tabindex="0" title="' + escapeHtml(IR_DIRECT_TIPS_[label]) + '">' + label + '</th>';
+  }
+  function irDirectLegendHtml_() {
+    return '<div class="ir-direct-legend" aria-hidden="true">' + IR_DIRECT_PARTS_.map(function (p) {
+      return '<span><i class="ob-seg-' + p.cls + '"></i>' + p.label + '</span>';
+    }).join('') + '</div>';
+  }
+  function irDirectRateHtml_(rate) {
+    if (rate == null) return '<td class="m">–</td>';
+    return '<td class="m' + benchValueCls_('% answered', rate + '%', true, 'direct') + '">' + rate + '%</td>';
+  }
+  function irDirectSideCells_(s) {
+    return '<td class="m">' + fmtNumber(s.answered) + '</td><td class="m">' + fmtNumber(s.missed) + '</td><td class="m">' + fmtNumber(s.busy) + '</td>'
+      + irDirectRateHtml_(s.rate) + '<td class="m">' + (s.avgTalkSec == null ? '–' : fmtDuration(s.avgTalkSec)) + '</td>';
+  }
+
+  /** One agent's totals: colleagues, outside callers, both. */
+  function irDirectTotalsHtml_(a) {
+    const row = function (label, s, cls) {
+      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><th scope="row">' + label + '</th>' + irDirectSideCells_(s) + '</tr>';
+    };
+    return '<div class="ir-direct-scroll"><table class="ir-direct-tbl" data-ird="totals"><thead><tr><th>Calls to their line</th>'
+      + ['Answered', 'Missed', 'Busy', '% answered', 'Avg talk'].map(irDirectTh_).join('') + '</tr></thead><tbody>'
+      + row('From colleagues', a.int) + row('From outside callers', a.ext) + row('All direct calls', a.all, 'is-total')
+      + '</tbody></table></div>';
+  }
+  /** Two or more agents: one row each. */
+  function irDirectCompareHtml_(agents) {
+    const three = ['Answered', 'Missed', 'Busy'].map(irDirectTh_).join('');
+    return '<div class="ir-direct-scroll"><table class="ir-direct-tbl" data-ird="compare"><thead>'
+      + '<tr><th rowspan="2">Agent</th><th colspan="3" class="grp">From colleagues</th><th colspan="3" class="grp">From outside callers</th><th colspan="2" class="grp">All</th></tr>'
+      + '<tr>' + three + three + irDirectTh_('% answered') + irDirectTh_('Avg talk') + '</tr></thead><tbody>'
+      + agents.map(function (a) {
+          const side = function (s) { return '<td class="m">' + fmtNumber(s.answered) + '</td><td class="m">' + fmtNumber(s.missed) + '</td><td class="m">' + fmtNumber(s.busy) + '</td>'; };
+          return '<tr><th scope="row">' + escapeHtml(a.name) + '</th>' + side(a.int) + side(a.ext) + irDirectRateHtml_(a.all.rate)
+            + '<td class="m">' + (a.all.avgTalkSec == null ? '–' : fmtDuration(a.all.avgTalkSec)) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+  }
+
+  /** The monthly figures behind the charts, as a table (closed by default). */
+  function irDirectMonthsHtml_(d) {
+    const one = d.agents.length === 1, three = ['Answered', 'Missed', 'Busy'].map(irDirectTh_).join('');
+    const cell = function (m, side, key) { return '<td class="m">' + (m ? fmtNumber(m[side][key]) : '–') + '</td>'; };
+    const head = one
+      ? '<tr><th rowspan="2">Month</th><th colspan="3" class="grp">From colleagues</th><th colspan="3" class="grp">From outside callers</th></tr>'
+        + '<tr>' + three + three + '</tr>'
+      : '<tr><th>Month</th>' + d.agents.map(function (a) { return '<th>' + escapeHtml(a.name) + '</th>'; }).join('') + '</tr>';
+    const body = d.months.map(function (label, i) {
+      return '<tr><th scope="row">' + escapeHtml(label) + '</th>' + (one
+        ? ['int', 'ext'].map(function (side) {
+            return ['answered', 'missed', 'busy'].map(function (k) { return cell(d.agents[0].trend[i], side, k); }).join('');
+          }).join('')
+        : d.agents.map(function (a) {
+            const m = a.trend[i];
+            return '<td class="m">' + (m ? fmtNumber(m.int.answered + m.ext.answered) : '–') + '</td>';
+          }).join('')) + '</tr>';
+    }).join('');
+    return '<details class="ir-direct-months"><summary>' + (one ? 'Monthly figures' : 'Monthly figures (direct calls answered)') + '</summary>'
+      + '<div class="ir-direct-scroll"><table class="ir-direct-tbl" data-ird="months"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div></details>';
+  }
+
+  function irDirectChartBox_(id, title, aria) {
+    return '<div class="ir-direct-chart"><h4>' + title + '</h4><div class="ir-direct-canvas"><canvas id="' + id + '" role="img" aria-label="'
+      + escapeHtml(aria) + '"></canvas></div></div>';
+  }
+
+  /** The call-by-call half (one agent): time of day, who called, each call. */
+  function irDirectCallsHtml_(d) {
+    const c = d.calls, m = d.meta;
+    if (!c) return '';
+    if (!c.available) {
+      return '<div class="ds-note">Time of day, who called and the call list are not available right now: the call-by-call records could not be read. The totals above are not affected.</div>';
+    }
+    const day = function (iso) { return isoDateShort_(iso) + ', ' + String(iso).slice(0, 4); };
+    const notes = [];
+    if (!c.captureStart || m.to < c.captureStart) {
+      return '<div class="ds-note">Time of day, who called and the call list are not available for these dates: call-by-call records '
+        + (c.captureStart ? 'start on ' + day(c.captureStart) + '.' : 'have not started yet.') + '</div>';
+    }
+    if (m.from < c.captureStart) notes.push('Call-by-call records start on ' + day(c.captureStart) + ', so the rest of this section covers that day onward; the totals above cover the whole period.');
+    const gap = (c.missingDays || 0);
+    if (gap && m.from >= c.captureStart) notes.push(gap + ' day' + (gap === 1 ? '' : 's') + ' in these dates ' + (gap === 1 ? 'has' : 'have') + ' totals but no call-by-call records, so the rest of this section counts fewer calls than the totals above.');
+    let h = notes.length ? '<div class="ds-note">' + escapeHtml(notes.join(' ')) + '</div>' : '';
+    h += '<div class="ir-direct-pair">'
+      + irDirectChartBox_('ir-direct-hour-chart', 'Time of day (CST)', 'Direct calls received by hour of the day: ' + c.hours.map(function (x) {
+          return irDirectHourLabel_(x.h) + ' ' + (x.answered + x.missed + x.busy); }).join(', '))
+      + irDirectWhoHtml_(c) + '</div>';
+    return h + irDirectListHtml_(c);
+  }
+  function irDirectHourLabel_(h) { const x = ((h + 11) % 12) + 1; return x + (h % 24 < 12 ? ' AM' : ' PM'); }
+
+  function irDirectWhoHtml_(c) {
+    const all = c.colleagues || [];
+    if (!all.length) return '<div class="ir-direct-who"><h4>Calls with colleagues</h4><p class="ir-direct-none">No calls with colleagues in work hours.</p></div>';
+    const shown = irDirect_.allWho ? all : all.slice(0, IR_DIRECT_WHO_TOP_);
+    return '<div class="ir-direct-who"><h4>Calls with colleagues</h4><div class="ir-direct-scroll"><table class="ir-direct-tbl" data-ird="who"><thead>'
+      + '<tr><th rowspan="2">Colleague</th><th colspan="3" class="grp">Incoming</th><th class="grp">Outgoing</th></tr>'
+      + '<tr>' + ['Answered', 'Missed', 'Busy', 'Connected'].map(irDirectTh_).join('') + '</tr></thead><tbody>'
+      + shown.map(function (x) {
+          return '<tr><th scope="row">' + escapeHtml(x.name) + '</th><td class="m">' + fmtNumber(x.answered) + '</td><td class="m">' + fmtNumber(x.missed)
+            + '</td><td class="m">' + fmtNumber(x.busy) + '</td><td class="m">' + (x.called ? fmtNumber(x.calledConnected) + ' of ' + fmtNumber(x.called) : '–') + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+      + (all.length > IR_DIRECT_WHO_TOP_ ? '<button type="button" class="link-btn" data-ird-who aria-expanded="' + (irDirect_.allWho ? 'true' : 'false') + '">'
+          + (irDirect_.allWho ? 'Show the top ' + IR_DIRECT_WHO_TOP_ : 'Show all ' + fmtNumber(all.length)) + '</button>' : '') + '</div>';
+  }
+
+  /** The listed rows through the two filters (the server's order: newest first). */
+  function irDirectListed_() {
+    const c = irDirect_.data && irDirect_.data.calls;
+    return ((c && c.rows) || []).filter(function (r) {
+      if (irDirect_.way !== 'all' && (r.direction === 'out') !== (irDirect_.way === 'out')) return false;
+      return irDirect_.outcome === 'all' || AP_DIRECT_OUTCOME_GROUP_[r.outcome] === irDirect_.outcome;
+    });
+  }
+  function irDirectListHtml_(c) {
+    const n = Number(c.total) || 0;
+    if (!n) return '<p class="ir-direct-none">No direct calls to list for these dates.</p>';
+    const opt = function (v, label) { return '<option value="' + v + '">' + label + '</option>'; };
+    return '<details class="ir-direct-calls"><summary>Each call (' + fmtNumber(n) + ')</summary>'
+      + '<div class="ir-direct-filter" role="group" aria-label="Filter the direct calls">'
+      + '<label>Direction <select data-ird-filter="way">' + opt('all', 'All') + opt('in', 'Incoming') + opt('out', 'Outgoing') + '</select></label>'
+      + '<label>Outcome <select data-ird-filter="outcome">' + opt('all', 'All') + opt('ok', 'Answered / connected') + opt('missed', 'Missed / no answer')
+      +   opt('busy', 'Missed while on another call') + '</select></label>'
+      + '<span class="ir-direct-n" role="status"></span>'
+      + '<button type="button" class="link-btn" data-ird-csv>Download these calls (CSV)</button></div>'
+      + (c.truncated ? '<p class="ir-direct-cap">The newest ' + fmtNumber(c.rows.length) + ' of ' + fmtNumber(n) + ' calls. Shorten the dates to list earlier ones.</p>' : '')
+      + (c.afterHours ? '<p class="ir-direct-cap">' + fmtNumber(c.afterHours) + ' of these ' + (c.afterHours === 1 ? 'was' : 'were')
+          + ' outside work hours; the totals, the chart and the colleague table count work hours only.</p>' : '')
+      + '<div class="ir-direct-scroll ir-direct-list"></div></details>';
+  }
+  function irDirectListPaint_() {
+    const host = irDirectHost_(), box = host && host.querySelector('.ir-direct-list');
+    if (!box) return;
+    const rows = irDirectListed_(), all = irDirect_.data.calls.rows.length;
+    const n = host.querySelector('.ir-direct-n');
+    if (n) n.textContent = rows.length === all ? fmtNumber(all) + ' call' + (all === 1 ? '' : 's') : 'showing ' + fmtNumber(rows.length) + ' of ' + fmtNumber(all);
+    box.innerHTML = '<table class="ir-direct-tbl" data-ird="calls"><thead><tr><th>Date</th><th>Time (CST)</th><th>Direction</th><th>With</th><th>Outcome</th><th>Rang</th><th>Talk</th></tr></thead><tbody>'
+      + (rows.length ? rows.map(function (r) {
+          const oc = apDirectOutcome_(r);
+          return '<tr><td class="m">' + escapeHtml(irDirectDay_(r.date)) + '</td><td class="m">' + escapeHtml(r.callStart ? clCstTime_(r.callStart) : '?')
+            + (r.inWindow === false ? ' <span class="ir-direct-after">after hours</span>' : '') + '</td><td>' + apDirectWay_(r) + '</td>'
+            + '<td class="wrap">' + escapeHtml(r.other || '–') + '</td><td class="wrap"><span class="cl-chip cl-chip-' + oc[0] + '">' + escapeHtml(oc[1]) + '</span></td>'
+            + '<td class="m">' + (r.ringSec != null ? fmtDuration(r.ringSec) : '–') + '</td><td class="m">' + (r.talkSec ? fmtDuration(r.talkSec) : '–') + '</td></tr>';
+        }).join('') : '<tr><td colspan="7" class="ir-direct-none">No calls match this filter.</td></tr>') + '</tbody></table>';
+  }
+  function irDirectDay_(iso) { return apWeekday_(iso) + ' ' + isoDateShort_(iso) + ', ' + String(iso).slice(0, 4); }
+
+  /** The filtered call list as CSV. No number, call id or hash is in the payload to export. */
+  function irDirectCsv_() {
+    const m = irDirect_.data.meta, rows = irDirectListed_();
+    const cell = function (v) { return '"' + csvSafeCell_(v).replace(/"/g, '""') + '"'; };
+    const lines = [['Date', 'Time (CST)', 'Direction', 'With', 'Outcome', 'Rang', 'Talk', 'Work hours']].concat(rows.map(function (r) {
+      return [r.date, r.callStart ? clCstTime_(r.callStart) : '', apDirectWay_(r), r.other || '', apDirectOutcome_(r)[1],
+        r.ringSec != null ? fmtDuration(r.ringSec) : '', r.talkSec ? fmtDuration(r.talkSec) : '', r.inWindow === false ? 'No' : 'Yes'];
+    })).map(function (row) { return row.map(cell).join(','); });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' }));
+    a.download = 'direct_calls_' + String(m.agents[0] || 'agent').replace(/[^\w-]+/g, '_') + '_' + m.from + '_to_' + m.to + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(a.href);
+  }
+
+  function irDirectRender_() {
+    const host = irDirectHost_(), d = irDirect_.data;
+    if (!host || !d) return;
+    irDirectDestroyCharts_();
+    if (!d.meta.available) {
+      host.innerHTML = '<div class="ds-note">Direct call figures are not available right now: the records could not be read. This does not mean there were none.</div>';
+      return;
+    }
+    const notes = irDirectNotes_(d);
+    let h = notes.length ? '<div class="ds-note ir-direct-notes" role="status">' + escapeHtml(notes.join(' ')) + '</div>' : '';
+    const one = d.agents.length === 1;
+    if (d.agents.length) {
+      h += one ? irDirectTotalsHtml_(d.agents[0]) : irDirectCompareHtml_(d.agents);
+      if (one) {
+        h += irDirectLegendHtml_() + '<div class="ir-direct-pair">'
+          + irDirectChartBox_('ir-direct-int-chart', 'From colleagues, by month', 'Direct calls from colleagues by month: answered, busy and missed. The figures are in the table below.')
+          + irDirectChartBox_('ir-direct-ext-chart', 'From outside callers, by month', 'Direct calls from outside callers by month: answered, busy and missed. The figures are in the table below.')
+          + '</div>';
+      } else {
+        h += irDirectChartBox_('ir-direct-cmp-chart', 'Direct calls answered, by month', 'Direct calls answered by month, one line per agent. The figures are in the table below.');
+      }
+      h += irDirectMonthsHtml_(d);
+      h += one ? irDirectCallsHtml_(d)
+        : '<p class="ir-direct-none">Pick one agent to see the time of day, who called and each call.</p>';
+    }
+    host.innerHTML = h;
+    irDirectListPaint_();
+    irDirectDraw_(d, one);
+  }
+
+  /** The app's own outcome colour (.ob-seg-*), resolved for a canvas (R12-2). */
+  function irDirectSegColor_(cls) {
+    const el = document.createElement('i');
+    el.className = 'ob-seg-' + cls;
+    el.style.display = 'none';
+    document.body.appendChild(el);
+    const c = colorToCanvasRgb_(getComputedStyle(el).backgroundColor);
+    el.remove();
+    return c;
+  }
+  function irDirectStacked_(id, labels, rows, max) {
+    const canvas = $(id);
+    if (!canvas) return;
+    const chart = safeChart_(canvas.getContext('2d'), {
+      type: 'bar',
+      data: { labels: labels, datasets: IR_DIRECT_PARTS_.map(function (p) {
+        return { label: p.label, data: rows.map(function (r) { return r ? r[p.key] : null; }), backgroundColor: irDirectSegColor_(p.cls),
+          borderColor: THEME.paperCard, borderWidth: 1, borderSkipped: false, maxBarThickness: 26 };
+      }) },
+      options: {
+        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, title: { display: false }, datalabels: { display: false } },
+        scales: {
+          x: { stacked: true, grid: { display: false } },
+          y: { stacked: true, beginAtZero: true, suggestedMax: max || 1, ticks: { precision: 0 } },
+        },
+      },
+    });
+    if (chart) irDirectCharts_.push(chart);
+  }
+  function irDirectDraw_(d, one) {
+    if (!d.agents.length) return;
+    refreshChartTheme();
+    if (one) {
+      const t = d.agents[0].trend;
+      // One scale for both, so a short bar on one is a short bar on the other.
+      const max = t.reduce(function (n, m) {
+        return m ? Math.max(n, m.int.answered + m.int.missed + m.int.busy, m.ext.answered + m.ext.missed + m.ext.busy) : n; }, 0);
+      irDirectStacked_('ir-direct-int-chart', d.months, t.map(function (m) { return m && m.int; }), max);
+      irDirectStacked_('ir-direct-ext-chart', d.months, t.map(function (m) { return m && m.ext; }), max);
+      const hours = (d.calls && d.calls.hours) || [];
+      irDirectStacked_('ir-direct-hour-chart', hours.map(function (x) { return irDirectHourLabel_(x.h); }), hours, 0);
+      return;
+    }
+    const canvas = $('ir-direct-cmp-chart');
+    if (!canvas) return;
+    // The colour an agent has in the charts above, not their position here.
+    const order = Object.keys((irLastData && irLastData.trendData && irLastData.trendData.datasets) || {});
+    const chart = safeChart_(canvas.getContext('2d'), {
+      type: 'line',
+      data: { labels: d.months, datasets: d.agents.map(function (a, i) {
+        const at = order.indexOf(a.name), hex = IR_CHART_COLORS[(at === -1 ? order.length + i : at) % IR_CHART_COLORS.length];
+        return { label: a.name, _irAgent: a.name, hexColor: hex, borderColor: hex, backgroundColor: hex, fill: false, tension: 0.4, borderWidth: 2,
+          pointRadius: 3, pointHoverRadius: 5, spanGaps: false,
+          data: a.trend.map(function (m) { return m ? m.int.answered + m.ext.answered : null; }) };
+      }) },
+      options: {
+        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: true, position: 'bottom', labels: { boxWidth: 10 } }, title: { display: false }, datalabels: { display: false } },
+        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
+      },
+    });
+    if (chart) irDirectCharts_.push(chart);
+    if (irPinnedAgent) irHighlightAgent_(irPinnedAgent);
+  }
+
+  function irDirectInit_() {
+    const host = irDirectHost_();
+    if (!host) return;
+    host.addEventListener('click', function (e) {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      if (t.closest('[data-ird-retry]')) { irDirectLoad_(irLastData && irLastData.meta, true); return; }
+      if (t.closest('[data-ird-csv]')) { irDirectCsv_(); return; }
+      if (t.closest('[data-ird-who]')) {
+        irDirect_.allWho = !irDirect_.allWho;
+        const box = host.querySelector('.ir-direct-who');
+        if (box) box.outerHTML = irDirectWhoHtml_(irDirect_.data.calls);
+        const again = host.querySelector('[data-ird-who]');
+        if (again) again.focus();
+      }
+    });
+    host.addEventListener('change', function (e) {
+      const sel = e.target && e.target.closest && e.target.closest('[data-ird-filter]');
+      if (!sel) return;
+      irDirect_[sel.getAttribute('data-ird-filter')] = sel.value;
+      irDirectListPaint_();
+    });
   }
 
   // -- Shared delta/duration helpers (ex-Compare Ranges) ----------------

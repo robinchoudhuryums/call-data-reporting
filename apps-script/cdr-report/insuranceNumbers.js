@@ -38,6 +38,24 @@ var INSURANCE_BLOCK_START_COL = 24;   // column X
 var INSURANCE_BLOCK_END_COL   = 33;   // column AG
 var INSURANCE_HEADER_ROW      = 1;
 var INSURANCE_DATA_START_ROW  = 2;
+var INSURANCE_DEPT_FIRST_COL  = 6;    // column F: where the department block starts (INV-11)
+
+/**
+ * PURE (RST-2, owner 2026-12-29). Where the insurance block starts, from the
+ * header row: the first filled header after the blank column that ends the
+ * department block. A department column inserted before the block pushes it
+ * right, and the fixed column number then read a department's names as an
+ * insurer's numbers. The block's WIDTH stays the constants'. Falls back to the
+ * constant when the row has no such shape. `headers` is 0-indexed from column A.
+ */
+function insuranceBlockStart_(headers) {
+  var filled = function (i) { return String(headers[i] == null ? '' : headers[i]).trim() !== ''; };
+  var i = INSURANCE_DEPT_FIRST_COL - 1;
+  if (!filled(i)) return INSURANCE_BLOCK_START_COL;   // no department block to measure from
+  while (i < headers.length && filled(i)) i++;        // the departments
+  while (i < headers.length && !filled(i)) i++;       // the blank gap
+  return i < headers.length ? i + 1 : INSURANCE_BLOCK_START_COL;
+}
 
 /**
  * Reads the insurance block and returns [{ insurance, number }] where
@@ -57,7 +75,14 @@ function readInsuranceNumberRows_() {
   if (endCol < startCol) return [];
   var lastRow = sheet.getLastRow();
   if (lastRow < INSURANCE_DATA_START_ROW) return [];
-  var numCols = endCol - startCol + 1;
+  var headerRow = sheet.getRange(INSURANCE_HEADER_ROW, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+  var found = insuranceBlockStart_(headerRow);
+  if (found !== startCol) {
+    Logger.log('readInsuranceNumberRows_: the insurance block now starts at column %s (was %s) -- reading it there.', found, startCol);
+    startCol = found;
+  }
+  var numCols = Math.min(INSURANCE_BLOCK_END_COL - INSURANCE_BLOCK_START_COL + 1, sheet.getMaxColumns() - startCol + 1);
+  if (numCols < 1) return [];
 
   var headers = sheet.getRange(INSURANCE_HEADER_ROW, startCol, 1, numCols).getDisplayValues()[0];
   var data = sheet.getRange(INSURANCE_DATA_START_ROW, startCol,

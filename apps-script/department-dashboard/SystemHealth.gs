@@ -1262,6 +1262,12 @@ function healthOutcomeRows_(add, ctx) {
             + 'on their own -- send them by hand (Alerts modal / Digests) and check the Executions log (ENG-1).';
         }
       }
+      // WKE-1: a run HELD over a weekend / holiday whose day has passed.
+      var heldM = !bad && /^HELD\b.* on (\d{4}-\d{2}-\d{2})/.exec(String(res || ''));
+      if (heldM && Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd') > heldM[1]) {
+        lostRetry = ' — HELD RUN LOST: it was due ' + heldM[1] + ' and no later outcome was recorded. '
+          + 'Send it by hand and check the Executions log (WKE-1).';
+      }
       // ENG-6: a digest cadence with no subscribers ('IDLE ...') is
       // informational -- muted, not amber, unless something else is wrong.
       var idle = !bad && /^IDLE\b/.test(String(res || ''));
@@ -1354,8 +1360,14 @@ function healthConfigRows_(add, ctx) {
           holHint = holSrc.indexOf('sheet-copy') === 0
             ? 'The Company Holidays sheet could not be read this request; serving its last-good copy (ENG-8). Transient unless it repeats.'
             : 'The Company Holidays sheet could not be read this request and no last-good copy exists; serving the COMPANY_HOLIDAYS property (or nothing). Transient unless it repeats.';
+        } else if (holRanges.length && !holRanges.some(function (r) { return r.to >= Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); })) {
+          // WKE-1: every listed holiday is past, so the next one is treated as
+          // a working day: alerts, digests and the queue report all go out.
+          holStatus = 'warn';
+          holHint = 'Every company holiday listed is in the past, so scheduled emails WILL go out on the next one. Add the coming year to the Company Holidays sheet (Operator State #27).';
         } else if (!holRanges.length) {
-          holHint = 'No company holidays configured -- every weekday counts as a working day. Add rows to the Company Holidays sheet (setup() creates it; Operator State #27).';
+          holStatus = 'warn';
+          holHint = 'No company holidays configured -- every weekday counts as a working day, so scheduled emails go out on holidays too. Add rows to the Company Holidays sheet (setup() creates it; Operator State #27).';
         }
         add('config', 'company-holidays', 'Company holidays (source)', holStatus,
           holRanges.length + ' range' + (holRanges.length === 1 ? '' : 's') + ' from ' + (holSrc || 'unknown'), holHint);

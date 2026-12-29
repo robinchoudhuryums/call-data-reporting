@@ -154,6 +154,41 @@ function record(name, pass, detail) {
   const badRate = rates.find((x) => x.want !== x.got || (x.want && !x.tinted));
   record('every day box shows its answer rate (Answer % formula, tinted)', rates.length > 0 && !badRate,
     badRate ? JSON.stringify(badRate) : rates.length + ' boxes');
+  // DCH-1 (owner 2026-12-29): hovering (or tabbing to) a day card explains each
+  // of its figures, in the app's own tooltip, with that day's numbers.
+  {
+    const card = page.locator('#ap-panel .ap-day.is-on');
+    const tipNow = () => page.evaluate(() => {
+      const t = document.getElementById('ds-gloss-tip');
+      if (!t || t.style.display === 'none') return null;
+      const b = document.querySelector('#ap-panel .ap-day.is-on');
+      const r = t.getBoundingClientRect();
+      return { text: t.textContent.replace(/\s+/g, ' ').trim(),
+        keys: Array.from(t.querySelectorAll('.ap-tip-row b')).map((x) => x.textContent),
+        card: Array.from(b.querySelectorAll('.ap-day-f')).map((x) => x.textContent), rate: b.querySelector('.ap-day-rate').textContent,
+        q: [b.querySelector('[data-ap-line="Q"] b').textContent, b.querySelector('[data-ap-line="Q"] i').textContent],
+        inView: r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight,
+        glyph: getComputedStyle(b, '::after').content, native: b.getAttribute('title') };
+    });
+    await card.hover(); await page.waitForTimeout(150);
+    let t = await tipNow();
+    record('DCH-1: a day card explains its %, Q, D and outbound figures on hover',
+      !!t && JSON.stringify(t.keys) === JSON.stringify([t.rate, 'Q', 'D', 'Out'])
+        && t.text.indexOf(t.q[0] + ' answered · ' + t.q[1] + ' missed') !== -1
+        && /Answered ÷ \(answered \+ missed\), queue calls only\. Target \d+%/.test(t.text)
+        && /Calls a department queue rang to this person in work hours/.test(t.text)
+        && /Calls to their own line in work hours, not through a queue/.test(t.text)
+        && /Calls they placed to an outside number/.test(t.text),
+      JSON.stringify(t));
+    record('DCH-1: the explanation stays on screen, replaces the browser\'s own tooltip and adds no glyph to the card',
+      !!t && t.inView && t.native === null && (t.glyph === 'none' || t.glyph === 'normal'), t && JSON.stringify([t.inView, t.native, t.glyph]));
+    await page.mouse.move(2, 2); await page.waitForTimeout(80);
+    const gone = await tipNow();
+    await card.focus(); await page.waitForTimeout(80);
+    t = await tipNow();
+    record('DCH-1: it leaves with the pointer and comes with the keyboard', gone === null && !!t && t.keys.length === 4, JSON.stringify([gone, t && t.keys]));
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  }
   record('the strip says what it shows', /days? with activity/.test(st.note), st.note.slice(0, 90));
   record('the selected day renders its inbound tiles and the outbound split bar (SB-1: its parts add up to Placed)',
     // The fixture's day: 1 connected, 1 rang out (no brief, no unknown).

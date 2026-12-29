@@ -45,7 +45,9 @@
  *   - every result carries `meta.recordsThrough` (the newest date each
  *     per-call table reaches) and `meta.recordsBehind` (the dates between that
  *     and the newest imported day, capped at the range asked for), on the live
- *     path and the sheet fallback alike; the client prints both, and the
+ *     path and the sheet fallback alike, plus `meta.recordsMissing` (CLR-3:
+ *     imported workdays absent from the MIDDLE of the records) and
+ *     `meta.recordsFrom` (where they start); the client prints them, and the
  *     fallback note the server always sent (INV-58) is now shown;
  *   - for each date in the range that has a raw `Call_Legs_<date>` tab in the
  *     CDR Import workbook but NO per-call row at all, the tab itself is
@@ -274,8 +276,8 @@ function getCallerLookup(req) {
     }
 
     // CLR-1 / CLR-2: how far the records reach, and the raw tabs for what they miss.
-    const cov = clNeonCoverage_(conn, rawCtx);
-    clFinishCoverage_(out, cov, to);
+    const cov = clNeonCoverage_(conn, from, to);
+    clFinishCoverage_(out, cov, to, from);
     callerLookupRawSection_(out, digits, rawCtx, cov);
 
     logReportUsage_('caller-lookup', '(admin)', user, false);
@@ -353,7 +355,7 @@ function callerLookupSheetFallback_(hashes, from, to, out, user, digits, rawCtx)
       out.meta.inboundAvailable = false; out.meta.outboundAvailable = false; out.meta.historyAvailable = false;
       out.meta.recordsUnavailable = true;
       var none = { inboundThrough: null, outboundThrough: null, inboundDates: {}, outboundDates: {}, knownFrom: from, knownTo: to };
-      clFinishCoverage_(out, none, to);
+      clFinishCoverage_(out, none, to, from);
       callerLookupRawSection_(out, digits, rawCtx, none);
       if (!(out.meta.raw && out.meta.raw.available)) out.meta.available = false;
       return out;
@@ -462,9 +464,12 @@ function callerLookupSheetFallback_(hashes, from, to, out, user, digits, rawCtx)
       for (var k = 0; k < tail.grid.length; k++) { var di = ncCellDateIso_(tail.grid[k][0]); if (di) set[di] = true; }
       return set;
     };
+    var firstOf = function (set) { return Object.keys(set).sort()[0] || null; };
+    var ibDates = datesOf(ib), obDates = datesOf(ob);
     var covF = { inboundThrough: t1 || null, outboundThrough: t2 || null,
-                 inboundDates: datesOf(ib), outboundDates: datesOf(ob), knownFrom: from, knownTo: to };
-    clFinishCoverage_(out, covF, to);
+                 inboundFrom: firstOf(ibDates), outboundFrom: firstOf(obDates),
+                 inboundDates: ibDates, outboundDates: obDates, knownFrom: from, knownTo: to };
+    clFinishCoverage_(out, covF, to, from);
     callerLookupRawSection_(out, digits, rawCtx, covF);
     try { logReportUsage_('caller-lookup', '(admin)', user, false); } catch (eU) { /* best-effort */ }
     return out;
@@ -506,32 +511,36 @@ function clRawContext_(from, to) {
 }
 
 /**
- * Per table: the newest date it reaches and which of the HELD dates it has any
- * row for (so a day in the middle that Neon never received is seen too, not
- * only the tail). One statement per table; a table that cannot be read comes
+ * Per table: the oldest and newest date it reaches, and which dates of the
+ * range asked for it has any row for (CLR-3: every date, not only those with a
+ * raw tab held -- a day Neon never received is a hole whether or not its raw
+ * data is still here). One index probe per date, so a year costs 366 of them,
+ * never a scan. One statement per table; a table that cannot be read comes
  * back unknown (null), which is never treated as "has nothing".
  */
-function clNeonCoverage_(conn, rawCtx) {
-  var held = (rawCtx && rawCtx.held) || [];
-  var lo = held.length ? held[held.length - 1] : '1900-01-01';
-  var hi = held.length ? held[0] : '1900-01-01';
-  // knownFrom..knownTo: the dates the two sets can answer for (the held span).
-  var out = { inboundThrough: null, outboundThrough: null, inboundDates: null, outboundDates: null, knownFrom: lo, knownTo: hi };
+function clNeonCoverage_(conn, from, to) {
+  var lo = from, hi = to;
+  // knownFrom..knownTo: the dates the two sets can answer for.
+  var out = { inboundThrough: null, outboundThrough: null, inboundFrom: null, outboundFrom: null,
+              inboundDates: null, outboundDates: null, knownFrom: lo, knownTo: hi };
   [['inbound_calls', 'inbound'], ['outbound_calls', 'outbound']].forEach(function (t) {
     try {
       var st = conn.prepareStatement(
         'SELECT (SELECT max(call_date)::text FROM ' + t[0] + ') AS m, '
-        + "COALESCE((SELECT json_agg(x.d) FROM (SELECT DISTINCT call_date::text AS d FROM " + t[0]
-        + " WHERE call_date BETWEEN ?::date AND ?::date) x), '[]')::text AS j");
+        + '(SELECT min(call_date)::text FROM ' + t[0] + ') AS s, '
+        + "COALESCE((SELECT json_agg(x.d) FROM (SELECT g::date::text AS d FROM "
+        + "generate_series(?::date, ?::date, interval '1 day') g "
+        + 'WHERE EXISTS (SELECT 1 FROM ' + t[0] + " c WHERE c.call_date = g::date)) x), '[]')::text AS j");
       try { st.setQueryTimeout(30); } catch (te) { /* best-effort */ }
       st.setString(1, lo);
       st.setString(2, hi);
       var rs = st.executeQuery();
-      var m = null, j = '[]';
-      if (rs.next()) { m = rs.getString('m'); j = rs.getString('j'); }
+      var m = null, s = null, j = '[]';
+      if (rs.next()) { m = rs.getString('m'); s = rs.getString('s'); j = rs.getString('j'); }
       rs.close(); st.close();
       if (typeof neonNoteEgress_ === 'function') neonNoteEgress_((j ? j.length : 0) + (m ? String(m).length : 0), 'caller-lookup');
       out[t[1] + 'Through'] = /^\d{4}-\d{2}-\d{2}$/.test(String(m || '')) ? String(m) : null;
+      out[t[1] + 'From'] = /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s) : null;
       var set = {};
       (JSON.parse(j || '[]') || []).forEach(function (d) { set[String(d)] = true; });
       out[t[1] + 'Dates'] = set;
@@ -555,8 +564,16 @@ function clIsoShift_(iso, days) {
  * two -- records cannot be expected for a day the import has not written, nor
  * past the range asked for. A table that is unavailable is left out of the
  * comparison (its own note says it is missing).
+ *
+ * CLR-3 (owner 2026-12-29): recordsMissing -- the imported WORKDAYS inside the
+ * range (`workdays`, from the DQE sheet) that a table holds no row for although
+ * it reaches past them. After an outage the next good import moves the newest
+ * date on, so the tail test alone called such a table current with whole days
+ * absent from the middle. A day before a table's first record is not missing
+ * (recordsFrom says where it starts), nor is one recordsBehind already names.
+ * `workdays` null = the imported days could not be read: nothing is claimed.
  */
-function clCoverageMeta_(cov, to, dataThrough, available) {
+function clCoverageMeta_(cov, to, dataThrough, available, workdays) {
   var through = { inbound: (cov && cov.inboundThrough) || null, outbound: (cov && cov.outboundThrough) || null };
   var expected = (dataThrough && dataThrough < to) ? dataThrough : to;
   var lowest = null, counted = 0;
@@ -570,10 +587,46 @@ function clCoverageMeta_(cov, to, dataThrough, available) {
   if (counted && lowest < expected) {
     behind = { from: lowest === '0000-00-00' ? null : clIsoShift_(lowest, 1), to: expected };
   }
-  return { recordsThrough: through, dataThrough: dataThrough || null, recordsBehind: behind };
+  var starts = { inbound: (cov && cov.inboundFrom) || null, outbound: (cov && cov.outboundFrom) || null };
+  var missing = (workdays || []).filter(function (d) {
+    if (behind && (!behind.from || d >= behind.from)) return false;
+    return ['inbound', 'outbound'].some(function (k) {
+      if (available && available[k] === false) return false;
+      var set = cov && cov[k + 'Dates'];
+      return !!(set && through[k] && starts[k] && d >= starts[k] && d <= through[k] && !set[d]);
+    });
+  });
+  return { recordsThrough: through, dataThrough: dataThrough || null, recordsBehind: behind,
+           recordsFrom: starts, recordsMissing: missing };
 }
 
-function clFinishCoverage_(out, cov, to) {
+/**
+ * CLR-3: the workdays in [from, to] the import has written, read from the DQE
+ * SHEET's date column (never Neon -- see clFinishCoverage_). Weekends and
+ * company holidays are left out: a day nobody worked can hold a stray queue
+ * call and no outbound at all. null when the sheet cannot be read.
+ */
+function clImportedWorkdays_(from, to) {
+  try {
+    var ss = openSpreadsheet_();
+    var sheet = ss.getSheetByName(SHEETS.HISTORICAL);
+    var last = sheet ? sheet.getLastRow() : 0;
+    if (last < 2) return null;
+    var seen = {};
+    dqeDateColumnIso_(sheet, last, ss.getSpreadsheetTimeZone()).forEach(function (iso) {
+      if (iso && iso >= from && iso <= to) seen[iso] = true;
+    });
+    return Object.keys(seen).sort().filter(function (iso) {
+      var dow = new Date(iso + 'T12:00:00Z').getUTCDay();
+      return dow !== 0 && dow !== 6 && !isCompanyHoliday_(iso);
+    });
+  } catch (e) {
+    Logger.log('Caller Lookup: the imported days could not be read: ' + (e && e.message ? e.message : e));
+    return null;
+  }
+}
+
+function clFinishCoverage_(out, cov, to, from) {
   // The newest imported day comes from the DQE SHEET, never getLatestDataDate:
   // under DQE_READ_SOURCE=neon that reads Neon's own newest date, and a Neon
   // that stopped receiving days would then be compared with itself.
@@ -587,10 +640,13 @@ function clFinishCoverage_(out, cov, to) {
     dataThrough = clIsoShift_(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), -1);
   }
   var m = clCoverageMeta_(cov, to, dataThrough,
-    { inbound: out.meta.inboundAvailable, outbound: out.meta.outboundAvailable });
+    { inbound: out.meta.inboundAvailable, outbound: out.meta.outboundAvailable },
+    clImportedWorkdays_(from, to));
   out.meta.recordsThrough = m.recordsThrough;
   out.meta.dataThrough = m.dataThrough;
   out.meta.recordsBehind = m.recordsBehind;
+  out.meta.recordsFrom = m.recordsFrom;
+  out.meta.recordsMissing = m.recordsMissing;
 }
 
 /** PURE. The digit strings a raw caller / callee cell may hold for the entered number. */

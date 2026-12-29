@@ -1509,11 +1509,11 @@ test('health H1: company-holidays row names the live source -- none / sheet / a 
   installHealth();
   let data = h.call('getSystemHealth');
   let row = rowByKey(data, 'company-holidays');
-  assert.equal(row.status, 'muted', 'nothing configured -> muted, with a hint');
+  assert.equal(row.status, 'warn', 'WKE-1: nothing configured -> scheduled emails go out on holidays');
   assert.ok(/0 ranges from none/.test(row.value), row.value);
   assert.ok(/Company Holidays sheet/.test(row.hint));
 
-  installHealth({ holidayRows: [['2026-12-25', 'Christmas', '', '']] });
+  installHealth({ holidayRows: [['2099-12-25', 'Christmas', '', '']] });
   data = h.call('getSystemHealth');
   row = rowByKey(data, 'company-holidays');
   assert.equal(row.status, 'ok');
@@ -1522,7 +1522,7 @@ test('health H1: company-holidays row names the live source -- none / sheet / a 
 
   // Property still set beside a populated sheet: IGNORED, and the row says so
   // (a silently-shadowed list is how a date hides from the external reader).
-  installHealth({ holidayRows: [['2026-12-25', 'Christmas', '', '']], props: { COMPANY_HOLIDAYS: '2026-07-03' } });
+  installHealth({ holidayRows: [['2099-12-25', 'Christmas', '', '']], props: { COMPANY_HOLIDAYS: '2026-07-03' } });
   data = h.call('getSystemHealth');
   row = rowByKey(data, 'company-holidays');
   assert.equal(row.status, 'warn');
@@ -1530,11 +1530,17 @@ test('health H1: company-holidays row names the live source -- none / sheet / a 
   assert.equal(rowByKey(data, 'prop-COMPANY_HOLIDAYS').status, 'ok', 'the presence row is unchanged');
 
   // Property only (a pre-H1 install that has not moved its dates yet): ok, from property.
-  installHealth({ props: { COMPANY_HOLIDAYS: '2026-07-03, 2026-12-25' } });
+  installHealth({ props: { COMPANY_HOLIDAYS: '2026-07-03, 2099-12-25' } });
   data = h.call('getSystemHealth');
   row = rowByKey(data, 'company-holidays');
   assert.equal(row.status, 'ok');
   assert.equal(row.value, '2 ranges from property');
+
+  // WKE-1: every listed day is past -- the next holiday would be a working day.
+  installHealth({ holidayRows: [['2020-12-25', 'Christmas', '', '']] });
+  row = rowByKey(h.call('getSystemHealth'), 'company-holidays');
+  assert.equal(row.status, 'warn');
+  assert.match(row.hint, /in the past, so scheduled emails WILL go out on the next one/);
 });
 
 // -- H2: the published-standards row ------------------------------------------
@@ -1706,6 +1712,18 @@ test('B2/ENG-1: a DEFERRED alerts / digest outcome older than the retry window r
   installHealth({ props: { NEON_HOST: 'h', DIGEST_LAST_daily: hoursAgo(5),
     DIGEST_LAST_RESULT_daily: 'DEFERRED 2026-09-21: DQE data is through 2026-09-18' } });
   assert.equal(rowByKey(h.call('getSystemHealth'), 'out-digest-daily').status, 'warn', 'the digest cadences too');
+});
+
+test('WKE-1: a digest or coaching run HELD over a day off is fine until its day has passed', function () {
+  const day = function (n) { return Utilities_fmt_(new Date(Date.now() + n * 86400000)); };
+  const row = function (key, props) { installHealth({ props: Object.assign({ NEON_HOST: 'h' }, props) }); return rowByKey(h.call('getSystemHealth'), key); };
+  const held = function (n) { return { DIGEST_LAST_weekly: isoDaysAgo_(1), DIGEST_LAST_RESULT_weekly: 'HELD 2026-09-04: a weekend or company holiday -- sends on ' + day(n) + '. At x' }; };
+  assert.equal(row('out-digest-weekly', held(1)).status, 'ok');
+  assert.equal(row('out-digest-weekly', held(0)).status, 'ok', 'due today');
+  const lost = row('out-digest-weekly', held(-1));
+  assert.equal(lost.status, 'warn');
+  assert.match(lost.value, /HELD RUN LOST: it was due /);
+  assert.equal(row('out-coaching', { COACHING_DELIVERY_LAST: isoDaysAgo_(2), COACHING_DELIVERY_LAST_RESULT: 'HELD: a weekend or company holiday -- sends on ' + day(-1) }).status, 'warn');
 });
 
 test('Batch 4 follow-on: a daily-alerts run that STARTED after its last outcome and never finished reads INTERRUPTED', function () {

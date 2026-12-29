@@ -30,7 +30,7 @@ Open the entry before you rely on it — a summary cannot carry the exceptions.
 drift apart, and caps this file's size.
 
 - [`docs/invariants.md`](docs/invariants.md) — the **Invariant Library** in full
-  (`INV-01`…`INV-76`). Indexed under Cycle Workflow Config → Invariant Library.
+  (`INV-01`…`INV-77`). Indexed under Cycle Workflow Config → Invariant Library.
   This is what the INVARIANT CHECK step reads.
 - [`docs/operator-state.md`](docs/operator-state.md) — the **Operator State
   Checklist** in full (Script Properties, triggers, sheets, migrations).
@@ -720,7 +720,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   the build GAINED). **`queueSplitSample.js` is the SIXTH** (P-5): same
   helper, same R18e ext fallback, same pin, and `queue-split-sample.test.js`
   drives it against the REAL build too. NOT retroactive: a stored row keeps
-  its old numbers until the date is rebuilt (Operator State #67). The My Department pill
+  its old numbers until the date is rebuilt (Operator State #67). The My Department ⓘ
   states the selected dept's own start, or both (G5, `work-window-pill.test.js`);
   the agent app names the early queues (CL-8).
 
@@ -1016,11 +1016,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   was typed and leaves the caller to reject it afterwards with a toast.
   Native `prompt()` is now ENFORCED out of the client
   (`html-include-structure.test.js`); the 11 legacy `window.confirm` callsites
-  remain the documented incremental backlog, which is why that pin covers the
-  prompt family only. That backlog is now a RATCHET, not a promise -- the same
-  suite pins the count and fails if it RISES (a new native confirm instead of
-  `dsConfirm_`) or if it falls without the cap being lowered in the same
-  commit, so the number cannot drift from the prose again.
+  are a RATCHET -- the same suite fails if the count RISES, or falls without
+  its cap being lowered in the same commit.
 - **CacheService key length cap (250 chars).** Apps Script silently
   rejects cache keys longer than 250 characters, surfacing as an
   error on `cache.get`. The Individual / Insights reports
@@ -1056,9 +1053,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   quote-escaping -- CSV or not: the IR copy-as-TSV button (E-3) feeds the
   same spreadsheet paste target. ENFORCED (S8):
   `tests/unit/html-include-structure.test.js` pins the routing for all
-  eight current writers (`exportTableCsv_`/`csvEscape`, `deptGridToTsv_`,
+  nine current writers (`exportTableCsv_`/`csvEscape`, `deptGridToTsv_`,
   `insDownloadCsv_`, `inboundDownloadCsv_`, `directCallDownloadCsv_`,
-  `outboundDownloadCsv_`, `qcdAllDeptCsv_`, the E-3 TSV handler).
+  `outboundDownloadCsv_`, `qcdAllDeptCsv_`, `irDirectCsv_`, the E-3 TSV handler).
 - **Chart.js v4 + chartjs-plugin-datalabels needs explicit
   registration.** v4 dropped the auto-register-on-script-tag
   behavior the plugin relied on, and the plugin itself defaults
@@ -1088,14 +1085,10 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   so the plugin always receives a parseable color. Don't pass raw
   `getComputedStyle(...).getPropertyValue('--foo')` strings to chart
   options — always go through `THEME.*`. **R12-2 caveat: the fillStyle
-  READBACK alone does NOT canonicalize non-legacy colors** — modern
-  browsers serialize an oklch/oklab/color() fillStyle back VERBATIM,
-  which silently defeated the whole mechanism for the oklch tokens
-  (accent/good/warn + softs) and rendered every R11-L trend arrow
-  gray via `parseColorRgb_`'s fallback. `colorToCanvasRgb_` now detects
-  a non-`#hex`/`rgb()` readback and resolves it via a painted-pixel
-  `getImageData` (which always yields a real RGB triple). Any future
-  color plumbing must not regress to bare fillStyle readback.
+  READBACK alone does NOT canonicalize non-legacy colors** (browsers
+  return an oklch/oklab/color() fillStyle VERBATIM), so
+  `colorToCanvasRgb_` resolves a non-`#hex`/`rgb()` readback via a
+  painted-pixel `getImageData`. Never regress to a bare readback.
 - **Recently-active denominator.** The Overview tile caption "X of Y
   agents" uses `recentlyActiveCount` (any rung / answered / missed
   activity in the last `OVERVIEW_RECENT_ACTIVE_DAYS` = 30 days), NOT
@@ -1143,7 +1136,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   UNIFORM (R30, owner ruling): every `ekShellHtml_` caller passes `band`**
   (the dark header) -- only the Daily Call Queue Report keeps its own pinned
   local shell. ENFORCED: `email-kit-v2.test.js` sweeps every `body:` sender
-  for a spec and every shell caller for `band`. Operator State #58.
+  for a spec and every shell caller for `band`. Operator State #58. **A
+  scheduled engine that emails asks the holiday calendar first (WKE-1, INV-77).**
 - **Admin emails are resolved at request time.** Membership checks
   and admin recipient lookups go through `Config.gs::getAdminEmails_()`,
   which reads the `ADMIN_EMAILS` Script Property (comma-separated
@@ -1151,8 +1145,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   constant if unset. Adding an admin is a Script Property edit; no
   redeploy. The `access_denied` template's mailto contact is
   `getAdminEmails_()[0]` (resolved at request time, so the Script
-  Property's value wins there too). The old `ADMIN_EMAILS_DISPLAY`
-  constant was dead code and was REMOVED (F-30). **Never read a
+  Property's value wins there too). **Never read a
   constant for membership checks**; always go through
   `getAdminEmails_()`.
 - **Script Properties are REGISTERED — adding one means registering it in
@@ -1906,7 +1899,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   (E2/E3/E4/E9) · the My Department export (one grid, CSV + TSV) · draggable
   modals · the Help FAB. The server rules inside them stay pinned where they
   were: INV-39 (the admin-field strip), INV-53 (floaters out of every total),
-  INV-06 (the work-window pill mirrors the pipeline constants).
+  INV-06 (the work-window text mirrors the pipeline constants).
 - **Floater-awareness in the agent reports (INV-53 expansion, Phase D+1).**
   The agent-level reports extend the Phase D My Department contract (the
   Performance and Compare Ranges reports carried it too, until both were
@@ -1969,7 +1962,7 @@ items for anything it flags or doesn't cover.)
 9. Did the latest push add an OAuth SCOPE? (Run any function once in the editor to consent)
 10. Does a new `OVERVIEW_PARENT_OF` key match the roster column header byte-for-byte?
 11. Pipeline Health sheet -- a long quiet stretch on `autoImport` or any DQE-freshness step
-12. Manager digest not delivered -- the eight things to check (incl. the R31 daily freshness gate: `DEFERRED` before noon is waiting on the import, not lost)
+12. Scheduled emails wait out weekends / holidays (WKE-1); digest not delivered -- eight things to check (incl. the R31 daily freshness gate: `DEFERRED` before noon is waiting on the import, not lost)
 13. `ADMIN_EMAILS` Script Property (a new admin who sees no admin features)
 14. A dept shows "No queues mapped" / no QCD chips -- map its queues in Dept Config; the same list narrows per-agent numbers under `QUEUE_SPLIT_SCOPE=dept` (#42)
 15. `TARGET_SS_ID` in CDR Import must point at the CDR Report spreadsheet
@@ -2012,7 +2005,7 @@ items for anything it flags or doesn't cover.)
 52. Sheet coverage check -- business days with ZERO rows in a dashboard-read sheet, the interior gap every other signal misses; needs no Neon, so it works mid-outage
 53. Script Properties past the settings page's 50-row cap -- set or clear one from a TEMPORARY editor-run function; the Health inventory is the complete read view
 54. Caller Lookup's one-time Neon index (`idx_inbound_calls_caller_hash`), and how to read a result: how far the records reach, and the raw-tab read for days they lack (CLR-1/2)
-55. The `DO NOT EDIT!` insurance block (cols X-AG) is read by ONE fixed-column reader -- moving it means two constants, a push and a re-sync
+55. The `DO NOT EDIT!` insurance block is found from the header row -- INSERT department columns before the blank column
 56. Reprocessing historical dates -- Make a date whole for a date MISSING something (G1), Manual Export per date over the bulk path, the bulk run's own Neon copy (BM-1; `BULK_HOLD_NEON`), the zero-talk scan, the duplicate-merge repair; #106 runs the chain
 57. Neon storage cap -- the `CDR_PHONES_MIRROR` write gate, the weekly `NEON_RETENTION_ENABLED` prune, `NEON_STORAGE_CAP_MB`, and the one-time reclaim runbook
 58. `EMAIL_BCC` / `ACCESS_WELCOME_EMAIL` / `ALL_DEPT_NOTIFY_OPT_IN` -- the admin-copy rule on every dashboard email, the welcome email a brand-new Access Control grant sends, and which ALL managers get dept-manager email
@@ -2050,7 +2043,7 @@ items for anything it flags or doesn't cover.)
 90. The per-call direct list (AC-6): Neon `direct_calls` behind the agent panel's Direct tab (managers too, #98); run `rebuildDirectCallHeldDates()` (cdr-import) after a push that changes direct credit (#83)
 91. `diagnoseDirectDialIn` (DID-0, cdr-import, read-only): did an outside caller dial the agent's OWN number, or a main line routed through a phone menu (or a colleague)? Per number and per agent
 92. Outside direct calls split by how they arrived (DID-1..3): cdr-import stores `via` + `dial_in` on `direct_calls`; run `rebuildDirectCallHeldDates()`; keep `DIAL_IN_LABELS` listing every main line
-93. The `Other` roster column (P5): a home for people in no call-handling team (`CUSTODIAL_DEPTS`); header exactly `Other`, one blank column kept before the insurance block; off the Overview, coaching and cache warming
+93. The `Other` roster column (P5): a home for people in no call-handling team (`CUSTODIAL_DEPTS`); header exactly `Other`; off the Overview, coaching and cache warming + how to give a team its own column
 94. Partial days -- the `Partial Days` sheet (Admin ▾ → Partial days): a marked day counts as its share in the DIVISOR of per-day figures only (`creditedDays_`); counts and rates never change; the editor suggests likely days (P9); team-tools' matching change is PLANNED, not built
 95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's number can be shown, one call per click, logged first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release
 96. The build ledger (ST3) -- the `Build Ledger` tab cdr-import writes per rebuilt date + output; Health `rule-register` names dates on an older import rule (re-import, #56); a new non-retroactive rule bumps `BUILD_LEDGER_RULES_VERSION_` + `IMPORT_RULE_CHANGES_`
@@ -2085,7 +2078,7 @@ Data Accuracy (DQE), Access Control Integrity, Source Pipeline Reliability, Migr
 
 ### Subsystems
 Department Dashboard:
-  apps-script/department-dashboard/Auth.gs, apps-script/department-dashboard/Code.gs, apps-script/department-dashboard/Coaching.gs, apps-script/department-dashboard/AgentHome.gs, apps-script/department-dashboard/AgentDay.gs, apps-script/department-dashboard/agent.html, apps-script/department-dashboard/agentApp.html, apps-script/department-dashboard/Config.gs, apps-script/department-dashboard/BuildStamp.gs, apps-script/department-dashboard/Data.gs, apps-script/department-dashboard/DayQuickView.gs, apps-script/department-dashboard/Diagnostics.gs, apps-script/department-dashboard/Setup.gs, apps-script/department-dashboard/Util.gs, apps-script/department-dashboard/NeonRead.gs, apps-script/department-dashboard/NeonKeepWarm.gs, apps-script/department-dashboard/CacheWarm.gs, apps-script/department-dashboard/IngestWatchdog.gs, apps-script/department-dashboard/PipelineWatch.gs, apps-script/department-dashboard/DqeSilenceWatch.gs, apps-script/department-dashboard/NeonBackup.gs, apps-script/department-dashboard/NeonCoverage.gs, apps-script/department-dashboard/NeonRetention.gs, apps-script/department-dashboard/SheetCoverage.gs, apps-script/department-dashboard/SystemHealth.gs, apps-script/department-dashboard/SmokeCheck.gs, apps-script/department-dashboard/MissedCallsReport.gs, apps-script/department-dashboard/IndividualReport.gs, apps-script/department-dashboard/InsightsReport.gs, apps-script/department-dashboard/InboundReport.gs, apps-script/department-dashboard/DirectCallReport.gs, apps-script/department-dashboard/OutboundReport.gs, apps-script/department-dashboard/CallerLookup.gs, apps-script/department-dashboard/TransferRetries.gs, apps-script/department-dashboard/CallbackWorklist.gs, apps-script/department-dashboard/Alerts.gs, apps-script/department-dashboard/Notifications.gs, apps-script/department-dashboard/AlertReasons.gs, apps-script/department-dashboard/CompanyOverview.gs, apps-script/department-dashboard/Digest.gs, apps-script/department-dashboard/EmailKit.gs, apps-script/department-dashboard/DeptSummaryEmail.gs, apps-script/department-dashboard/QueueReportEmail.gs, apps-script/department-dashboard/OrphanFix.gs, apps-script/department-dashboard/QCDReport.gs, apps-script/department-dashboard/DeptConfig.gs, apps-script/department-dashboard/Escalations.gs, apps-script/department-dashboard/ExceptionDays.gs, apps-script/department-dashboard/PartialDays.gs, apps-script/department-dashboard/access_denied.html, apps-script/department-dashboard/dashboard.html, apps-script/department-dashboard/script.html, apps-script/department-dashboard/script-1-core.html, apps-script/department-dashboard/script-2-chrome.html, apps-script/department-dashboard/script-3-overview.html, apps-script/department-dashboard/script-4-nav.html, apps-script/department-dashboard/script-5-dept.html, apps-script/department-dashboard/script-6-ir.html, apps-script/department-dashboard/script-7-admin.html, apps-script/department-dashboard/script-8-insights.html, apps-script/department-dashboard/script-9-inbound-direct.html, apps-script/department-dashboard/script-10-escalations.html, apps-script/department-dashboard/script-11-qcd-boot.html, apps-script/department-dashboard/styles.html, apps-script/department-dashboard/appsscript.json
+  apps-script/department-dashboard/Auth.gs, apps-script/department-dashboard/Code.gs, apps-script/department-dashboard/Coaching.gs, apps-script/department-dashboard/AgentHome.gs, apps-script/department-dashboard/AgentDay.gs, apps-script/department-dashboard/agent.html, apps-script/department-dashboard/agentApp.html, apps-script/department-dashboard/Config.gs, apps-script/department-dashboard/BuildStamp.gs, apps-script/department-dashboard/Data.gs, apps-script/department-dashboard/DayQuickView.gs, apps-script/department-dashboard/Diagnostics.gs, apps-script/department-dashboard/Setup.gs, apps-script/department-dashboard/Util.gs, apps-script/department-dashboard/NeonRead.gs, apps-script/department-dashboard/NeonKeepWarm.gs, apps-script/department-dashboard/CacheWarm.gs, apps-script/department-dashboard/IngestWatchdog.gs, apps-script/department-dashboard/PipelineWatch.gs, apps-script/department-dashboard/DqeSilenceWatch.gs, apps-script/department-dashboard/NeonBackup.gs, apps-script/department-dashboard/NeonCoverage.gs, apps-script/department-dashboard/NeonRetention.gs, apps-script/department-dashboard/SheetCoverage.gs, apps-script/department-dashboard/SystemHealth.gs, apps-script/department-dashboard/SmokeCheck.gs, apps-script/department-dashboard/MissedCallsReport.gs, apps-script/department-dashboard/IndividualReport.gs, apps-script/department-dashboard/IndividualDirect.gs, apps-script/department-dashboard/InsightsReport.gs, apps-script/department-dashboard/InboundReport.gs, apps-script/department-dashboard/DirectCallReport.gs, apps-script/department-dashboard/OutboundReport.gs, apps-script/department-dashboard/CallerLookup.gs, apps-script/department-dashboard/TransferRetries.gs, apps-script/department-dashboard/CallbackWorklist.gs, apps-script/department-dashboard/Alerts.gs, apps-script/department-dashboard/Notifications.gs, apps-script/department-dashboard/AlertReasons.gs, apps-script/department-dashboard/CompanyOverview.gs, apps-script/department-dashboard/Digest.gs, apps-script/department-dashboard/EmailKit.gs, apps-script/department-dashboard/DeptSummaryEmail.gs, apps-script/department-dashboard/QueueReportEmail.gs, apps-script/department-dashboard/OrphanFix.gs, apps-script/department-dashboard/QCDReport.gs, apps-script/department-dashboard/DeptConfig.gs, apps-script/department-dashboard/Escalations.gs, apps-script/department-dashboard/ExceptionDays.gs, apps-script/department-dashboard/PartialDays.gs, apps-script/department-dashboard/access_denied.html, apps-script/department-dashboard/dashboard.html, apps-script/department-dashboard/script.html, apps-script/department-dashboard/script-1-core.html, apps-script/department-dashboard/script-2-chrome.html, apps-script/department-dashboard/script-3-overview.html, apps-script/department-dashboard/script-4-nav.html, apps-script/department-dashboard/script-5-dept.html, apps-script/department-dashboard/script-6-ir.html, apps-script/department-dashboard/script-7-admin.html, apps-script/department-dashboard/script-8-insights.html, apps-script/department-dashboard/script-9-inbound-direct.html, apps-script/department-dashboard/script-10-escalations.html, apps-script/department-dashboard/script-11-qcd-boot.html, apps-script/department-dashboard/styles.html, apps-script/department-dashboard/appsscript.json
 
 CDR DQE Pipeline:
   apps-script/cdr-report/buildDQEHistoricalData.js, apps-script/cdr-report/DQEdrilldown.js, apps-script/cdr-report/DQEDrilldownSidebar.html, apps-script/cdr-report/dataFilters.js, apps-script/cdr-report/CDR Tools menu.js, apps-script/cdr-report/appsscript.json
@@ -2182,6 +2175,7 @@ INV-73 | A linked escalation group holds at most ONE copy per department, enforc
 INV-74 | A linked group's thread is readable only through a copy the viewer can access -- live and in the offline snapshot | Subsystem: Department Dashboard
 INV-75 | ALL-manager dept email is opt-in; the admin copy is a separate [Copy] message, never a BCC | Subsystem: Department Dashboard + CDR Reporting Tools
 INV-76 | The `Run Ledger` tab: written only by `runLedger.js` (identical in both pipeline projects), read only by Health; counts and dates, never a number, call id or hash | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
+INV-77 | No SCHEDULED email goes out on a weekend or company holiday; a run with no later run is HELD to the next working day, never dropped | Subsystem: Department Dashboard + CDR Import
 
 ### Policy Configuration
 Policy threshold: 6/10
@@ -2273,6 +2267,7 @@ S78 | Run Ledger: a one-time repair's run is on record and the Health page reads
 S79 | Caller Lookup says how far its records reach, and reads the raw call data for the days they lack (CLR-1, CLR-2) | Subsystem: Department Dashboard
 S80 | A sub-queue's quiet day reads zero in a one-day view, and a renamed queue keeps its comparison (QSV-1, QSV-2) | Subsystem: Department Dashboard
 S81 | RingCentral exports are described and kept without entering the dashboard (R1) | Subsystem: CDR Import
+S82 | Individual Report: Direct calls over a long period, for one agent and for several (IRD-1, IRV-1..4) | Subsystem: Department Dashboard
 
 ### Frozen Subsystems
 - DQE Report Legacy — manager-facing reports in `apps-script/dqe-report/`. Frozen because migration to Department Dashboard is complete: Individual Report, Performance Report, Compare Ranges, Missed Calls Report, and Low Answer Rate Alerts all live in the dashboard. Replacement: Department Dashboard. Awaiting decommission of the legacy spreadsheet. Unfreeze only if a bug is found in legacy that affects production decisions before the spreadsheet is retired.

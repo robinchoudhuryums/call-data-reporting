@@ -828,6 +828,76 @@ if (ROLE_ARG && ALL_ROLES.indexOf(ROLE_ARG) < 0) {
 }
 const ROLES = ROLE_ARG ? [ROLE_ARG] : ALL_ROLES;
 
+// IRD-1: the Individual Report's Direct calls section -- the one-agent form,
+// then two agents, then a failed load. Everything is compared with the payload
+// the real server code built.
+async function irDirectChecks(page, role, record) {
+  const one = require('./payloads/ir-direct-one.json'), two = require('./payloads/ir-direct-two.json');
+  const num = (n) => Number(n).toLocaleString('en-US');
+  const read = () => page.evaluate(() => {
+    const sec = document.querySelector('#ir-direct'), t = (el) => (el ? el.textContent.trim().replace(/\s+/g, ' ') : '');
+    const drew = (id) => { const c = document.getElementById(id); if (!c || !c.width) return null;
+      return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0); };
+    const tbl = (k) => Array.from(sec.querySelectorAll('table[data-ird="' + k + '"] tbody tr')).map((r) => Array.from(r.children).map(t));
+    return { state: sec.getAttribute('data-state'), shown: sec.offsetHeight > 0, text: t(sec), notes: t(sec.querySelector('.ir-direct-notes')),
+      totals: tbl('totals'), compare: tbl('compare'), who: tbl('who').length, months: tbl('months').length, calls: tbl('calls').length,
+      n: t(sec.querySelector('.ir-direct-n')), listOpen: !!sec.querySelector('.ir-direct-calls[open]'),
+      charts: ['int', 'ext', 'hour', 'cmp'].map((k) => drew('ir-direct-' + k + '-chart')),
+      asked: window.__HARNESS__.calls.filter((c) => c.fn === 'getIndividualDirect').length,
+      wide: sec.scrollWidth > sec.clientWidth + 1 };
+  });
+  await page.waitForTimeout(700);
+  const a = await read(), ag = one.agents[0];
+  record(role + ': IRD-1 -- one agent shows direct totals by colleagues, outside callers and all, as the server sent them',
+    a.state === 'ok' && a.shown && a.totals.length === 3 && [ag.int, ag.ext, ag.all].every((s, i) =>
+      a.totals[i][1] === num(s.answered) && a.totals[i][2] === num(s.missed) && a.totals[i][3] === num(s.busy) && a.totals[i][4] === s.rate + '%'),
+    JSON.stringify(a.totals));
+  record(role + ': IRD-1 -- the two monthly charts and the time-of-day chart draw, with the monthly figures as a table',
+    a.charts[0] && a.charts[1] && a.charts[2] && a.charts[3] === null && a.months === one.months.length && !a.wide, JSON.stringify([a.charts, a.months, a.wide]));
+  record(role + ': IRD-1 -- it says when records start, which workday is missing and where the call list begins',
+    /Direct call records start on|1 workday has no direct call records/.test(a.notes) && /Call-by-call records start on/.test(a.text)
+      && /newest 300 of 412 calls/.test(a.text) && /33 of these were outside work hours/.test(a.text), a.notes);
+  record(role + ': IRD-1 -- the call list starts closed, and one report asks for the section once', !a.listOpen && a.asked === 1, 'asked=' + a.asked);
+  await page.evaluate(() => { document.querySelector('#ir-direct .ir-direct-calls summary').click(); });
+  await page.selectOption('#ir-direct [data-ird-filter="outcome"]', 'busy');
+  const busy = one.calls.rows.filter((r) => r.outcome === 'missed_busy').length;
+  const f = await read();
+  await page.click('#ir-direct [data-ird-who]');
+  const w = await read();
+  record(role + ': IRD-1 -- the outcome filter narrows the list and says so; all colleagues can be shown',
+    a.calls === 300 && f.calls === busy && f.n === 'showing ' + busy + ' of 300' && a.who === 8 && w.who === one.calls.colleagues.length,
+    JSON.stringify([a.calls, f.calls, busy, f.n, a.who, w.who]));
+  // Two agents: the comparison form, and the shared legend drives its chart.
+  const pickTwo = async () => {
+    await page.click('#ir-back-btn');
+    await page.waitForTimeout(400);
+    await page.evaluate(() => { const b = Array.from(document.querySelectorAll('#ir-agent-list input[type=checkbox]')).filter((x) => !x.checked)[0]; if (b) b.click(); });
+    await page.click('#ir-generate-btn');
+    await page.waitForTimeout(2200);
+  };
+  await pickTwo();
+  const b = await read();
+  record(role + ': IRD-1 -- two agents show one row each and one chart, and no call list',
+    b.state === 'ok' && b.compare.length === 2 && b.compare.every((r, i) => r[0] === two.agents[i].name && r[1] === num(two.agents[i].int.answered) && r[7] === two.agents[i].all.rate + '%')
+      && b.charts[3] === true && b.charts[0] === null && b.calls === 0 && /Pick one agent/.test(b.text), JSON.stringify([b.compare, b.charts]));
+  // A failed load says so, and Try again recovers. Two failures: the cached
+  // paint and its fresh twin each ask when the first ask failed.
+  await page.evaluate(() => { window.__HARNESS__.failOnce = { getIndividualDirect: 2 }; });
+  await page.click('#ir-back-btn');
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { const c = document.querySelectorAll('#ir-agent-list input:checked'); c[c.length - 1].click(); });
+  await page.click('#ir-generate-btn');
+  await page.waitForTimeout(2200);
+  const bad = await read();
+  await page.evaluate(() => { window.__HARNESS__.failOnce = {}; });
+  await page.click('#ir-direct [data-ird-retry]');
+  await page.waitForTimeout(900);
+  const ok = await read();
+  record(role + ': IRD-1 -- a failed load says so without zeros, and Try again brings it back',
+    bad.state === 'error' && /could not be loaded/.test(bad.text) && bad.totals.length === 0 && ok.state === 'ok' && ok.totals.length === 3,
+    JSON.stringify([bad.state, ok.state]));
+}
+
 (async () => {
   const browser = await chromium.launch(launchOptions());
 
@@ -980,8 +1050,10 @@ const ROLES = ROLE_ARG ? [ROLE_ARG] : ALL_ROLES;
                     && irTiles.tiles[i].team === 'Team ' + tp[k].toFixed(1) + ' / day'
                     && irTiles.tiles[i].value === String(irCard.stats[k]) && !irTiles.tiles[i].cut)
                   && irTiles.tiles[3].per === '' && irTiles.tiles[4].per === ''
+                  && !irTiles.tiles[3].cut && !irTiles.tiles[4].cut   // IRV-4
                   && /per day worked/.test(irTiles.name) && irTiles.name.indexOf(irCard.days.active + ' days with calls') !== -1,
                 JSON.stringify(irTiles));
+              await irDirectChecks(page, role, record);   // IRD-1
             } else {
               record(role + ': the IR Generate button enables after picking an agent',
                 false, 'still disabled/hidden -- the tone check cannot run');

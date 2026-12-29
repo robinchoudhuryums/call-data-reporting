@@ -276,7 +276,11 @@ function neonRetentionRun_() {
   }
   neonRetentionRecord_(summary);
   Logger.log('=== NEON RETENTION %s ===', summary);
-  if (res.errors.length) neonRetentionNotify_(summary);
+  // WKE-1: the prune itself runs on Sunday; its failure notice waits for the
+  // next working day (the Health row carries it meanwhile).
+  if (res.errors.length && !(isNonWorkingDay_() && holdRunUntilWorkingDay_('runNeonRetentionNotice_', 8))) {
+    neonRetentionNotify_(summary);
+  }
   res.settings = settings;
   res.summary = summary;
   return res;
@@ -316,6 +320,13 @@ function neonRetentionNotify_(summary) {
 }
 
 // ── Weekly trigger (flag-gated engine) ───────────────────────────────────
+
+/** WKE-1: the held failure notice. Silent when a later run has since succeeded. */
+function runNeonRetentionNotice_() {
+  clearHeldRun_('runNeonRetentionNotice_');
+  var last = PropertiesService.getScriptProperties().getProperty('NEON_RETENTION_LAST_RESULT') || '';
+  if (/^FAILED\b/.test(last)) neonRetentionNotify_(last);
+}
 
 /** Trigger handler: flag-gated, never throws to the trigger runner. */
 function runNeonRetentionWeekly_() {
@@ -358,6 +369,7 @@ function installNeonRetentionTrigger_() {
 }
 
 function uninstallNeonRetentionTrigger_() {
+  clearHeldRun_('runNeonRetentionNotice_');
   var triggers = ScriptApp.getProjectTriggers();
   var removed = 0;
   for (var i = 0; i < triggers.length; i++) {

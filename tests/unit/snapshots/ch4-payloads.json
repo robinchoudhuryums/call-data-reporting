@@ -502,9 +502,9 @@
     "section": "config",
     "key": "company-holidays",
     "label": "Company holidays (source)",
-    "status": "muted",
+    "status": "warn",
     "value": "0 ranges from none",
-    "hint": "No company holidays configured -- every weekday counts as a working day. Add rows to the Company Holidays sheet (setup() creates it; Operator State #27)."
+    "hint": "No company holidays configured -- every weekday counts as a working day, so scheduled emails go out on holidays too. Add rows to the Company Holidays sheet (setup() creates it; Operator State #27)."
    },
    {
     "section": "config",
@@ -603,7 +603,7 @@
     "hint": ""
    }
   ],
-  "warnCount": 6,
+  "warnCount": 7,
   "part": "all"
  },
  "health/neon-unreachable": {

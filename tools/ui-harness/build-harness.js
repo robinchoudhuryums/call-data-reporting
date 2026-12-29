@@ -192,7 +192,9 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       return { meta: { department: req.department, dates: (req && req.dates) || [], computeMs: 9, partMs: {} }, days: days };
     },
     getIndividualReportInit: function () { return P['ir-init']; },
-    getIndividualReport: function () { return P['ir-report']; },
+    // IRD-1: one agent alone is its own payload; its Direct calls section too.
+    getIndividualReport: function (req) { return P[(req && (req.agents || []).join() === 'Anna Reyes') ? 'ir-report-one' : 'ir-report']; },
+    getIndividualDirect: function (req) { return P[(req && (req.agents || []).length === 1) ? 'ir-direct-one' : 'ir-direct-two']; },
     getInsightsReportInit: function () { return P['insights-init']; },
     // R17d: span-aware, like getDepartmentSummary. The dept page's default
     // window is a single day (INV-43), and only that payload exercises the
@@ -206,6 +208,7 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
     },
     // D1: the Direct Calls report -- a dept run is clamped + gappy, the
     // company run is clean (its prior chips render).
+    getDirectCallerDepts: function () { return P['direct-callers']; },   // DWC-1 (admin only)
     getDirectCallReport: function (req) { return P[(req && req.department) ? 'direct-30d' : 'direct-all-clean']; },
     // SB-5 (owner 2026-10-28): the Inbound report had no mock, so no gate ever
     // rendered it. Company view and a dept view, each with total = answered +
@@ -393,7 +396,7 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       return st;
     },
     // CLR-1 / CLR-2: Caller Lookup. Three replies the driver picks with
-    // window.__CL_CASE__: the owner's case (Neon unreachable, tab copies frozen
+    // window.__CL_CASE__ (+ 'hole', CLR-3): the owner's case (Neon unreachable, tab copies frozen
     // weeks back, two calls found in the raw call data), current records, and
     // nothing found while the records are behind. No reply carries a number.
     getCallerLookup: function (req) {
@@ -408,6 +411,15 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
         meta.recordsThrough = { inbound: '2026-08-19', outbound: '2026-08-19' };
         meta.recordsBehind = null;
         meta.raw = { available: true, dates: [], unreached: [], reason: '' };
+        meta.matches = 1;
+        return { meta: meta, rawCalls: [], outboundCalls: [], outboundHistory: [],
+          calls: [{ callDate: '2026-08-18', callStart: '07:10:00', callId: 'c1', disposition: 'answered', entryQueue: 'A_Q_CSR',
+            finalQueue: 'A_Q_CSR', firstAgent: 'Anna Agent', waitSeconds: 20, holdSeconds: 0, journey: null }] };
+      }
+      if (kind === 'hole') {   // CLR-3: the newest date is current, two workdays in the middle are absent
+        meta.recordsThrough = { inbound: '2026-08-19', outbound: '2026-08-19' };
+        meta.recordsBehind = null; meta.recordsMissing = ['2026-08-11', '2026-08-12'];
+        meta.raw = { available: true, dates: ['2026-08-12'], unreached: [], reason: '' };
         meta.matches = 1;
         return { meta: meta, rawCalls: [], outboundCalls: [], outboundHistory: [],
           calls: [{ callDate: '2026-08-18', callStart: '07:10:00', callId: 'c1', disposition: 'answered', entryQueue: 'A_Q_CSR',
@@ -675,7 +687,12 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
           days.push({ date: iso, rung: 12 + (n % 5), answered: 10 + (n % 4), missed: 2 + (n % 3),
             outbound: iso >= '2026-07-10' ? 3 + (n % 6) : null,
             outboundConnected: iso >= '2026-07-10' ? 2 + (n % 3) : null,
-            outboundCaptured: iso >= '2026-07-10' });
+            outboundCaptured: iso >= '2026-07-10',
+            // DDS-2: 1 answered + 0 missed on the newest day; the 3rd newest only
+            // rang while busy; the 4th newest is a day the import missed.
+            directAnswered: n === 3 ? null : n === 2 ? 0 : 1 + (n % 4), directMissed: n === 3 ? null : n === 2 ? 0 : n % 3,
+            directBusy: n === 3 ? null : n % 5 === 0 || n === 2 ? 1 : 0,
+            directAnsweredInt: n === 3 ? null : n === 2 ? 0 : 1, directMissedInt: n === 3 ? null : 0 });
           n++;
         }
         d.setUTCDate(d.getUTCDate() - 1);
@@ -683,6 +700,7 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       return { meta: { agentName: (req && req.agentName) || 'Test Agent', department: 'CSR',
           unrostered: false, rosterHomes: ['CSR'], from: from, to: to, maxDays: 31,
           totalActiveDays: days.length, shown: Math.min(days.length, 31),
+          directAvailable: true,
           outboundAvailable: true, outboundCaptureStart: '2026-07-10', computeMs: 12 },
         days: days.slice(0, 31) };
     },

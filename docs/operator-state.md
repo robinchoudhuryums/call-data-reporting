@@ -238,6 +238,19 @@ When something looks wrong, before assuming a code bug, check:
     did not; the run marker is claimed and who received it is not known, so
     the plain re-send refuses -- `resendDigests({ cadence: '<cadence>', force:
     true })` sends everyone a copy again.
+    **WKE-1 (owner 2026-12-29): no scheduled email on a weekend or a company
+    holiday.** The daily digest skips such a day; a weekly digest due on a
+    holiday Monday, or a monthly one due on a 1st that is a weekend or
+    holiday, is HELD: the result reads `HELD <iso>: ... sends on <date>` and a
+    one-shot trigger sends it at 8 AM on the next working day, for the same
+    week or month. The coaching delivery (#48), the sheet-coverage check (#52),
+    the retention failure notice (#57), the pipeline watch (#32) and the mirror
+    drain's emails (#22) follow the same calendar. It is only as good as the
+    list in #27. What still goes out on any day: an email a PERSON sets off
+    (an escalation, a sign-in notice, a page error, an import or repair
+    someone ran). Google's own "Summary of failures for Google Apps Script"
+    messages are sent by Google; change them per trigger under Triggers →
+    edit → Failure notification settings.
     **EGC-3 (2026-12-28): `DEFERRED <iso>: there is no DQE data for <day>,
     although later days have landed`** means one import failed or was skipped
     and a later one worked. Waiting will not fix it: re-import that day (#56).
@@ -525,7 +538,10 @@ When something looks wrong, before assuming a code bug, check:
     last outcome shown in the modal. The outcome reads `ok`, `PARTIAL` (F31:
     some warms failed -- the Health `out-warm` row warns, so warms that fail
     every morning are seen) or `FAILED-ALL` (nothing warmed).
-22. Deferred Neon mirror (optional; `NeonMirror.js`, CDR Import). Defaults OFF
+22. Deferred Neon mirror (optional; `NeonMirror.js`, CDR Import). (WKE-1: on a
+    weekend or a `Company Holidays` date the 15-minute drain works but emails
+    nobody; its failure rows reach the admins through #32 the next working
+    day.) Defaults OFF
     -- the daily import mirrors to Neon inline as before until you opt in.
     To move the mirror off the synchronous import path: (a) run **CDR Tools →
     🔁 Neon Mirror → Install trigger** in the cdr-import project (installs
@@ -782,7 +798,10 @@ When something looks wrong, before assuming a code bug, check:
     which rebuilds it before the tab goes (PCC-1, #43). It writes Direct history across
     all backfilled dates, and managers read those figures since 2026-12-14
     (#98), so check a few dates against the raw data afterwards.
-27. Company holidays -- the `Company Holidays` SHEET (dashboard-managed,
+27. **Keep the coming year in this list.** The Health row is amber when the
+    list is empty or every date in it has passed, because a holiday that is
+    not listed is an ordinary working day and every scheduled email goes out
+    on it (WKE-1, #12). Company holidays -- the `Company Holidays` SHEET (dashboard-managed,
     created by `setup()`; H1) is the global "the company is closed" list, and
     the `COMPANY_HOLIDAYS` Script Property is now only its FALLBACK. One range
     per row in column A (`Dates`): a single ISO date (`2026-12-25`), an
@@ -1212,7 +1231,9 @@ When something looks wrong, before assuming a code bug, check:
     (it would pin an incomplete report for the 6h TTL) and the web view shows it
     with an explicit "This report is incomplete" note.
 32. Pipeline-failure watchdog (optional; `PipelineWatch.gs`, dashboard).
-    Defaults OFF. PUSHES the explicit Pipeline Health FAILURE signal that the
+    Defaults OFF. (WKE-1: it does nothing on a weekend or company holiday; its
+    watermark stays, so the next working day's first run emails everything
+    since.) PUSHES the explicit Pipeline Health FAILURE signal that the
     System Health page ("Recent pipeline step failures") + the Overview
     Pipeline Health banner show passively: an hourly time trigger
     (`runPipelineWatch_`) scans the last `PIPELINE_WATCH_SCAN_ROWS` (=300)
@@ -2368,11 +2389,16 @@ When something looks wrong, before assuming a code bug, check:
     held (older than the retention window, #43) cannot be checked from the
     dashboard at all, and the warning counts those days.
 55. **The `DO NOT EDIT!` insurance reference block (cols X-AG) has exactly one
-    reader, and it is fixed-column.** `cdr-report/insuranceNumbers.js::readInsuranceNumberRows_`
-    reads `INSURANCE_BLOCK_START_COL`=24 .. `INSURANCE_BLOCK_END_COL`=33 and feeds
+    reader, which finds the block from the header row.** (RST-2, 2026-12-29:
+    `insuranceBlockStart_` takes the first filled header after the blank
+    column that ends the department block, so INSERTING department columns
+    before that blank needs no code change; it falls back to column 24.)
+    `cdr-report/insuranceNumbers.js::readInsuranceNumberRows_`
+    reads ten columns from there (`INSURANCE_BLOCK_START_COL`=24 ..
+    `INSURANCE_BLOCK_END_COL`=33 give the width and the fallback) and feeds
     Neon's `insurance_numbers` table via the editor-run `syncInsuranceNumbersToNeon`
     (no trigger, no menu item); the dashboard's insurer labels read Neon only.
-    Moving the block = edit both constants, `clasp push` cdr-report, re-run the
+    Changing its WIDTH = edit both constants, `clasp push` cdr-report, re-run the
     sync. Every live dept-block reader stops at the FIRST BLANK header from
     column F, so keep at least one blank header column between the last dept
     column and the insurance block; nothing reads column U or any hyperlink on
@@ -4706,7 +4732,9 @@ When something looks wrong, before assuming a code bug, check:
     note, until their source is re-imported (#56). The dashboard serves it
     from `getAgentDay` to admins and, since the 2026-12-14 release (#98), to a
     manager for their own department's agents (not while direct reporting is
-    paused, #99); the hash is never selected and an outside party is a label. Since P10 Transfer retries reads it as well
+    paused, #99); the hash is never selected and an outside party is a label. Since
+    IRD-1 (2026-12-29) the Individual Report's Direct calls section reads it too
+    (one agent: time of day, colleagues, each call). Since P10 Transfer retries reads it as well
     (the inbound internal rows of the people tried first, to say whether each
     was free or on a call, #89). Joins the Neon backup (#28, monthly files),
     the restore list and the retention prune (#57, the per-call horizon).
@@ -4791,6 +4819,23 @@ When something looks wrong, before assuming a code bug, check:
     credit until `rebuildDirectCallHeldDates()` (#90) or a re-import (#56).
     The `Dashboard Standards` sheet gains an `Other` row on the next publish
     (#37); team-tools can ignore it. Pinned by `custodial-dept.test.js`.
+    **Giving a team its own department** (for example, people listed under
+    Sales or Field Ops who are really another team): a person's department is
+    the roster column their name is in, and nothing else. (1) INSERT a column
+    in `DO NOT EDIT!` directly after the last department column -- insert, do
+    not type into the blank one: one blank header must stay before the
+    insurance block (#55). (2) Give it the team's name and MOVE the
+    `Name, ext` cells there; a name left in both columns counts in both.
+    (3) Dept Config: map the team's own queue(s) if it has any; with none, its
+    people show their all-queue numbers. (4) Access Control: a row per manager
+    who should see it. Do NOT use `Overview Parent` for this: that makes it a
+    sub-queue and adds it back into the parent. (5) Alerts, digests and
+    exception settings are per department: add rows if wanted. What moves at
+    once, for all dates: every per-agent queue figure and the outbound
+    figures. What does not: stored direct calls keep the department they were
+    credited to until `rebuildDirectCallHeldDates()` (#90; only the dates
+    still held), and a department's QUEUE totals, which count the queue's
+    calls whoever took them.
 
 94. **Partial days -- a day an agent was on the phones for only part of it
     (P7, owner 2026-11-16).** Admin ▾ → Partial days writes the `Partial
@@ -5165,7 +5210,8 @@ When something looks wrong, before assuming a code bug, check:
     beside the switch; the Insights Outbound and Callbacks sections; the
     Overview tile's Outbound row; the agent panel's Outbound tab, its outbound
     figures and the day strip; the day quick view; for Direct, the Team Direct
-    Calls panel, the Direct button and the agent panel's Direct tab. **Admins
+    Calls panel, the Direct button, the agent panel's Direct tab and the
+    Individual Report's Direct calls section. **Admins
     keep the real figures**; View-as shows the manager page. (Since MFC-8,
     2026-12-24, a View-as opened right after Save shows the new state; no
     reload is needed for your own preview.) Managers pick a

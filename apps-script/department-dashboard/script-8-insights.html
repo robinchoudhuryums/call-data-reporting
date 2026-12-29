@@ -1816,8 +1816,8 @@
   }
 
   // Step 1 (owner 2026-10-16): each tier is an ICON, not a colour word --
-  // green a thumbs-up, amber an exclamation mark, red a flag, grey (no signal)
-  // a circle with a dash. The word stays for screen readers (.sr-only) and the
+  // green a thumbs-up, amber an exclamation mark, red the same mark in red
+  // (owner 2026-12-29; it was a flag), grey (no signal) a circle with a dash. The word stays for screen readers (.sr-only) and the
   // icon is aria-hidden, so a colour is never the only carrier of the verdict.
   // 'fade' (owner 2026-10-28): on track, with a little to watch -- a lighter
   // green, the same thumbs-up, and never counted as "needs a look".
@@ -1826,7 +1826,7 @@
     green: '<path fill="currentColor" d="M2 10h4v11H2zM8 21h9.3a2 2 0 0 0 2-1.6l1.6-7.5A2 2 0 0 0 19 9.5h-5.4l.9-4.2a1.6 1.6 0 0 0-2.8-1.3L8 9.2z"/>',
     fade:  '<path fill="currentColor" d="M2 10h4v11H2zM8 21h9.3a2 2 0 0 0 2-1.6l1.6-7.5A2 2 0 0 0 19 9.5h-5.4l.9-4.2a1.6 1.6 0 0 0-2.8-1.3L8 9.2z"/>',
     amber: '<circle cx="12" cy="12" r="10" fill="currentColor"/><path style="fill:var(--paper-card)" d="M11 6h2v8h-2zM11 16h2v2h-2z"/>',
-    red:   '<path fill="currentColor" d="M5 2h2v20H5zM8 3h10l-2.5 4.5L18 12H8z"/>',
+    red:   '<circle cx="12" cy="12" r="10" fill="currentColor"/><path style="fill:var(--paper-card)" d="M11 6h2v8h-2zM11 16h2v2h-2z"/>',
     grey:  '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M7 11h10v2H7z"/>',
   };
   function insBriefTierIconHtml_(tier) {

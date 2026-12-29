@@ -1,6 +1,10 @@
 # RingCentral migration plan (8x8 → RingCentral RingEX)
 
-**Status (2026-11-09):** Step 1 is done: this plan, plus a converter skeleton
+**Status (2026-12-29):** Batch R1 is done (describe or keep a raw export, the
+read-only API check and test-call finder, Operator State #108). R2, wiring the
+converter, waits for the owner's five staged test calls (§6); 8x8 is still live.
+
+**As of 2026-11-09:** Step 1 is done: this plan, plus a converter skeleton
 (`apps-script/cdr-import/ringCentralAdapter.js`, pinned by
 `tests/unit/ringcentral-adapter.test.js`). **The converter is NOT wired into
 the import.** Nothing in production reads RingCentral data yet. The next

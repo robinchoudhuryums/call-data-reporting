@@ -23,6 +23,8 @@ const { makeFakeSpreadsheet } = require('../harness/fakeSheet');
 //       are admin-gated and reversible.
 
 const h = loadGas({ files: ['Config.gs', 'Util.gs', 'Auth.gs', 'NeonRetention.gs'] });
+// The engines read the calendar (WKE-1, no-weekend-email.test.js); here every day is a working day.
+h.ctx.isNonWorkingDay_ = function () { return false; };
 const DASH = path.join(__dirname, '..', '..', 'apps-script', 'department-dashboard');
 
 function props(extra) {

@@ -2597,7 +2597,9 @@ stay pinned by INV-39, INV-53 and INV-06.
   (`#agents-dc-table`, `dcViewRender_`: the Direct Calls report's per-agent
   rows -- answered / missed while free / busy and connected / not bars, each
   on its own scale, Ans %, Conn %, average talk in / out; sortable; rows open
-  the agent panel). `obDir_` keeps any of the four from `cdr.dept.direction`,
+  the agent panel). `obDir_` keeps 'in' / 'out' / 'both' from `cdr.dept.direction`
+  (DVD-1, owner 2026-12-29: 'direct' lasts for the page load and is never
+  saved, so the table never OPENS on it),
   else 'both'; `obSetDir_` is the one place a view changes. `body[data-dir]`
   hides Team Rings on Outbound and Direct (`!important`, since its renderer
   sets inline display). **The Direct view never fetches:** it reads `TDC_`,
@@ -2605,10 +2607,19 @@ stay pinned by INV-39, INV-53 and INV-06.
   `getDirectCallReport` per dept + window (pinned in `brief-accordion.test.js`).
   **The Direct button has its own release** (`DIRECT_VETTING_GATE_`, open to
   managers since 2026-12-14, #98), separate from the switch's 6c one, so
-  `obEffectiveDir_` drops a stored 'direct' to 'both' unless `tdcActive_()`. **AT-1:** the view's standing explainer
+  `obEffectiveDir_` drops a stored 'direct' to 'both' unless `tdcActive_()`.
+  **DWC-1 (owner 2026-12-29), the one ADMIN-ONLY part of this view:** three more
+  columns -- Own dept / Other depts / Outside, the answer rate when free by who
+  called, each over its count -- and a line above the table with the pooled
+  answer and the days covered. Its own request (`getDirectCallerDepts`,
+  `DCW_`), sent only under `isAdminView_()`: never in View as Manager and never
+  inside the manager-visible `getDirectCallReport` payload. ▼ marks an agent
+  with 5+ answerable calls from each side whose rate for other departments is
+  10+ points lower. **AT-1:** the view's standing explainer
   (Connected, the off-roster dialler count, "Export and Copy still produce the
   inbound table", Direct's busy rule) is the `#dqe-table-info` ⓘ beside the
-  table title (`obInfoSync_`, hidden on Inbound); only state notes (Neon
+  table title (`obInfoSync_`; since WWP-2 it leads with the work window, so Inbound has
+  one too); only state notes (Neon
   down, capture start, a data gap) stay visible over the table. The Step 3 /
   Batch D history follows.
 - **"How this is counted" is an ⓘ, not a fold or a paragraph (IC-1..IC-4,
@@ -3002,7 +3013,17 @@ stay pinned by INV-39, INV-53 and INV-06.
   a drag-select inside a row is not a click. Every `render()` wipes the tbody,
   so `apReattach_` (end of `render()`) re-inserts the SAME node under the
   agent's row, re-opens it on a changed window, and closes it when the agent
-  is gone (dept switch, a collapsed sub-queue group). The inner `.ap` is
+  is gone (dept switch, a collapsed sub-queue group). **DDS-2 (owner
+  2026-12-29): a day box has the same lines in every view** -- "Q: n ans ·
+  n miss" (queue rings; the % in the corner is their rate), "D: n ans ·
+  n miss" (calls to the agent's own line in work hours, adding up to their
+  row in the Direct view), then the outbound count. A day that only rang while
+  busy reads "D: n busy"; a day the import missed, or paused, "D: –", never 0.
+  **DCH-1:** the card is `.gloss` with `data-gloss-rich` (`apDayTipHtml_`): one
+  row per line of the card, that day's numbers plus what they count; the plain
+  `title` stays for touch and print. A new figure on the card gets a row there.
+  The hover text splits D into colleagues and outside callers. From a Direct
+  row the day opens on its Direct calls tab. The inner `.ap` is
   sticky-left, sized to `.agents-table-wrap` by JS and `contain: inline-size`,
   so it never widens the table (QF-3: it is framed as a TRAY of the open row --
   the row's 3px accent rail continues down its left edge, a 1px accent line
@@ -3126,18 +3147,20 @@ stay pinned by INV-39, INV-53 and INV-06.
 - **Phase E UI surfaces** (the `E#` codes appear in code comments across
   script.html / styles.html / Code.gs / IndividualReport.gs / Data.gs, so
   they stay attached to their affordance). Four client surfaces, each with a
-  data dependency worth knowing: (**E2**) the **work-window pill**
-  (`#work-window-pill`) reads `window.__WORK_WINDOW__`, injected by
+  data dependency worth knowing: (**E2**) the **work window**, in the ⓘ
+  beside the agent table's title (`workWindowText_`, shown first in
+  `obInfoSync_` on Inbound and Inbound + outbound; the Direct view states its
+  own fixed window) -- a pill across the top of the page until WWP-2 (owner
+  2026-12-29). It reads `window.__WORK_WINDOW__`, injected by
   `renderDashboard_` from `Config.gs::DASHBOARD_WORK_WINDOW` -- the dashboard's
   read-only mirror of cdr-import's pipeline constants, so **changing those
-  constants requires syncing this one** (INV-06). Since G5 the pill belongs to
+  constants requires syncing this one** (INV-06). Since G5 the window belongs to
   the SELECTED department: the payload (`workWindowPayload_`, InboundReport.gs)
   also carries the CSR family's earlier window (R49) and, in `byDept`, which
   departments are on it (`early`) or on both (`both`, with the early queue
-  names for the tooltip); `refresh()` repaints it on every department load. A
+  names); every table paint re-reads it. A
   department absent from `byDept` is standard, so a failed config read shows
-  the standard window, never nothing. Its class is `display:none`, so the
-  client must SET a display (`block`), not clear it (WWP-1). (**E3**) the `.diagnostics`
+  the standard window, never nothing. (**E3**) the `.diagnostics`
   block's severity chip: `.diag-severity-warn` for 1-5 issues,
   `.diag-severity-bad` for >5, off the same
   `rosterWithNoData.length + queueOnlyMatched.length` total the collapsible
@@ -3265,7 +3288,8 @@ stay pinned by INV-39, INV-53 and INV-06.
   The queue-wait verdict is server-side
   (`queueHealth.perQueue[].wait`, InsightsReport.gs). Each tier renders as an
   ICON (Step 1, owner 2026-10-16: `insBriefTierIconHtml_` -- green thumbs-up,
-  amber exclamation mark, red flag, grey circle-with-dash), aria-hidden, with
+  amber exclamation mark, red the same mark in red since 2026-12-29, grey
+  circle-with-dash), aria-hidden, with
   its word (On track / Watch / Needs attention / No signal) kept in `.sr-only`
   and the `title`, so colour is never the only carrier; red uses `--warn`, amber the
   new `--caution` (same values as `--stale`, defined at every `--stale`
@@ -3743,3 +3767,25 @@ to SAY so beside the figure, never to recompute it.
     tiles) and `drive-deptoutbound.js` (the four Insights surfaces).
 - Pinned by `partial-days.test.js`; rendered by `drive-admin.js` (the editor)
   and `drive-deptoutbound.js` (the row line and its title as a manager).
+
+## The Individual Report's Direct calls section (IRD-1)
+
+- `#ir-direct`, under the queue charts; `irRenderReport` calls `irDirectLoad_`,
+  which asks once per report (a cached paint and its fresh twin share a request)
+  and paints `loading` / `ok` / `error` / `paused` into `data-state`. Only an
+  `ok` section prints or is exported.
+- Its charts live in `irDirectCharts_`, NOT `irChartInstances`: the label
+  toggle destroys and redraws that list. The shared agent legend must walk both,
+  so it uses `irAllCharts_()`.
+- Stack order is answered, BUSY, missed. Green beside red is the pair a
+  colour-blind reader confuses; busy between them keeps every edge readable. The
+  fills are the app's `.ob-seg-*` outcome colours, read from the page.
+- Its column headers carry their own definitions (`IR_DIRECT_TIPS_`): the shared
+  glossary's "Missed" and "% answered" describe queue rings.
+- The image exports leave out the closed lists and the buttons; the copy mailed
+  to the AGENT also leaves out the table naming their colleagues.
+- Same pass (IRV-1..4): the % answered goal line is the department's own
+  standard; the default dates are month-to-date of the latest DATA date; a named
+  range is worked out again on each visit and refreshes the agent groups; a
+  tile's team figure wraps instead of being cut.
+- Pinned by `individual-direct.test.js`; rendered by `drive-smoke.js` (admin).

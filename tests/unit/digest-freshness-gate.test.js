@@ -192,19 +192,20 @@ test('R31 end-to-end: the cutoff send carries the data-not-available callout and
 });
 
 // ── R32: the gate covers weekly + monthly too, and quiet days explain themselves ──
-test('R32: a Monday weekly run before Friday\'s build defers with its OWN retry handler; a holiday Monday does not skip it', function () {
+test('R32: a Monday weekly run before Friday\'s build defers with its OWN retry handler', function () {
   // Mon 2026-09-07 08:20 Central; window = Mon 08-31 .. Fri 09-04; data through Thu 09-03.
+  // (A holiday Monday HOLDS the weekly run -- WKE-1, no-weekend-email.test.js.)
   const made = install({ dates: ['2026-09-03'] });
   const calls = stubSend();
-  h.state.props.COMPANY_HOLIDAYS = '2026-09-07';   // Labor Day: weekly still runs (B-6)
-  h.ctx.COMPANY_HOLIDAYS_MEMO_ = null;             // the holiday list is memoized per execution
   const r = h.call('digestGatedAttempt_', 'weekly', new Date('2026-09-07T08:20:00-05:00'), 'trigger');
   assert.equal(r.decision, 'defer');
   assert.equal(calls.length, 0);
   assert.equal(made.length, 1);
   assert.equal(made[0].getHandlerFunction(), 'runWeeklyDigestRetry_');
   assert.match(h.state.props.DIGEST_LAST_RESULT_weekly, /^DEFERRED 2026-09-04: DQE data is through 2026-09-03/);
-  // The daily attempt on that same holiday Monday DOES skip (F-6/S5).
+  // The daily attempt on a holiday Monday skips outright (F-6/S5).
+  h.state.props.COMPANY_HOLIDAYS = '2026-09-07';
+  h.ctx.COMPANY_HOLIDAYS_MEMO_ = null;             // the holiday list is memoized per execution
   const d = h.call('digestGatedAttempt_', 'daily', new Date('2026-09-07T08:20:00-05:00'), 'trigger');
   assert.equal(d.decision, 'skip-holiday');
   // Friday lands -> the weekly retry sends with the checked window, no note.
