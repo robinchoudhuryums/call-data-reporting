@@ -5243,13 +5243,15 @@
   // DV-1 (owner 2026-11-02): the switch is segmented again, with FOUR views --
   // 'in', 'out' (outbound only), 'both' (the default) and 'direct' (the
   // Direct Calls report's per-agent figures). A saved view is kept; anything
-  // else, or nothing saved, is 'both'.
+  // else, or nothing saved, is 'both'. DVD-1 (owner 2026-12-29): Direct is a
+  // look, not a preference -- it lasts for this page load and is never saved,
+  // so the table never OPENS on it (a view saved before then included).
   var OB_DIR_KEY_ = 'cdr.dept.direction';
   var OB_DIRS_ = ['in', 'out', 'both', 'direct'];
   var obDir_ = (function () {
     try {
       var v = localStorage.getItem(OB_DIR_KEY_);
-      return OB_DIRS_.indexOf(v) !== -1 ? v : 'both';
+      return OB_DIRS_.indexOf(v) !== -1 && v !== 'direct' ? v : 'both';
     } catch (e) { return 'both'; }
   })();
   var OB_VIEW_ = { key: null, data: null, prior: null, seq: 0, error: null, inFlight: false, sortKey: 'obTotal', sortDir: 'desc' };
@@ -5305,11 +5307,11 @@
   function obSetDir_(d) {
     if (OB_DIRS_.indexOf(d) === -1 || d === obDir_) return;
     obDir_ = d;
-    try { localStorage.setItem(OB_DIR_KEY_, obDir_); } catch (err) {}
+    if (d !== 'direct') { try { localStorage.setItem(OB_DIR_KEY_, d); } catch (err) {} }
     obViewSync_();
     // The other views repaint their table, which carries an open agent panel
     // along; the Inbound table is only shown again, so the panel stayed behind
-    // in the hidden one (DDS-1).
+    // in the hidden one (DDS-2).
     if (obEffectiveDir_() === 'in' && typeof apReattach_ === 'function') apReattach_();
   }
   // AT-1 (owner 2026-11-02): the view's standing explainer is the ⓘ beside the

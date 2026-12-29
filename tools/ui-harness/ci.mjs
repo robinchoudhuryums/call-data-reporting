@@ -116,7 +116,7 @@ const STAGES = [
   // same page state, so the bugs are visibility and reconciliation ones only
   // a browser shows (the wrong table, the inbound panel painting back, the
   // switch leaking to a manager or surviving view-as).
-  ['node', ['drive-deptoutbound.js'], 'My Department outbound view (Batch D)', 100],
+  ['node', ['drive-deptoutbound.js'], 'My Department outbound view (Batch D)', 103],
   // RP-1 (#99): an admin's "under construction" pause -- a manager sees the
   // note in every outbound place and nothing is fetched; the admin is untouched.
   ['node', ['drive-paused.js'], 'reports paused for managers: under-construction notes (RP-1)', 15],

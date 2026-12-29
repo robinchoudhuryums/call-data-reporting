@@ -2597,7 +2597,9 @@ stay pinned by INV-39, INV-53 and INV-06.
   (`#agents-dc-table`, `dcViewRender_`: the Direct Calls report's per-agent
   rows -- answered / missed while free / busy and connected / not bars, each
   on its own scale, Ans %, Conn %, average talk in / out; sortable; rows open
-  the agent panel). `obDir_` keeps any of the four from `cdr.dept.direction`,
+  the agent panel). `obDir_` keeps 'in' / 'out' / 'both' from `cdr.dept.direction`
+  (DVD-1, owner 2026-12-29: 'direct' lasts for the page load and is never
+  saved, so the table never OPENS on it),
   else 'both'; `obSetDir_` is the one place a view changes. `body[data-dir]`
   hides Team Rings on Outbound and Direct (`!important`, since its renderer
   sets inline display). **The Direct view never fetches:** it reads `TDC_`,
@@ -3011,13 +3013,14 @@ stay pinned by INV-39, INV-53 and INV-06.
   a drag-select inside a row is not a click. Every `render()` wipes the tbody,
   so `apReattach_` (end of `render()`) re-inserts the SAME node under the
   agent's row, re-opens it on a changed window, and closes it when the agent
-  is gone (dept switch, a collapsed sub-queue group). **DDS-1 (owner
-  2026-12-29): under a row of the DIRECT view the panel is a direct-call panel**
-  -- `apView_()` sends `view: 'direct'`, the boxes count the calls to and from
-  the agent's own line (so they add up to the row; queue rings read "0 ans ·
-  0 miss" there) and the day opens on its Direct calls tab. The view is part of
-  the panel's identity (`AP_.view`, the prefetch key), so switching the table
-  into or out of Direct re-opens the panel. The inner `.ap` is
+  is gone (dept switch, a collapsed sub-queue group). **DDS-2 (owner
+  2026-12-29): a day box has the same lines in every view** -- "Q: n ans ·
+  n miss" (queue rings; the % in the corner is their rate), "D: n ans ·
+  n miss" (calls to the agent's own line in work hours, adding up to their
+  row in the Direct view), then the outbound count. A day that only rang while
+  busy reads "D: n busy"; a day the import missed, or paused, "D: –", never 0.
+  The hover text splits D into colleagues and outside callers. From a Direct
+  row the day opens on its Direct calls tab. The inner `.ap` is
   sticky-left, sized to `.agents-table-wrap` by JS and `contain: inline-size`,
   so it never widens the table (QF-3: it is framed as a TRAY of the open row --
   the row's 3px accent rail continues down its left edge, a 1px accent line

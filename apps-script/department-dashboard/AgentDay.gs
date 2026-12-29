@@ -1148,12 +1148,20 @@ var AGENT_DAY_STRIP_MAX_DAYS_ = 31;
  * who only dialled out still had a working day worth opening. Outbound on a
  * day the capture does not cover is NULL, never 0: 0 would claim "placed no
  * calls" on a day nothing was recorded (the agentDayOutboundCaptured_ rule).
+ *
+ * DDS-2 (owner 2026-12-29): each day also carries the calls that rang the
+ * agent's OWN line, beside the queue rings -- `opts.direct` is
+ * { rows: [{ d, ai, ax, mi, mx, b }], dates: { iso: true } }: answered and
+ * missed while free, from colleagues (i) and outside callers (x), and missed
+ * while on another call. Such a call makes the day active. A day the direct
+ * store holds nothing for (any agent) is NULL, never 0.
  */
 function agentDayStripDays_(dqeRows, agentName, outboundRows, opts) {
   opts = opts || {};
   var maxDays = opts.maxDays || AGENT_DAY_STRIP_MAX_DAYS_;
   var captureStart = opts.captureStart || AGENT_DAY_OUTBOUND_CAPTURE_START_;
   var obOk = !!opts.outboundAvailable;
+  var direct = opts.direct || null, dirDates = (direct && direct.dates) || {};
   var byDate = {};
   var get = function (d) {
     if (!byDate[d]) {
@@ -1161,6 +1169,10 @@ function agentDayStripDays_(dqeRows, agentName, outboundRows, opts) {
                     outbound: null, outboundConnected: null,
                     outboundCaptured: obOk && d >= captureStart };
       if (byDate[d].outboundCaptured) { byDate[d].outbound = 0; byDate[d].outboundConnected = 0; }
+      var has = dirDates[d] === true;
+      ['directAnswered', 'directMissed', 'directBusy', 'directAnsweredInt', 'directMissedInt'].forEach(function (k) {
+        byDate[d][k] = has ? 0 : null;
+      });
     }
     return byDate[d];
   };
@@ -1183,10 +1195,31 @@ function agentDayStripDays_(dqeRows, agentName, outboundRows, opts) {
       e.outboundConnected += Number(o.c) || 0;
     });
   }
+  ((direct && direct.rows) || []).forEach(function (r) {
+    var d = String((r && r.d) || '');
+    if (!d || dirDates[d] !== true) return;
+    var e = get(d), ai = Number(r.ai) || 0, mi = Number(r.mi) || 0;
+    e.directAnswered += ai + (Number(r.ax) || 0);
+    e.directMissed += mi + (Number(r.mx) || 0);
+    e.directBusy += Number(r.b) || 0;
+    e.directAnsweredInt += ai;
+    e.directMissedInt += mi;
+  });
   var active = Object.keys(byDate).map(function (k) { return byDate[k]; })
-    .filter(function (e) { return e.rung > 0 || (e.outbound || 0) > 0; })
+    .filter(function (e) {
+      return e.rung > 0 || (e.outbound || 0) > 0
+        || (e.directAnswered || 0) + (e.directMissed || 0) + (e.directBusy || 0) > 0;
+    })
     .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
   return { days: active.slice(0, maxDays), totalActiveDays: active.length };
+}
+
+/** The strip's ONE connection: opened on first use, closed by getAgentDayStrip. */
+function agentDayStripConn_(shared) {
+  if (shared && shared.tried) return shared.conn;
+  var conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
+  if (shared) { shared.tried = true; shared.conn = conn; }
+  return conn;
 }
 
 /**
@@ -1194,14 +1227,13 @@ function agentDayStripDays_(dqeRows, agentName, outboundRows, opts) {
  * is clamped to the capture start first, so a window entirely before outbound
  * capture began costs no query at all. Best-effort, like agentDayFetchCapture_.
  */
-function agentDayFetchOutboundByDay_(agentName, fromIso, toIso) {
+function agentDayFetchOutboundByDay_(agentName, fromIso, toIso, shared) {
   var out = { available: false, rows: [] };
   var lo = fromIso < AGENT_DAY_OUTBOUND_CAPTURE_START_ ? AGENT_DAY_OUTBOUND_CAPTURE_START_ : fromIso;
   if (lo > toIso) { out.available = true; return out; }   // nothing captured in range
-  if (typeof getDashboardNeonConn_ !== 'function') return out;
   var conn = null;
   try {
-    conn = getDashboardNeonConn_();
+    conn = agentDayStripConn_(shared);
     if (!conn) return out;
     var st = conn.prepareStatement(
       "SELECT COALESCE(json_agg(t), '[]')::text AS j FROM ("
@@ -1221,86 +1253,60 @@ function agentDayFetchOutboundByDay_(agentName, fromIso, toIso) {
   } catch (e) {
     Logger.log('agentDayFetchOutboundByDay_ best-effort miss: ' + (e && e.message ? e.message : e));
   } finally {
-    if (conn) { try { conn.close(); } catch (e2) {} }
+    if (conn && !shared) { try { conn.close(); } catch (e2) {} }
   }
   return out;
 }
 
 /**
- * PURE. DDS-1 (owner 2026-12-29): the strip under a row of the DIRECT view.
- * That row counts calls to the agent's own line; the boxes counted QUEUE rings
- * (DQE), so an agent who takes few queue calls read "0 ans / 0 miss" on every
- * day under a row full of direct calls. Rows are the Direct Calls report's own
- * per-day figures: [{ d, a, m, b, ot, oc, ox }] = answered / missed while free
- * / missed while on another call / calls to colleagues / of those connected /
- * calls to outside numbers. A day is active on any of them.
+ * DDS-2 (owner 2026-12-29): the calls that rang the agent's own line, per day,
+ * from the store the Direct view's row reads (`direct_call_history`, else its
+ * sheet copy), so the "D" lines add up to that row. `dept` null = every
+ * department the agent has rows under. `dates` = the days of the window the
+ * store holds at all: a day the import missed is unknown, not zero.
  */
-function agentDayDirectStripDays_(rows, maxDays) {
-  var byDate = {};
-  (rows || []).forEach(function (r) {
-    var d = String((r && r.d) || '');
-    if (!d) return;
-    var e = byDate[d] || (byDate[d] = { date: d, directAnswered: 0, directMissed: 0, directBusy: 0,
-      directOut: 0, directOutConnected: 0, directOutside: 0 });
-    e.directAnswered += Number(r.a) || 0;
-    e.directMissed += Number(r.m) || 0;
-    e.directBusy += Number(r.b) || 0;
-    e.directOut += Number(r.ot) || 0;
-    e.directOutConnected += Number(r.oc) || 0;
-    e.directOutside += Number(r.ox) || 0;
-  });
-  var active = Object.keys(byDate).map(function (k) { return byDate[k]; })
-    .filter(function (e) { return e.directAnswered + e.directMissed + e.directBusy + e.directOut + e.directOutside > 0; })
-    .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
-  return { days: active.slice(0, maxDays || AGENT_DAY_STRIP_MAX_DAYS_), totalActiveDays: active.length };
-}
-
-/**
- * DDS-1: the agent's per-day direct figures from the store the Direct view's
- * row reads (`direct_call_history`, else its sheet copy), so the boxes add up
- * to the row. `dept` null = every department the agent has rows under.
- */
-function agentDayFetchDirectByDay_(agentName, fromIso, toIso, dept) {
-  var out = { available: false, rows: [] };
+function agentDayFetchDirectByDay_(agentName, fromIso, toIso, dept, shared) {
+  var out = { available: false, rows: [], dates: {} };
   var conn = null;
   try {
-    conn = (typeof getDashboardNeonConn_ === 'function') ? getDashboardNeonConn_() : null;
+    conn = agentDayStripConn_(shared);
     if (conn) {
       var st = conn.prepareStatement(
-        "SELECT COALESCE(json_agg(t), '[]')::text AS j FROM ("
+        "SELECT json_build_object('rows', (SELECT COALESCE(json_agg(t), '[]') FROM ("
         + "SELECT to_char(call_date, 'YYYY-MM-DD') AS d, "
-        + 'sum(COALESCE(ib_int_answered, 0) + COALESCE(ib_ext_answered, 0)) AS a, '
-        + 'sum(COALESCE(ib_int_missed_free, 0) + COALESCE(ib_ext_missed_free, 0)) AS m, '
-        + 'sum(COALESCE(ib_int_missed_busy, 0) + COALESCE(ib_ext_missed_busy, 0)) AS b, '
-        + 'sum(COALESCE(ob_int_total, 0)) AS ot, sum(COALESCE(ob_int_connected, 0)) AS oc, '
-        + 'sum(COALESCE(ob_ext_total, 0)) AS ox '
+        + 'sum(COALESCE(ib_int_answered, 0)) AS ai, sum(COALESCE(ib_ext_answered, 0)) AS ax, '
+        + 'sum(COALESCE(ib_int_missed_free, 0)) AS mi, sum(COALESCE(ib_ext_missed_free, 0)) AS mx, '
+        + 'sum(COALESCE(ib_int_missed_busy, 0) + COALESCE(ib_ext_missed_busy, 0)) AS b '
         + 'FROM direct_call_history WHERE call_date BETWEEN ?::date AND ?::date AND agent_name = ?'
-        + (dept ? ' AND department = ?' : '') + ' GROUP BY call_date) t');
-      st.setString(1, fromIso);
-      st.setString(2, toIso);
-      st.setString(3, agentName);
-      if (dept) st.setString(4, dept);
+        + (dept ? ' AND department = ?' : '') + ' GROUP BY call_date) t), '
+        + "'dates', (SELECT COALESCE(json_agg(DISTINCT to_char(call_date, 'YYYY-MM-DD')), '[]') "
+        + 'FROM direct_call_history WHERE call_date BETWEEN ?::date AND ?::date))::text AS j');
+      var bind = [fromIso, toIso, agentName].concat(dept ? [dept] : [], [fromIso, toIso]);
+      for (var i = 0; i < bind.length; i++) st.setString(i + 1, bind[i]);
       var rs = st.executeQuery();
-      var j = rs.next() ? rs.getString('j') : '[]';
+      var j = rs.next() ? rs.getString('j') : null;
       rs.close(); st.close();
       if (typeof neonNoteEgress_ === 'function') neonNoteEgress_(j ? j.length : 0, 'agentDay');
-      out.rows = JSON.parse(j || '[]');
+      var o = j ? JSON.parse(j) : {};
+      out.rows = o.rows || [];
+      (o.dates || []).forEach(function (d) { out.dates[d] = true; });
       out.available = true;
       return out;
     }
   } catch (e) {
     Logger.log('agentDayFetchDirectByDay_: the Neon read failed: ' + (e && e.message ? e.message : e));
   } finally {
-    if (conn) { try { conn.close(); } catch (e2) {} }
+    if (conn && !shared) { try { conn.close(); } catch (e2) {} }
   }
   try {
     var res = (typeof directCallSheetRows_ === 'function') ? directCallSheetRows_(fromIso, toIso) : null;
     if (!res) return out;
     out.rows = res.rows.filter(function (r) { return r.agent === agentName && (!dept || r.dept === dept); })
       .map(function (r) {
-        return { d: r.date, a: r.ibIntAnswered + r.ibExtAnswered, m: r.ibIntMissedFree + r.ibExtMissedFree,
-          b: r.ibIntMissedBusy + r.ibExtMissedBusy, ot: r.obIntTotal, oc: r.obIntConnected, ox: r.obExtTotal };
+        return { d: r.date, ai: r.ibIntAnswered, ax: r.ibExtAnswered, mi: r.ibIntMissedFree, mx: r.ibExtMissedFree,
+          b: r.ibIntMissedBusy + r.ibExtMissedBusy };
       });
+    out.dates = res.present || {};
     out.available = true;
   } catch (e3) {
     Logger.log('agentDayFetchDirectByDay_: the sheet read failed: ' + (e3 && e3.message ? e3.message : e3));
@@ -1317,11 +1323,10 @@ function agentDayDirectAccess_(user) {
 
 /**
  * Public: the agent's active days in a window, newest first, capped at 31.
- *   getAgentDayStrip({ agentName, from, to, department?, view? })   (department: F29)
+ *   getAgentDayStrip({ agentName, from, to, department? })   (department: F29)
  *     -> { meta: {...}, days: [{ date, rung, answered, missed, outbound,
- *                                outboundConnected, outboundCaptured }] }
- * view: 'direct' (DDS-1) -> the days carry the direct-call figures instead
- * (agentDayDirectStripDays_), and no queue or outbound read is made.
+ *            outboundConnected, outboundCaptured, directAnswered, directMissed,
+ *            directBusy, directAnsweredInt, directMissedInt }] }
  */
 function getAgentDayStrip(req) {
   var t0 = new Date().getTime();
@@ -1334,55 +1339,44 @@ function getAgentDayStrip(req) {
   assertReportRangeCap_(from, to);   // SEC-1
   var scope = agentDayAuthorize_(agentName);
   scope.dept = agentDayViewDept_(scope, req && req.department);   // QSV-4: one department for the whole reply
-  var mark = function (days) {   // EXC-2 (#81): mark (never drop) a strip day the reports leave out.
-    if (typeof exceptionDayMark_ !== 'function') return;
-    (days || []).forEach(function (d) {
-      var m = d && d.date ? exceptionDayMark_(d.date, scope.dept || null) : null;
-      if (m) d.exceptionDay = m.reason || 'exception day';
-    });
-  };
-  var baseMeta = {
-    agentName: scope.agentName, department: scope.dept || '',
-    unrostered: !!scope.unrostered, rosterHomes: scope.homes || [],
-    from: from, to: to, maxDays: AGENT_DAY_STRIP_MAX_DAYS_,
-  };
-
-  if (String((req && req.view) || '') === 'direct') {   // DDS-1
-    var access = agentDayDirectAccess_(scope.user);
-    // The row is one (agent, department). A row whose department is not a
-    // roster home of the agent falls back to every department they have.
-    var asked = String((req && req.department) || '');
-    var dir = access.ok
-      ? agentDayFetchDirectByDay_(scope.agentName, from, to, asked && asked === scope.dept ? scope.dept : null)
-      : { available: false, rows: [] };
-    var dirFolded = agentDayDirectStripDays_(dir.rows, AGENT_DAY_STRIP_MAX_DAYS_);
-    mark(dirFolded.days);
-    baseMeta.view = 'direct';
-    baseMeta.directAvailable = dir.available;
-    if (!access.ok) baseMeta.directPaused = true;
-    baseMeta.totalActiveDays = dirFolded.totalActiveDays;
-    baseMeta.shown = dirFolded.days.length;
-    baseMeta.computeMs = new Date().getTime() - t0;
-    return { meta: baseMeta, days: dirFolded.days };
-  }
-
   var dqe = agentDayFetchDalRows_(from, to, { agentName: scope.agentName, missedDetail: false });   // F33
   agentDayNarrow_(dqe, scope, req && req.department, false);   // F29
   // RP-1 (#99): paused outbound is not read at all for a non-admin; the strip
   // shows "outbound –" with the reason in meta.outboundPaused.
   var obPaused = typeof reportPausedFor_ === 'function' && reportPausedFor_('outbound', scope.user);
-  var ob = obPaused ? { available: false, rows: [] }
-    : agentDayFetchOutboundByDay_(scope.agentName, from, to);
+  // DDS-2: direct calls, behind their own release switch and pause (#98 / #99).
+  // The Direct table's row is one (agent, department); a row whose department
+  // is not a roster home of the agent counts every department they have.
+  var access = agentDayDirectAccess_(scope.user);
+  var asked = String((req && req.department) || '');
+  var shared = { tried: false, conn: null }, ob, dir;
+  try {
+    ob = obPaused ? { available: false, rows: [] }
+      : agentDayFetchOutboundByDay_(scope.agentName, from, to, shared);
+    dir = access.ok
+      ? agentDayFetchDirectByDay_(scope.agentName, from, to, asked && asked !== scope.dept ? null : (scope.dept || null), shared)
+      : { available: false, rows: [], dates: {} };
+  } finally {
+    if (shared.conn) { try { shared.conn.close(); } catch (eC) {} }
+  }
   var folded = agentDayStripDays_(dqe, scope.agentName, ob.rows, {
     outboundAvailable: ob.available, captureStart: AGENT_DAY_OUTBOUND_CAPTURE_START_,
-    maxDays: AGENT_DAY_STRIP_MAX_DAYS_,
+    maxDays: AGENT_DAY_STRIP_MAX_DAYS_, direct: dir,
   });
-  mark(folded.days);
-  baseMeta.totalActiveDays = folded.totalActiveDays;
-  baseMeta.shown = folded.days.length;
-  baseMeta.outboundAvailable = ob.available;
-  baseMeta.outboundPaused = obPaused;
-  baseMeta.outboundCaptureStart = AGENT_DAY_OUTBOUND_CAPTURE_START_;
-  baseMeta.computeMs = new Date().getTime() - t0;
-  return { meta: baseMeta, days: folded.days };
+  if (typeof exceptionDayMark_ === 'function') {   // EXC-2 (#81): mark (never drop) a strip day the reports leave out.
+    folded.days.forEach(function (d) {
+      var m = d && d.date ? exceptionDayMark_(d.date, scope.dept || null) : null;
+      if (m) d.exceptionDay = m.reason || 'exception day';
+    });
+  }
+  return { meta: {
+    agentName: scope.agentName, department: scope.dept || '',
+    unrostered: !!scope.unrostered, rosterHomes: scope.homes || [],
+    from: from, to: to, maxDays: AGENT_DAY_STRIP_MAX_DAYS_,
+    totalActiveDays: folded.totalActiveDays, shown: folded.days.length,
+    outboundAvailable: ob.available, outboundPaused: obPaused,
+    outboundCaptureStart: AGENT_DAY_OUTBOUND_CAPTURE_START_,
+    directAvailable: dir.available, directPaused: !!access.paused,
+    computeMs: new Date().getTime() - t0,
+  }, days: folded.days };
 }

@@ -112,9 +112,9 @@ test('RP-1: the agent panel drops outbound BEFORE anything counts it, and Direct
   assert.ok(ad.indexOf('if (obPaused) { cap.outbound = []') < ad.indexOf('var outbound = cap.outbound.map('), 'cleared before the list is shaped');
   assert.match(ad, /if \(obPaused\) \{ out\.meta\.outboundCaptured = false; out\.meta\.outboundPaused = true; \}/);
   assert.match(ad, /ok: \(\(!!user && user\.role === 'admin'\) \|\| released\) && !paused/);
-  assert.match(ad, /var dir = access\.ok\s*\? agentDayFetchDirectByDay_\(/, 'DDS-1: nor does the Direct view\'s strip');
+  assert.match(ad, /dir = access\.ok\s*\? agentDayFetchDirectByDay_\(/, 'DDS-2: nor do the day boxes');
   // The day strip does not read outbound at all while paused.
-  assert.match(ad, /var ob = obPaused \? \{ available: false, rows: \[\] \}\n\s*: agentDayFetchOutboundByDay_\(/);
+  assert.match(ad, /ob = obPaused \? \{ available: false, rows: \[\] \}\n\s*: agentDayFetchOutboundByDay_\(/);
   // The callback path on the called-back list stops too.
   assert.match(src('InboundReport.gs'), /&& !\(typeof reportPausedFor_ === 'function' && reportPausedFor_\('outbound', user\)\)\) \{\n\s*entitled = outboundJourneyCallbackEntitled_/);
 });

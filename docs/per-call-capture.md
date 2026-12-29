@@ -1295,12 +1295,13 @@ RECENT active days ship, with `totalActiveDays` beside them so the client says
 "31 most recent of N" whenever it cut days off; (3) outbound on an uncaptured
 day (before 2026-07-10, or Neon down) is NULL, never 0. Not cached and not
 usage-logged -- the panel opens on its newest day, and that `getAgentDay` call
-logs the `agentDay` row. A one-day window skips the strip. **`view: 'direct'`
-(DDS-1, owner 2026-12-29)** is the strip under a row of the Direct view: per-day
-answered / missed / busy / placed from `direct_call_history` for the row's
-department (else its sheet copy, the row's own fallback), a day ACTIVE on any
-of them, no queue or outbound read, and the Direct release switch and pause
-(`agentDayDirectAccess_`, #98 / #99). The Individual
+logs the `agentDay` row. A one-day window skips the strip. **DDS-2 (owner
+2026-12-29):** each day also carries the calls that rang the agent's own line
+(answered / missed while free / missed while busy, the first two split by
+colleague), from `direct_call_history` for the row's department or its sheet
+copy, on the outbound read's connection and behind the Direct release switch
+and pause (`agentDayDirectAccess_`, #98 / #99). Such a call makes the day
+active; a day that store holds for nobody is NULL. The Individual
 Report the row used to open directly is the panel's first button.
 
 **Who called -- own department vs others (DWC-1, owner 2026-12-29, ADMIN

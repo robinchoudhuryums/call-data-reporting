@@ -672,15 +672,16 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
         const iso = d.toISOString().slice(0, 10);
         if (iso < from) break;
         const wd = d.getUTCDay();
-        if (wd !== 0 && wd !== 6 && req && req.view === 'direct') {   // DDS-1
-          days.push({ date: iso, directAnswered: 1 + (n % 4), directMissed: n % 3, directBusy: n % 5 === 0 ? 1 : 0,
-            directOut: n % 4, directOutConnected: n % 2, directOutside: n % 3 });
-          n++;
-        } else if (wd !== 0 && wd !== 6) {
+        if (wd !== 0 && wd !== 6) {
           days.push({ date: iso, rung: 12 + (n % 5), answered: 10 + (n % 4), missed: 2 + (n % 3),
             outbound: iso >= '2026-07-10' ? 3 + (n % 6) : null,
             outboundConnected: iso >= '2026-07-10' ? 2 + (n % 3) : null,
-            outboundCaptured: iso >= '2026-07-10' });
+            outboundCaptured: iso >= '2026-07-10',
+            // DDS-2: 1 answered + 0 missed on the newest day; the 3rd newest only
+            // rang while busy; the 4th newest is a day the import missed.
+            directAnswered: n === 3 ? null : n === 2 ? 0 : 1 + (n % 4), directMissed: n === 3 ? null : n === 2 ? 0 : n % 3,
+            directBusy: n === 3 ? null : n % 5 === 0 || n === 2 ? 1 : 0,
+            directAnsweredInt: n === 3 ? null : n === 2 ? 0 : 1, directMissedInt: n === 3 ? null : 0 });
           n++;
         }
         d.setUTCDate(d.getUTCDate() - 1);
@@ -688,7 +689,7 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       return { meta: { agentName: (req && req.agentName) || 'Test Agent', department: 'CSR',
           unrostered: false, rosterHomes: ['CSR'], from: from, to: to, maxDays: 31,
           totalActiveDays: days.length, shown: Math.min(days.length, 31),
-          view: (req && req.view) || undefined, directAvailable: true,
+          directAvailable: true,
           outboundAvailable: true, outboundCaptureStart: '2026-07-10', computeMs: 12 },
         days: days.slice(0, 31) };
     },

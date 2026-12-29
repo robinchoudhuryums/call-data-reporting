@@ -2984,11 +2984,10 @@
     return $('agents-tbody');
   }
 
-  // DDS-1 (owner 2026-12-29): under a row of the DIRECT view the day boxes
-  // count the calls that row counts -- the agent's own line -- and the day
-  // opens on its Direct calls tab. '' = every other view (queue + outbound).
+  // DDS-2 (owner 2026-12-29): opened from a row of the DIRECT view, the day
+  // starts on its Direct calls tab.
   function apView_() { return document.body.getAttribute('data-dir') === 'direct' ? 'direct' : ''; }
-  function apFirstTab_() { return AP_.view === 'direct' ? 'direct' : 'in'; }
+  function apFirstTab_() { return apView_() === 'direct' ? 'direct' : 'in'; }
 
   function apRowsFor_(agent) {
     const tb = apTbody_();
@@ -3103,7 +3102,6 @@
     // else the page's dept) -- the server narrows the panel's DQE figures to it
     // under QUEUE_SPLIT_SCOPE=dept, so the panel agrees with the row.
     AP_.dept = tr.getAttribute('data-dept') || (typeof getRequestedDept === 'function' ? getRequestedDept() : '') || '';
-    AP_.view = apView_();
     AP_.strip = null; AP_.date = null; AP_.tab = apFirstTab_(); AP_.days = {};
     const row = document.createElement('tr');
     row.className = 'ap-row';
@@ -3154,7 +3152,7 @@
     const tok = ++AP_.seq;
     apSetHtml_('[data-ap-strip]', apLoadingHtml_('Loading days…'));
     apSetHtml_('[data-ap-day]', '');
-    apPreStrip_(AP_.agent, AP_.from, AP_.to, AP_.dept, AP_.view, function (res) {
+    apPreStrip_(AP_.agent, AP_.from, AP_.to, AP_.dept, function (res) {
       if (tok !== AP_.seq) return;
       AP_.strip = res || { meta: {}, days: [] };
       apRenderStrip_();
@@ -3206,9 +3204,9 @@
         cbs.forEach(function (f) { f(err); });
       }));
   }
-  function apPreStrip_(agent, from, to, dept, view, ok, fail) {
-    apPreFetch_(['strip', agent, from, to, dept, view].join('|'), function (r) {
-      r.getAgentDayStrip({ agentName: agent, from: from, to: to, department: dept, view: view });
+  function apPreStrip_(agent, from, to, dept, ok, fail) {
+    apPreFetch_(['strip', agent, from, to, dept].join('|'), function (r) {
+      r.getAgentDayStrip({ agentName: agent, from: from, to: to, department: dept });
     }, ok, fail);
   }
   function apPreDay_(agent, date, dept, ok, fail) {
@@ -3224,7 +3222,7 @@
     if (!win.from || !win.to) return;
     const dept = tr.getAttribute('data-dept') || (typeof getRequestedDept === 'function' ? getRequestedDept() : '') || '';
     if (win.from === win.to) { apPreDay_(agent, win.from, dept); return; }
-    apPreStrip_(agent, win.from, win.to, dept, apView_(), function (res) {
+    apPreStrip_(agent, win.from, win.to, dept, function (res) {
       const days = (res && res.days) || [];
       if (days.length) apPreDay_(agent, days[0].date, dept);   // the day the open selects
     });
@@ -3251,31 +3249,39 @@
   // dept standard: the Answer % column's formula and tint exactly (H2 / R23),
   // so a day box and the table never disagree. Nothing on a day with no rings
   // (an outbound-only day has no inbound rate to show).
-  // DDS-1: in the Direct view, the direct rate (busy left out, no tint: the
-  // standard is a queue standard).
-  function apDayRateHtml_(d, dept, direct) {
-    const a = Number(direct ? d.directAnswered : d.answered) || 0, m = Number(direct ? d.directMissed : d.missed) || 0;
+  function apDayRateHtml_(d, dept) {
+    const a = Number(d.answered) || 0, m = Number(d.missed) || 0;
     if (!(a + m)) return '';
     const rate = Math.round(a / (a + m) * 100);
-    return '<span class="ap-day-rate' + (direct ? '' : answerTierCls_(rate, dept)) + '" title="'
-      + (direct ? 'Direct-line answer rate when free: ' : 'Inbound answer rate: ')
+    return '<span class="ap-day-rate' + answerTierCls_(rate, dept) + '" title="Queue answer rate: '
       + a + ' answered, ' + m + ' missed">' + rate + '%</span>';
   }
 
-  // DDS-1: one day box's two count lines in the Direct view.
-  function apDirectDayLines_(d) {
-    const busy = Number(d.directBusy) || 0, out = Number(d.directOut) || 0, ext = Number(d.directOutside) || 0;
-    return {
-      title: (d.directAnswered || 0) + ' answered, ' + (d.directMissed || 0) + ' missed, ' + busy + ' missed while on another call · '
-        + out + ' call' + (out === 1 ? '' : 's') + ' to colleagues, ' + ext + ' to outside numbers',
-      in: '<b>' + fmtNumber(d.directAnswered || 0) + '</b> ans · <i>' + fmtNumber(d.directMissed || 0) + '</i> miss',
-      out: busy ? fmtNumber(busy) + ' busy · ' + fmtNumber(out + ext) + ' out' : fmtNumber(out + ext) + ' placed',
-    };
+  // DDS-2 (owner 2026-12-29): a day box counts queue calls ("Q") and calls to
+  // the agent's own line ("D") on separate lines, the same in every view, so
+  // neither is read as the other. The hover text spells D out.
+  function apDayLineHtml_(tag, a, m) {
+    return '<span class="ap-day-f" data-ap-line="' + tag + '"><span class="ap-day-k">' + tag + ':</span> <b>'
+      + fmtNumber(a || 0) + '</b> ans · <i>' + fmtNumber(m || 0) + '</i> miss</span>';
+  }
+  function apDayDirectHtml_(d) {
+    if (d.directAnswered == null) return '<span class="ap-day-f" data-ap-line="D"><span class="ap-day-k">D:</span> –</span>';
+    // Only rings missed while on another call: "0 ans · 0 miss" would read as none.
+    if (!d.directAnswered && !d.directMissed && d.directBusy) {
+      return '<span class="ap-day-f" data-ap-line="D"><span class="ap-day-k">D:</span> ' + fmtNumber(d.directBusy) + ' busy</span>';
+    }
+    return apDayLineHtml_('D', d.directAnswered, d.directMissed);
+  }
+  function apDayDirectTitle_(d, paused) {
+    if (d.directAnswered == null) return paused ? 'direct call reporting under construction' : 'direct calls not available for this day';
+    const split = function (n, i) { return n ? ' (' + i + ' from colleagues, ' + (n - i) + ' from outside)' : ''; };
+    return 'direct: ' + d.directAnswered + ' answered' + split(d.directAnswered, d.directAnsweredInt || 0)
+      + ', ' + d.directMissed + ' missed' + split(d.directMissed, d.directMissedInt || 0)
+      + (d.directBusy ? ', ' + d.directBusy + ' missed while on another call' : '');
   }
 
   function apStripHtml_(strip, selected) {
     const meta = (strip && strip.meta) || {};
-    const direct = meta.view === 'direct';
     // Step 1 (owner 2026-10-16): drawn OLDEST-first, left to right. The server
     // still picks the most RECENT days and sends them newest-first (days[0] is
     // the newest -- apLoadStrip_ opens on it), so only the drawing order flips;
@@ -3283,44 +3289,43 @@
     const days = ((strip && strip.days) || []).slice().reverse();
     const span = escapeHtml(apShortDate_(meta.from || AP_.from)) + ' – ' + escapeHtml(apShortDate_(meta.to || AP_.to));
     if (!days.length) {
-      if (direct && (meta.directPaused || meta.directAvailable === false)) {
-        return '<div class="ds-note">Direct calls per day could not be read just now.</div>';
-      }
-      return '<div class="ds-note">No days with ' + (direct ? 'direct calls' : 'activity') + ' for this agent in ' + span + '.</div>';
+      return '<div class="ds-note">No days with activity for this agent in ' + span + '.</div>';
     }
     // The department the server viewed the agent as (the row's department when
     // the viewer owns it, else their entitled roster home -- QSV-4), so the
     // tint is that dept's standard -- the same one the Answer % column uses.
     const dept = meta.department || (typeof getRequestedDept === 'function' ? getRequestedDept() : '');
     const stripObPaused = !!meta.outboundPaused || reportPaused_('outbound');
+    const dirPaused = !!meta.directPaused || reportPaused_('direct');
     const boxes = days.map(function (d) {
       const on = d.date === selected;
       // RP-1 (#99): paused -> the dash, with the reason in the title.
       const obOn = d.outboundCaptured && !stripObPaused;
       const ob = obOn ? fmtNumber(d.outbound || 0) + ' outbound' : 'outbound –';
-      const dl = direct ? apDirectDayLines_(d) : null;
       return '<button type="button" class="ap-day' + (on ? ' is-on' : '') + (d.exceptionDay ? ' is-exception' : '') + '" data-ap-date="' + escapeHtml(d.date) + '"'
         + ' aria-pressed="' + (on ? 'true' : 'false') + '"'
-        + ' title="' + escapeHtml(d.date) + (dl ? ' · ' + escapeHtml(dl.title) : obOn ? '' : (stripObPaused ? ' · outbound reporting under construction' : ' · outbound not captured'))
+        + ' title="' + escapeHtml(d.date) + ' · queue: ' + fmtNumber(d.answered || 0) + ' answered, ' + fmtNumber(d.missed || 0) + ' missed · '
+        + escapeHtml(apDayDirectTitle_(d, dirPaused)) + (obOn ? '' : (stripObPaused ? ' · outbound reporting under construction' : ' · outbound not captured'))
         // EXD-1: the reason is admin-typed free text -- escaped like every
         // other string that reaches markup (it sat raw inside this attribute).
         + (d.exceptionDay ? ' · ' + escapeHtml(excMarkText_(d.exceptionDay)) : '') + '">'   // EXC-2 (#81)
         + '<span class="ap-day-top"><span class="ap-day-w">' + escapeHtml(apWeekday_(d.date)) + '</span>'
-        +   apDayRateHtml_(d, dept, direct) + '</span>'
+        +   apDayRateHtml_(d, dept) + '</span>'
         + '<span class="ap-day-d">' + escapeHtml(apShortDate_(d.date)) + '</span>'
-        + '<span class="ap-day-f">' + (dl ? dl.in : '<b>' + fmtNumber(d.answered || 0) + '</b> ans · <i>' + fmtNumber(d.missed || 0) + '</i> miss') + '</span>'
-        + '<span class="ap-day-f' + (obOn || dl ? ' ap-day-ob' : '') + '">' + (dl ? dl.out : ob) + '</span>'
+        + apDayLineHtml_('Q', d.answered, d.missed)
+        + apDayDirectHtml_(d)
+        + '<span class="ap-day-f' + (obOn ? ' ap-day-ob' : '') + '">' + ob + '</span>'
         + '</button>';
     }).join('');
     const total = Number(meta.totalActiveDays) || days.length;
-    const what = direct ? 'direct calls' : 'activity';
     let note = total > days.length
-      ? 'Showing the ' + days.length + ' most recent of ' + total + ' days with ' + what + ' in ' + span
+      ? 'Showing the ' + days.length + ' most recent of ' + total + ' days with activity in ' + span
         + ' (oldest first). Narrow the dates above to reach earlier days.'
-      : total + ' day' + (total === 1 ? '' : 's') + ' with ' + what + ' in ' + span + ' (oldest first).';
-    if (direct) note += ' The boxes count calls to and from their own line in the work window, like the row; queue calls are in the other views.';
+      : total + ' day' + (total === 1 ? '' : 's') + ' with activity in ' + span + ' (oldest first).';
+    note += ' Q = queue calls (the % is their answer rate); D = calls to their own line in work hours.';
+    if (meta.directAvailable === false && !dirPaused) note += ' Direct calls could not be read just now.';
     if (meta.outboundAvailable === false) {
-      note += ' Outbound counts could not be read just now, so the strip shows inbound only.';
+      note += ' Outbound counts could not be read just now.';
     }
     return '<div class="ap-strip-wrap">'
       + '<button type="button" class="ap-arrow" data-ap-scroll="-1" aria-label="Earlier days">‹</button>'
@@ -3335,7 +3340,7 @@
     const meta = AP_.strip.meta || {};
     const sub = AP_.node && AP_.node.querySelector('[data-ap-sub]');
     if (sub) {
-      sub.textContent = (meta.view === 'direct' ? 'Days with direct calls' : 'Days with activity')
+      sub.textContent = 'Days with activity'
         + ((Number(meta.totalActiveDays) || 0) > (AP_.strip.days || []).length
           ? ' · most recent ' + (meta.maxDays || (AP_.strip.days || []).length) : '');
     }
@@ -3807,8 +3812,7 @@
     // the panel re-opens for it rather than keep the old department's strip.
     const rowDept = rows[idx].getAttribute('data-dept')
       || (typeof getRequestedDept === 'function' ? getRequestedDept() : '') || '';
-    // DDS-1: into or out of the Direct view the boxes count different calls.
-    if (win.from !== AP_.from || win.to !== AP_.to || rowDept !== AP_.dept || apView_() !== AP_.view) {
+    if (win.from !== AP_.from || win.to !== AP_.to || rowDept !== AP_.dept) {
       const agent = AP_.agent;
       apClose_(false);
       apOpen_(agent, idx);

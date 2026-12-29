@@ -232,14 +232,11 @@ test('8: the panel store joins a request already out and serves a finished one a
 test('8: a failed prefetch is never kept -- the open retries', function () {
   const p = preSandbox();
   const errs = [];
-  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR', '', null, function (e) { errs.push(e); });
+  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR', null, function (e) { errs.push(e); });
   p.f.calls[0].fail(new Error('boom'));
   assert.equal(errs.length, 1);
-  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR', '');
+  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR');
   assert.equal(p.f.calls.length, 2, 'the next ask sends again');
-  p.sb.apPreStrip_('Ann', '2026-10-01', '2026-10-15', 'CSR', 'direct');
-  assert.equal(p.f.calls.length, 3, 'DDS-1: the Direct view\'s strip is its own answer');
-  assert.equal(p.f.calls[2].arg.view, 'direct');
 });
 
 test('8: the store is capped, oldest out first', function () {
@@ -250,7 +247,7 @@ test('8: the store is capped, oldest out first', function () {
 });
 
 test('8: the panel reads through the store; hover and focus on either agent table prefetch', function () {
-  assert.match(extractFn(S10, 'apLoadStrip_'), /apPreStrip_\(AP_\.agent, AP_\.from, AP_\.to, AP_\.dept, AP_\.view,/);
+  assert.match(extractFn(S10, 'apLoadStrip_'), /apPreStrip_\(AP_\.agent, AP_\.from, AP_\.to, AP_\.dept,/);
   assert.match(extractFn(S10, 'apSelectDay_'), /apPreDay_\(AP_\.agent, date, AP_\.dept,/);
   const wire = extractFn(S10, 'apPreWire_');
   assert.match(wire, /tr\.closest\('#agents-tbody, #agents-ob-tbody, #agents-dc-tbody'\)/);
@@ -263,7 +260,7 @@ test('8: the panel reads through the store; hover and focus on either agent tabl
 
 // ---- 5: inbound + outbound together ----------------------------------------
 
-test('5 / DV-1: together is the default; the four views are kept as saved; anything else lands on together', function () {
+test('5 / DV-1: together is the default; a saved Inbound / Outbound / Both is kept; Direct never opens by itself (DVD-1)', function () {
   const start = S5.indexOf('  var OB_DIRS_ = ');
   const iife = S5.slice(start, S5.indexOf('})();', start) + 5);
   const run = function (stored) {
@@ -272,7 +269,9 @@ test('5 / DV-1: together is the default; the four views are kept as saved; anyth
     return sb.obDir_;
   };
   assert.equal(run(null), 'both', 'unset -> together');
-  ['in', 'out', 'both', 'direct'].forEach(function (d) { assert.equal(run(d), d, d + ' is kept'); });
+  ['in', 'out', 'both'].forEach(function (d) { assert.equal(run(d), d, d + ' is kept'); });
+  assert.equal(run('direct'), 'both', 'DVD-1: a Direct view saved before 2026-12-29 does not open either');
+  assert.match(extractFn(S5, 'obSetDir_'), /if \(d !== 'direct'\) \{ try \{ localStorage\.setItem\(OB_DIR_KEY_, d\);/, 'and choosing it is never saved');
   assert.equal(run('sideways'), 'both', 'an unknown value -> together');
   assert.match(extractFn(S5, 'obWire_'), /closest\('\[data-dir-pick\]'\)/, 'the control is the segmented picker');
   const sw = HTML.match(/<div id="dept-dir-switch"[^>]*>[\s\S]*?<\/div>/);
