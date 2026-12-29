@@ -24,6 +24,8 @@ const { loadGas } = require('../harness/loadGas');
 const h = loadGas({
   files: ['Config.gs', 'Util.gs', 'Auth.gs', 'NeonCoverage.gs', 'SheetCoverage.gs'],
 });
+// The engines read the calendar (WKE-1, no-weekend-email.test.js); here every day is a working day.
+h.ctx.isNonWorkingDay_ = function () { return false; };
 
 const SPECS = [{ sheet: 'DQE Historical Data', dateCol: 2, label: 'DQE', fix: 'refix' }];
 

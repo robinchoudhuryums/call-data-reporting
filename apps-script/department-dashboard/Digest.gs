@@ -252,10 +252,11 @@ function digestDailyAttempt_(now, source) {
  * Never throws to the runner.
  *
  * The daily cadence keeps its F-6/S5 weekend + holiday skips (the next
- * weekday's run covers the previous business day). B-6: weekly/monthly
- * DELIBERATELY have no such skip -- they fire only on Monday / the 1st, so a
- * skipped run has no later run to cover it; their windows (prior Mon-Fri /
- * prior calendar month) are complete either way. The freshness gate applies
+ * weekday's run covers the previous business day). B-6 / WKE-1: weekly and
+ * monthly fire only on Monday / the 1st, so a SKIPPED run has no later run to
+ * cover it -- on a weekend or holiday they are HELD to the next working day
+ * instead (owner 2026-12-29), where the same window still resolves: any day
+ * of that week / month names the prior one. The freshness gate applies
  * to all three: the window's last day must exist on the DQE read source, or
  * the attempt defers (one-shot retry, +60 min) until the noon cutoff, then
  * sends with the data-not-available note. A weekly run before a late
@@ -280,6 +281,15 @@ function digestGatedAttempt_(cadence, now, source) {
     if (!window) return { decision: 'no-window' };
     const props = PropertiesService.getScriptProperties();
     const alreadySent = props.getProperty('DIGEST_RUN_MARKER_' + cadence) === window.toIso;
+    if (cadence !== 'daily' && !alreadySent && isNonWorkingDay_(now)) {
+      const heldTo = holdRunUntilWorkingDay_(DIGEST_RETRY_HANDLERS_[cadence],
+        cadence === 'weekly' ? DIGEST_WEEKLY_TRIGGER_HOUR : DIGEST_MONTHLY_TRIGGER_HOUR, now);
+      if (heldTo) {
+        digestRecordResult_(props, cadence, 'HELD ' + window.toIso + ': a weekend or company holiday -- sends on '
+          + heldTo + '. At ' + now);
+        return { decision: 'held', until: heldTo };
+      }
+    }
     const hour = Number(Utilities.formatDate(now, TZ, 'H')) || 0;
     const latest = digestLatestDqeIso_();
     // O-2 (broad-scan 2026-09-17): a window is complete once the LAST

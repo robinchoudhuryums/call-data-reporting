@@ -247,3 +247,24 @@ test('an empty sheet block aborts before opening a connection too', function () 
   assert.doesNotThrow(function () { h.fn('syncInsuranceNumbersToNeon')(); });
   assert.equal(opened, 0);
 });
+
+test('RST-2: the block is found from the header row, so a department column inserted before it does not break it', function () {
+  const start = function (hdr) { return h.call('insuranceBlockStart_', hdr); };
+  const head = function (depts, gap) { return ['Queue', 'Ext', '', '', ''].concat(depts, new Array(gap).fill(''), ['Aetna', '', 'Cigna']); };
+  const D = 'ABCDEFGHIJKLMNOP'.split('');                                // F..U
+  assert.equal(start(head(D, 2)), START, 'today\'s sheet: column X');
+  assert.equal(start(head(D.concat(['Other']), 1)), START, 'with the Other column in V');
+  assert.equal(start(head(D.concat(['Other', 'Sales Eligibility', 'Techs']), 1)), START + 2, 'two columns inserted');
+  assert.equal(start(['', '', '', '', '', '', '']), START, 'no department block: the constant');
+  assert.equal(start(['a', 'b', '', '', '', 'CSR', 'Sales']), START, 'no block after the departments: the constant');
+
+  // End to end: the inserted columns' names are not read as insurers.
+  const width = END + 4;
+  const hdr = head(D.concat(['Other', 'Sales Eligibility', 'Techs']), 1);
+  while (hdr.length < width) hdr.push('');
+  const row = new Array(width).fill('');
+  row[START - 2] = 'Some Person, 201, 8005550199'; row[START + 1] = '18006334227'; row[START + 3] = '18005551234';
+  h.state.spreadsheet = makeFakeSpreadsheet({ sheets: { 'DO NOT EDIT!': [hdr, row] } });
+  deepEqual(h.fn('readInsuranceNumberRows_')().map(function (r) { return [r.insurance, r.number]; }),
+    [['Aetna', '+18006334227'], ['Cigna', '+18005551234']]);
+});

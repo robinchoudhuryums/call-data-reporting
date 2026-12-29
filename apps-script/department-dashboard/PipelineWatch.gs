@@ -26,8 +26,9 @@
  *
  * Gating + safety:
  *  - No-ops cheaply (a property read) when `PIPELINE_WATCH_ENABLED` != 'true'.
- *  - Runs hourly, any day (pipeline failures aren't weekday-only -- a nightly
- *    mirror drain can fail on a Sunday).
+ *  - Runs hourly, but looks at nothing on a weekend or company holiday
+ *    (WKE-1, owner 2026-12-29): the watermarks stay put, so the first run of
+ *    the next working day emails everything since in one message.
  *  - Best-effort: the trigger entry point never throws. On a mail-send failure
  *    the watermark is LEFT UN-advanced so the same failures retry next run
  *    (the OPS-1 "arm only on a confirmed send" discipline).
@@ -84,6 +85,7 @@ function uninstallPipelineWatchTrigger() {
  * ScriptApp dispatch still calls it by name). Best-effort: never throws.
  */
 function runPipelineWatch_() {
+  if (isNonWorkingDay_()) return;   // WKE-1: nothing is lost -- no watermark moves
   // Gap #3: piggyback the hourly cadence for the count-only pending-review
   // ping (Escalations.gs; its OWN NOTIFY_PENDING_REVIEW flag, default off --
   // a no-op unless explicitly enabled). Dispatched FIRST because the

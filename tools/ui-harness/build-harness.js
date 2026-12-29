@@ -394,7 +394,7 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       return st;
     },
     // CLR-1 / CLR-2: Caller Lookup. Three replies the driver picks with
-    // window.__CL_CASE__: the owner's case (Neon unreachable, tab copies frozen
+    // window.__CL_CASE__ (+ 'hole', CLR-3): the owner's case (Neon unreachable, tab copies frozen
     // weeks back, two calls found in the raw call data), current records, and
     // nothing found while the records are behind. No reply carries a number.
     getCallerLookup: function (req) {
@@ -409,6 +409,15 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
         meta.recordsThrough = { inbound: '2026-08-19', outbound: '2026-08-19' };
         meta.recordsBehind = null;
         meta.raw = { available: true, dates: [], unreached: [], reason: '' };
+        meta.matches = 1;
+        return { meta: meta, rawCalls: [], outboundCalls: [], outboundHistory: [],
+          calls: [{ callDate: '2026-08-18', callStart: '07:10:00', callId: 'c1', disposition: 'answered', entryQueue: 'A_Q_CSR',
+            finalQueue: 'A_Q_CSR', firstAgent: 'Anna Agent', waitSeconds: 20, holdSeconds: 0, journey: null }] };
+      }
+      if (kind === 'hole') {   // CLR-3: the newest date is current, two workdays in the middle are absent
+        meta.recordsThrough = { inbound: '2026-08-19', outbound: '2026-08-19' };
+        meta.recordsBehind = null; meta.recordsMissing = ['2026-08-11', '2026-08-12'];
+        meta.raw = { available: true, dates: ['2026-08-12'], unreached: [], reason: '' };
         meta.matches = 1;
         return { meta: meta, rawCalls: [], outboundCalls: [], outboundHistory: [],
           calls: [{ callDate: '2026-08-18', callStart: '07:10:00', callId: 'c1', disposition: 'answered', entryQueue: 'A_Q_CSR',

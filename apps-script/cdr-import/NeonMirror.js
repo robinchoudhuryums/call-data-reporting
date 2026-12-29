@@ -152,12 +152,52 @@ function enqueueNeonMirror_(targetSS, dateObj) {
  * idempotent). Serialized via LockService so it never overlaps an import or
  * another mirror run.
  */
+// WKE-1 (owner 2026-12-29): the 15-minute drain emails nobody on a weekend or a
+// company holiday. Every failure it would email is also a Pipeline Health
+// failure row, which the dashboard's pipeline watch sends on the next working
+// day. Only the trigger is quiet: a drain a person started still emails.
+var NM_QUIET_DAY_ = false;   // per execution
+
+/** Is today a weekend, or an active row of the dashboard's Company Holidays tab? */
+function nmQuietDay_(ss, now) {
+  var iso = Utilities.formatDate(now || new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var dow = new Date(iso + 'T12:00:00Z').getUTCDay();
+  if (dow === 0 || dow === 6) return true;
+  try {
+    var sh = ss.getSheetByName('Company Holidays');
+    if (!sh || sh.getLastRow() < 2) return false;
+    var tz = ss.getSpreadsheetTimeZone();
+    // Dates | Label | Active, the #27 grammar: a date, `from..to`, or a comma list.
+    return sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().some(function (r) {
+      if (/^false$/i.test(String(r[2]).trim())) return false;
+      var spec = r[0] instanceof Date ? Utilities.formatDate(r[0], tz, 'yyyy-MM-dd') : String(r[0] == null ? '' : r[0]);
+      return spec.split(',').some(function (part) {
+        var d = part.match(/\d{4}-\d{2}-\d{2}/g);
+        if (!d) return false;
+        var a = d[0], b = d[1] || d[0];
+        return iso >= (a < b ? a : b) && iso <= (a < b ? b : a);
+      });
+    });
+  } catch (e) { return false; }   // unreadable: an ordinary day, so the email goes
+}
+
+/** A drain failure email, unless this is a trigger run on a quiet day. */
+function nmNotify_(context, msg) {
+  if (NM_QUIET_DAY_) {
+    Logger.log('runNeonMirror_: not emailed (weekend or company holiday) [' + context + ']: ' + msg);
+    return;
+  }
+  notifyNeonWriteFailure(context, msg);
+}
+
 function runNeonMirror_() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) { Logger.log('runNeonMirror_: lock busy, skipping this run.'); return; }
   try {
+    NM_QUIET_DAY_ = nmQuietDay_(SpreadsheetApp.openById(getTargetSsId_()));
     return nmDrainQueue_();
   } finally {
+    NM_QUIET_DAY_ = false;
     lock.releaseLock();
   }
 }
@@ -221,7 +261,7 @@ function nmDrainQueue_() {
         } else {
           hardFailed[iso] = emsg;
           Logger.log('runNeonMirror_: %s failed, leaving queued: %s', iso, e);
-          try { notifyNeonWriteFailure('runNeonMirror_ (' + iso + ')', hardFailed[iso]); }
+          try { nmNotify_('runNeonMirror_ (' + iso + ')', hardFailed[iso]); }
           catch (ne) { /* best-effort */ }
         }
       }
@@ -284,7 +324,7 @@ function nmDrainQueue_() {
     });
     if (gaveUp.length) {
       try {
-        notifyNeonWriteFailure('runNeonMirror_ GAVE UP: ' + gaveUp.join(', '),
+        nmNotify_('runNeonMirror_ GAVE UP: ' + gaveUp.join(', '),
           'Dropped from the deferred-mirror queue after ' + maxAttempts
           + ' failed attempts each (this is the LAST email for these dates).\n\n'
           + gaveUp.map(function (iso) { return iso + ': ' + (hardFailed[iso] || ''); }).join('\n')
@@ -400,7 +440,7 @@ function neonMirrorDate_(ss, iso) {
   // no further run will revisit the date.
   if (allOk && pruned.length) {
     try {
-      notifyNeonWriteFailure('runNeonMirror_ SOURCE PRUNED: ' + iso,
+      nmNotify_('runNeonMirror_ SOURCE PRUNED: ' + iso,
         'The deferred mirror completed ' + iso + ' for every sheet-derivable type, but the '
         + pruned.join(' + ') + ' mirror(s) had NO source left: Call_Legs_' + iso
         + ' was pruned (~14-day retention) before the date drained. Those rows cannot be '

@@ -3797,6 +3797,7 @@
   .agents .ap-day { flex: 0 0 128px; display: flex; flex-direction: column; align-items: flex-start;
     border: 1px solid var(--line); border-radius: var(--r); background: var(--paper-card);
     padding: 5px 8px; cursor: pointer; font: inherit; color: inherit; text-align: left; }
+  .agents .ap-day.gloss::after { content: none; }
   .agents .ap-day:hover { border-color: var(--accent); }
   .agents .ap-day.is-on { border-color: var(--accent); background: var(--accent-soft);
     box-shadow: inset 0 -2px 0 var(--accent); }
@@ -4795,6 +4796,7 @@
      shared .ds-note (warn edge) when the list may be short of the truth. */
   .cl-coverage.is-quiet { margin: 6px 0 12px; font-size: 12px; line-height: 1.5; color: var(--muted); }
   .cl-coverage .cl-last-contact { color: var(--ink); }
+  .cl-coverage-head { font-weight: 700; color: var(--warn); margin-bottom: 2px; }
   .cl-coverage.is-warn .cl-coverage-line { color: var(--ink); }
   .cl-raw-row .cl-chip { flex: none; }
   .cl-history-date { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--ink); font-weight: 600; }
@@ -9001,6 +9003,11 @@ tr.subq-group-head.ob-group-head:hover td { background: var(--accent-soft); }
 .ob-list-actions .ob-howto-tip, .ov-cbdept-controls .ob-howto-tip { margin-left: auto; }
 .ob-howto-tip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .ds-tooltip.ds-tooltip--wide { max-width: 380px; }
+/* DCH-1: a day card's tooltip -- one row per line of the card. */
+.ds-tooltip .ap-tip-row { display: grid; grid-template-columns: 30px 1fr; gap: 6px; margin-top: 5px; }
+.ds-tooltip .ap-tip-row b { font: 600 11px/1.6 var(--mono); color: var(--ink); }
+.ds-tooltip .ap-tip-row i { display: block; font-style: normal; font-size: 11px; line-height: 1.45; color: var(--muted); }
+.ds-tooltip.ds-tooltip--rich > p { margin: 6px 0 0; }
 .ds-tooltip .ds-tip-list { margin: 4px 0 0; padding-left: 16px; }
 .ds-tooltip .ds-tip-list li { margin: 3px 0; }
 .ds-tooltip.ds-tooltip--wide p { margin: 6px 0 0; color: var(--ink-muted, var(--muted)); }

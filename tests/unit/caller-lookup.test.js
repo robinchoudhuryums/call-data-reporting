@@ -501,7 +501,7 @@ function covConn(o) {
             log.push('coverage ' + isCov[1] + ' ' + binds.join('..'));
             if (o.covThrows) throw new Error('canceling statement due to statement timeout');
             const k = isCov[1] === 'inbound_calls' ? 'in' : 'out';
-            cols = { m: o[k + 'Through'] === undefined ? null : o[k + 'Through'], j: JSON.stringify(o[k + 'Dates'] || []) };
+            cols = { m: o[k + 'Through'] === undefined ? null : o[k + 'Through'], s: o[k + 'From'] || null, j: JSON.stringify(o[k + 'Dates'] || []) };
           } else if (/MIN\(call_date\)/.test(sql)) cols = { s: o.captureStart || null };
           else if (/FROM inbound_calls c/.test(sql)) cols = { j: JSON.stringify(o.inbound || []) };
           else if (/FROM outbound_calls o/.test(sql)) cols = { j: JSON.stringify(o.outbound || []) };
@@ -670,6 +670,67 @@ test('CLR-2: the raw column map and time reading are the capture\'s own (cdr-imp
   });
 });
 
+test('CLR-3: workdays absent from the MIDDLE of the records are named -- a current newest date does not mean complete', function () {
+  const set = function (list) { const o = {}; list.forEach(function (d) { o[d] = true; }); return o; };
+  const m = function (cov, avail, days) { return plainCl(dash.call('clCoverageMeta_', cov, '2026-12-28', '2026-12-28', avail || {}, days)); };
+  const days = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-28'];
+  const cov = { inboundThrough: '2026-12-28', outboundThrough: '2026-12-28', inboundFrom: '2026-12-01', outboundFrom: '2026-12-15',
+    inboundDates: set(['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-28']), outboundDates: set(['2026-12-15', '2026-12-17', '2026-12-28']) };
+  let r = m(cov, null, days);
+  assert.equal(r.recordsBehind, null, 'the tail test alone calls this current');
+  assert.deepEqual(r.recordsMissing, ['2026-12-16', '2026-12-17', '2026-12-18'],
+    'outbound only, inbound only, both; 12-14 is before outbound began, so it is not missing');
+  assert.deepEqual(r.recordsFrom, { inbound: '2026-12-01', outbound: '2026-12-15' });
+  assert.deepEqual(m(cov, { outbound: false }, days).recordsMissing, ['2026-12-17', '2026-12-18'], 'an unavailable table has its own note');
+  assert.deepEqual(m(cov, null, null).recordsMissing, [], 'the imported days could not be read: nothing is claimed');
+  assert.deepEqual(m(Object.assign({}, cov, { inboundDates: null, outboundDates: null }), null, days).recordsMissing, [], 'nor when the coverage is unknown');
+  // A day recordsBehind already names is not said twice.
+  r = m(Object.assign({}, cov, { outboundThrough: '2026-12-17' }), null, days);
+  assert.deepEqual([r.recordsBehind.from, r.recordsMissing], ['2026-12-18', ['2026-12-16', '2026-12-17']]);
+
+  // Which days were imported: the DQE SHEET's own dates, workdays only.
+  const { dqeRow, dqeSheet } = require('../harness/fixtures');
+  const realOpen = dash.ctx.openSpreadsheet_, realHol = dash.ctx.isCompanyHoliday_;
+  dash.ctx.openSpreadsheet_ = function () {
+    return makeFakeSpreadsheet({ sheets: { 'DQE Historical Data': dqeSheet(['2026-12-11', '2026-12-17', '2026-12-17', '2026-12-19', '2026-12-25', '2026-12-28', '2026-12-29']
+      .map(function (d) { return dqeRow({ date: d, agent: 'Anna', ext: '201', rung: 1, missed: 0, answered: 1 }); })) } });
+  };
+  dash.ctx.isCompanyHoliday_ = function (iso) { return iso === '2026-12-25'; };
+  try {
+    assert.deepEqual(plainCl(dash.call('clImportedWorkdays_', '2026-12-12', '2026-12-28')), ['2026-12-17', '2026-12-28'],
+      'inside the range, once each, no Saturday and no holiday');
+    dash.ctx.openSpreadsheet_ = function () { throw new Error('timed out'); };
+    assert.equal(dash.call('clImportedWorkdays_', '2026-12-12', '2026-12-28'), null);
+  } finally { dash.ctx.openSpreadsheet_ = realOpen; dash.ctx.isCompanyHoliday_ = realHol; }
+
+  // End to end, live and from the tab copies.
+  const realDays = dash.ctx.clImportedWorkdays_;
+  dash.ctx.clImportedWorkdays_ = function () { return ['2026-08-10', '2026-08-11', '2026-08-12']; };
+  try {
+    clWorld({ conn: covConn({ inThrough: '2026-08-12', outThrough: '2026-08-12', inFrom: '2026-03-18', outFrom: '2026-03-18',
+      inDates: ['2026-08-10', '2026-08-12'], outDates: ['2026-08-10', '2026-08-12'] }), dataThrough: '2026-08-12' });
+    let res = lookup('2026-08-01', '2026-08-31');
+    assert.deepEqual([res.meta.recordsBehind, res.meta.recordsMissing], [null, ['2026-08-11']]);
+    const hash = dash.call('callerLookupHashPhone_', '+1' + NUM, 'test-secret');
+    const row = function (w, d) { const x = new Array(w).fill(''); x[0] = d; x[1] = 'i' + d; x[w === 22 ? 3 : 2] = hash; return x; };
+    clWorld({ ibRows: [row(22, '2026-08-10'), row(22, '2026-08-12')], obRows: [row(12, '2026-08-10'), row(12, '2026-08-12')], dataThrough: '2026-08-12' });
+    res = lookup('2026-08-01', '2026-08-31');
+    assert.deepEqual([res.meta.fallbackSource, res.meta.recordsMissing], ['sheet', ['2026-08-11']]);
+  } finally { dash.ctx.clImportedWorkdays_ = realDays; }
+
+  const note = clientFn('clCoverageNote_');
+  const base = { from: '2026-12-01', recordsThrough: { inbound: '2026-12-28', outbound: '2026-12-28' }, recordsBehind: null };
+  let n = note(Object.assign({}, base, { recordsMissing: ['2026-12-17', '2026-12-18'], raw: { available: true, dates: ['2026-12-18'], unreached: [] } }), 0);
+  assert.equal(n.warn, true);
+  assert.match(n.lines[1], /^2 workdays in this range have no call records or only part of them \(2026-12-17, 2026-12-18\), so a call on those days can be missing from them\. 1 of them could not be checked in the raw call data either\. To restore them, run CDR Tools → Make a date whole/);
+  n = note(Object.assign({}, base, { recordsMissing: ['2026-12-17'], raw: { available: false, dates: [], unreached: [], reason: 'not-configured' } }), 0);
+  assert.match(n.lines[2], /no CDR_IMPORT_SS_ID property/, 'and why the raw data did not help');
+  n = note(Object.assign({}, base, { recordsMissing: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'], raw: { available: true, dates: [], unreached: [] } }), 0);
+  assert.match(n.lines[1], /1, 2, 3, 4, 5, 6, 7, 8, and 2 more\)/);
+  n = note(Object.assign({}, base, { from: '2026-01-01', recordsFrom: { inbound: '2026-03-18', outbound: '2026-04-01' }, recordsMissing: [] }), 0);
+  assert.deepEqual([n.warn, n.lines[1]], [false, 'Call records begin 2026-03-18 (inbound) and 2026-04-01 (outbound); earlier calls are not listed one by one.']);
+});
+
 test('CLR-2: only a date with NO per-call row is searched, and a tab that does not name the number is read three columns wide', function () {
   const P = '+1' + NUM;
   const tabs = {
@@ -685,8 +746,8 @@ test('CLR-2: only a date with NO per-call row is searched, and a tab that does n
     inDates: ['2026-08-20', '2026-08-22'], outDates: ['2026-08-20'] });
   const w = clWorld({ conn: conn, dataThrough: '2026-08-23', tabs: tabs });
   const res = lookup('2026-08-15', '2026-08-31');
-  assert.deepEqual(conn.log, ['coverage inbound_calls 2026-08-20..2026-08-23', 'coverage outbound_calls 2026-08-20..2026-08-23'],
-    'one read per table, bounded to the held dates in the range');
+  assert.deepEqual(conn.log, ['coverage inbound_calls 2026-08-15..2026-08-31', 'coverage outbound_calls 2026-08-15..2026-08-31'],
+    'one read per table, over the range asked for (CLR-3)');
   assert.deepEqual(res.meta.raw, { available: true, dates: ['2026-08-21', '2026-08-22', '2026-08-23'], unreached: [], reason: '' });
   assert.deepEqual(res.rawCalls.map(function (c) { return [c.callDate, c.dir, c.people.join('+')]; }), [['2026-08-22', 'out', 'Bob Agent']],
     '08-22 has inbound records, so only its OUTBOUND call is read from the tab -- the 9:00 inbound call is already a record');

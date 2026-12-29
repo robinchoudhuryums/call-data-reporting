@@ -1116,6 +1116,63 @@ function lastBusinessDayOnOrBeforeIso_(iso) {
   return Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
 }
 
+// ── WKE-1 (owner 2026-12-29): no scheduled email on a day nobody works ─────
+// A SCHEDULED run that would send on a weekend or a company holiday waits for
+// the next working day instead. Daily engines simply skip (the next working
+// day's run covers it); a weekly / monthly one HOLDS, through a one-shot
+// trigger, because it has no other run that week or month. An email a person
+// sets off (an escalation, a sign-in, a page error, their own import or
+// repair) is not scheduled and still goes at once.
+
+/** True on a Saturday, a Sunday or a company holiday, in the script's time zone. */
+function isNonWorkingDay_(now) {
+  const iso = Utilities.formatDate(now || new Date(), TZ, 'yyyy-MM-dd');
+  const dow = new Date(iso + 'T12:00:00Z').getUTCDay();
+  if (dow === 0 || dow === 6) return true;
+  try { return isCompanyHoliday_(iso); } catch (e) { return false; }
+}
+
+/** The next working day after `now` (ISO), bounded at 14 steps like the walk-back. */
+function nextWorkingDayIso_(now) {
+  let iso = Utilities.formatDate(now || new Date(), TZ, 'yyyy-MM-dd');
+  for (let i = 0; i < 14; i++) {
+    const d = new Date(iso + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 1);
+    iso = d.toISOString().slice(0, 10);
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6 && !isCompanyHoliday_(iso)) return iso;
+  }
+  return iso;
+}
+
+/** Removes a held one-shot (by its own handler name, never the recurring trigger's). */
+function clearHeldRun_(handler) {
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (t) {
+      if (t.getHandlerFunction() === handler) ScriptApp.deleteTrigger(t);
+    });
+  } catch (e) { /* scope not consented / none pending */ }
+}
+
+/**
+ * Books `handler` once for the next working day at `hour`. Returns that day's
+ * ISO date, or '' when it could not be booked -- the caller then runs now,
+ * since an email on a day off beats one that never goes. One booking per
+ * handler: a second replaces the first.
+ */
+function holdRunUntilWorkingDay_(handler, hour, now) {
+  try {
+    const iso = nextWorkingDayIso_(now);
+    const p = iso.split('-').map(Number);
+    clearHeldRun_(handler);
+    ScriptApp.newTrigger(handler).timeBased().at(new Date(p[0], p[1] - 1, p[2], hour, 0, 0)).create();
+    return iso;
+  } catch (e) {
+    Logger.log('holdRunUntilWorkingDay_(%s): could not book the held run (%s) -- running now.', handler, (e && e.message) || e);
+    return '';
+  }
+}
+
 /**
  * Parses a skip/holiday spec into an array of {from, to} ISO ranges.
  * Accepts single dates (`2026-12-25`), inclusive `..` ranges, comma

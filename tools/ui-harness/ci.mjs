@@ -84,7 +84,7 @@ const STAGES = [
   // report for a human and exited 0; this asserts. It reads modal ids off the
   // ROUTER TABLE in script-4-nav.html, which is how it caught that phase3 had
   // been checking a `#system-health-modal` that never existed.
-  ['node', ['drive-admin.js'], 'admin modals + escalations worklist', 284],
+  ['node', ['drive-admin.js'], 'admin modals + escalations worklist', 285],
   ['node', ['drive-f13.js'], 'keyboard access (S39)', 30],
   // Sub-queue scope switcher + the combined-view CSV. Also the FIRST automated
   // coverage of any CSV writer in this repo (S43): the exporter Blob-and-clicks,
@@ -96,7 +96,7 @@ const STAGES = [
   // shape that renders in review and breaks on a real click. Asserts open /
   // day + tab switch / survive a re-sort / IR button / Escape + Collapse focus
   // return / one panel at a time / CSV untouched / no overflow at 360 px.
-  ['node', ['drive-agentpanel.js'], 'inline agent panel (My Department row click)', 51],
+  ['node', ['drive-agentpanel.js'], 'inline agent panel (My Department row click)', 54],
   // Step 4 (owner 2026-10-16): the team cards' linked day bars -- one shared
   // selection across four cards, workday / monthly bucketing, keyboard and
   // touch, admin-only, and no sideways scroll at 360 px.

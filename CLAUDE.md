@@ -1969,7 +1969,7 @@ items for anything it flags or doesn't cover.)
 9. Did the latest push add an OAuth SCOPE? (Run any function once in the editor to consent)
 10. Does a new `OVERVIEW_PARENT_OF` key match the roster column header byte-for-byte?
 11. Pipeline Health sheet -- a long quiet stretch on `autoImport` or any DQE-freshness step
-12. Manager digest not delivered -- the eight things to check (incl. the R31 daily freshness gate: `DEFERRED` before noon is waiting on the import, not lost)
+12. Scheduled emails wait out weekends / holidays (WKE-1); digest not delivered -- eight things to check (incl. the R31 daily freshness gate: `DEFERRED` before noon is waiting on the import, not lost)
 13. `ADMIN_EMAILS` Script Property (a new admin who sees no admin features)
 14. A dept shows "No queues mapped" / no QCD chips -- map its queues in Dept Config; the same list narrows per-agent numbers under `QUEUE_SPLIT_SCOPE=dept` (#42)
 15. `TARGET_SS_ID` in CDR Import must point at the CDR Report spreadsheet
@@ -2012,7 +2012,7 @@ items for anything it flags or doesn't cover.)
 52. Sheet coverage check -- business days with ZERO rows in a dashboard-read sheet, the interior gap every other signal misses; needs no Neon, so it works mid-outage
 53. Script Properties past the settings page's 50-row cap -- set or clear one from a TEMPORARY editor-run function; the Health inventory is the complete read view
 54. Caller Lookup's one-time Neon index (`idx_inbound_calls_caller_hash`), and how to read a result: how far the records reach, and the raw-tab read for days they lack (CLR-1/2)
-55. The `DO NOT EDIT!` insurance block (cols X-AG) is read by ONE fixed-column reader -- moving it means two constants, a push and a re-sync
+55. The `DO NOT EDIT!` insurance block is found from the header row -- INSERT department columns before the blank column
 56. Reprocessing historical dates -- Make a date whole for a date MISSING something (G1), Manual Export per date over the bulk path, the bulk run's own Neon copy (BM-1; `BULK_HOLD_NEON`), the zero-talk scan, the duplicate-merge repair; #106 runs the chain
 57. Neon storage cap -- the `CDR_PHONES_MIRROR` write gate, the weekly `NEON_RETENTION_ENABLED` prune, `NEON_STORAGE_CAP_MB`, and the one-time reclaim runbook
 58. `EMAIL_BCC` / `ACCESS_WELCOME_EMAIL` / `ALL_DEPT_NOTIFY_OPT_IN` -- the admin-copy rule on every dashboard email, the welcome email a brand-new Access Control grant sends, and which ALL managers get dept-manager email
@@ -2050,7 +2050,7 @@ items for anything it flags or doesn't cover.)
 90. The per-call direct list (AC-6): Neon `direct_calls` behind the agent panel's Direct tab (managers too, #98); run `rebuildDirectCallHeldDates()` (cdr-import) after a push that changes direct credit (#83)
 91. `diagnoseDirectDialIn` (DID-0, cdr-import, read-only): did an outside caller dial the agent's OWN number, or a main line routed through a phone menu (or a colleague)? Per number and per agent
 92. Outside direct calls split by how they arrived (DID-1..3): cdr-import stores `via` + `dial_in` on `direct_calls`; run `rebuildDirectCallHeldDates()`; keep `DIAL_IN_LABELS` listing every main line
-93. The `Other` roster column (P5): a home for people in no call-handling team (`CUSTODIAL_DEPTS`); header exactly `Other`, one blank column kept before the insurance block; off the Overview, coaching and cache warming
+93. The `Other` roster column (P5): a home for people in no call-handling team (`CUSTODIAL_DEPTS`); header exactly `Other`; off the Overview, coaching and cache warming + how to give a team its own column
 94. Partial days -- the `Partial Days` sheet (Admin ▾ → Partial days): a marked day counts as its share in the DIVISOR of per-day figures only (`creditedDays_`); counts and rates never change; the editor suggests likely days (P9); team-tools' matching change is PLANNED, not built
 95. The callback worklist (P11) -- Admin ▾ → Callback worklist: the ONE page a caller's number can be shown, one call per click, logged first; set `CDR_IMPORT_SS_ID`, run `setup()` then `probeCallbackNumberLookup()`; managers need `CALLBACK_NUMBERS_MANAGERS` + the #63 release
 96. The build ledger (ST3) -- the `Build Ledger` tab cdr-import writes per rebuilt date + output; Health `rule-register` names dates on an older import rule (re-import, #56); a new non-retroactive rule bumps `BUILD_LEDGER_RULES_VERSION_` + `IMPORT_RULE_CHANGES_`

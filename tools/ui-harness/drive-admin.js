@@ -236,6 +236,11 @@ const MODALS = [
       record('CLR-1: current records carry one quiet line and no warning',
         c.results && !c.covWarn && c.covRole === 'note' && /Last contact on record: /.test(c.cov) && !/not complete/.test(c.cov)
           && /Call records on file through 2026-08-19\.$/.test(c.cov) && c.rawRows.length === 0, c.cov);
+      const g = await run('hole');
+      record('CLR-3: workdays absent from the middle of the records are flagged although the newest date is current',
+        g.results && g.covWarn && g.covRole === 'alert' && /^This list may be incomplete/.test(g.cov) && /may be incomplete/.test(g.title)
+          && /2 workdays in this range have no call records or only part of them \(2026-08-11, 2026-08-12\)/.test(g.cov)
+          && /1 of them could not be checked in the raw call data either/.test(g.cov) && !/may be incomplete/.test(c.title + c.cov), g.cov);
       const e = await run('empty');
       record('CLR-1: "no calls found" says what could not be searched',
         e.empty && !e.results && e.emptyTitle === 'No calls found in what could be searched'

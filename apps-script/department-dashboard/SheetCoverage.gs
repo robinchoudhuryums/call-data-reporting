@@ -253,6 +253,10 @@ function runSheetCoverageWeekly_() {
   try {
     var props = PropertiesService.getScriptProperties();
     if (String(props.getProperty('SHEET_COVERAGE_ENABLED') || '') !== 'true') return;
+    if (isNonWorkingDay_()) {   // WKE-1: a holiday Monday -> the next working day
+      var heldTo = holdRunUntilWorkingDay_('runSheetCoverageHeld_', SHEET_COVERAGE_TRIGGER_HOUR_);
+      if (heldTo) { sheetCoverageRecord_('HELD: a weekend or company holiday -- runs on ' + heldTo); return; }
+    }
     // The check itself is assertAdmin_-gated for its editor/RPC entry point;
     // a time trigger runs as the script owner (an admin), so this is the same
     // identity the manual run uses -- no gate bypass.
@@ -263,6 +267,12 @@ function runSheetCoverageWeekly_() {
     try { sheetCoverageRecord_('FAILED ' + ((e && e.message) || e)); } catch (e2) {}
     Logger.log('runSheetCoverageWeekly_ failed: ' + ((e && e.message) || e));
   }
+}
+
+/** WKE-1: the held run's own one-shot. */
+function runSheetCoverageHeld_() {
+  clearHeldRun_('runSheetCoverageHeld_');
+  runSheetCoverageWeekly_();
 }
 
 /** Admin-only: install the weekly trigger + set the enabled flag. */
@@ -295,6 +305,7 @@ function installSheetCoverageTrigger_() {
 }
 
 function uninstallSheetCoverageTrigger_() {
+  clearHeldRun_('runSheetCoverageHeld_');
   var triggers = ScriptApp.getProjectTriggers();
   var removed = 0;
   for (var i = 0; i < triggers.length; i++) {

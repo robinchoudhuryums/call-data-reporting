@@ -438,6 +438,10 @@ tests/
                               (BRS-8: the Call_Legs horizon is read from the
                               CDR Import workbook; unset / unopened are
                               said, never an empty list),
+                              no-weekend-email (WKE-1: scheduled emails are
+                              skipped or HELD to the next working day on a
+                              weekend / company holiday; the sweep over every
+                              engine that emails; cdr-import's quiet drain),
                               digest-freshness-gate (EGC-3: a missing day with later days on file defers, then sends naming the hole; R31/R32: every cadence
                               sends only once its window's last day exists
                               on the DQE source -- DEFERRED + one-shot retry

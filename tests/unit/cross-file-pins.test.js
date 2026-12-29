@@ -263,6 +263,10 @@ const DQE_SHEET_ONLY_ALLOWED = {
   // Admin-gated live-wiring probe: opens the sheet BY LITERAL to report
   // whether it exists/has rows -- a reachability check, not a data read;
   // its DQE data probes go through the DAL separately.
+  // CLR-3: the lookup compares Neon's per-call dates with the days the IMPORT
+  // wrote; read from Neon, a Neon that stopped receiving days would be compared
+  // with itself. A trimmed sheet only narrows what it can claim.
+  'CallerLookup.gs': 'date column only: which days the import wrote, to compare Neon against',
   'SmokeCheck.gs': 'live-wiring probe of the sheet itself; the data reads are DAL-routed',
   // F30 (cycle 261): the Health page sizes the DQE sheet's GRID (getMaxRows x
   // getMaxColumns) to forecast the repair-backup workbook -- metadata only,

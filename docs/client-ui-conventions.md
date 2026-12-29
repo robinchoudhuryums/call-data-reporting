@@ -3019,6 +3019,9 @@ stay pinned by INV-39, INV-53 and INV-06.
   n miss" (calls to the agent's own line in work hours, adding up to their
   row in the Direct view), then the outbound count. A day that only rang while
   busy reads "D: n busy"; a day the import missed, or paused, "D: –", never 0.
+  **DCH-1:** the card is `.gloss` with `data-gloss-rich` (`apDayTipHtml_`): one
+  row per line of the card, that day's numbers plus what they count; the plain
+  `title` stays for touch and print. A new figure on the card gets a row there.
   The hover text splits D into colleagues and outside callers. From a Direct
   row the day opens on its Direct calls tab. The inner `.ap` is
   sticky-left, sized to `.agents-table-wrap` by JS and `contain: inline-size`,

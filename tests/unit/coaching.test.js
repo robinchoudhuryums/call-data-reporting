@@ -14,6 +14,8 @@ const { loadGas } = require('../harness/loadGas');
 // dept-summary suite).
 
 const h = loadGas({ files: ['Config.gs', 'Util.gs', 'Coaching.gs'] });
+// The engines read the calendar (WKE-1, no-weekend-email.test.js); here every day is a working day.
+h.ctx.isNonWorkingDay_ = function () { return false; };
 
 function row(agent, answered, missed, opts) {
   opts = opts || {};
