@@ -350,6 +350,9 @@ function withOverviewOutboundConn(fn) {
 // ------------------------------------------------------------------ calls --
 install('admin@ums.com');
 dump('latestDates', h.call('getLatestDataDates'));
+// G5: the work-window pill's payload, as renderDashboard_ injects it. The fixture has no
+// Dept Config row, so CSR reads both starts, Spanish the early one, the rest standard.
+dump('work-window', h.call('workWindowPayload_', h.call('resolveUser_', 'admin@ums.com')));
 dump('ov-admin', withOverviewOutboundConn(function () { return h.call('getCompanyOverview', {}); }));
 // F47: the Overview chart's YTD range (fetched on demand, viewer-shaped).
 dump('ovytd-admin', h.call('getOverviewChartTrend', {}));

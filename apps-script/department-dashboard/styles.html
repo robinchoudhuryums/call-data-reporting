@@ -414,6 +414,8 @@
     border: 1px solid var(--line);
     border-radius: 999px;
     width: max-content;
+    max-width: 100%;   /* G5: a department on both starts has a longer line -- wrap, never widen the page */
+    box-sizing: border-box;
   }
   .work-window-pill strong { color: var(--ink); font-weight: 500; }
   .work-window-pill .work-window-sep { color: var(--line-2, var(--line)); margin: 0 6px; }

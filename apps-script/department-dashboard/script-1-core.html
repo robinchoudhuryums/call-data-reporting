@@ -1896,23 +1896,38 @@
   }
 
   // Work-window pill (E2, Phase E). Reads window.__WORK_WINDOW__
-  // (injected server-side from DASHBOARD_WORK_WINDOW in Config.gs)
-  // and populates the static pill markup. One-shot at init -- the
-  // constants don't change during a session.
+  // (injected server-side by workWindowPayload_) and populates the
+  // static pill markup: at boot, and again whenever refresh() loads a
+  // department -- the CSR queues start half an hour earlier (G5, R49),
+  // so the window belongs to the SELECTED department.
   function initWorkWindowPill_() {
     const pill = $('work-window-pill');
     if (!pill) return;
     const ww = window.__WORK_WINDOW__;
     if (!ww || (!ww.pst && !ww.cst)) return;
+    const dept = getRequestedDept();
+    const byDept = ww.byDept || {};
+    const own = (dept && Object.prototype.hasOwnProperty.call(byDept, dept)) ? byDept[dept] : null;
+    const early = !!(own && own.kind === 'early' && ww.earlyCst);
+    const both = !!(own && own.kind === 'both' && ww.earlyCst);
+    const pst = early ? ww.earlyPst : ww.pst;
+    const cst = early ? ww.earlyCst : ww.cst;
     const parts = [];
-    if (ww.pst) parts.push('<strong>' + escapeHtml(ww.pst) + '</strong>');
-    if (ww.cst) parts.push('<strong>' + escapeHtml(ww.cst) + '</strong>');
+    if (pst) parts.push('<strong>' + escapeHtml(pst) + '</strong>');
+    if (cst) parts.push('<strong>' + escapeHtml(cst) + '</strong>');
+    // '8:00 AM – 5:00 PM CST' -> '8:00 AM CST'
+    const earlyStart = both ? String(ww.earlyCst).split(/\s+[–-]\s+/)[0] + ' CST' : '';
+    if (both) parts.push('some queues from <strong>' + escapeHtml(earlyStart) + '</strong>');
     pill.innerHTML = 'Work window ' + parts.join('<span class="work-window-sep">&middot;</span>');
+    pill.setAttribute('data-window', early ? 'early' : (both ? 'both' : 'standard'));
     pill.setAttribute('title',
       'Rung / Missed / Answered / TTT / ATT columns are scoped to this work window. '
+      + (both ? 'Calls on ' + (own.earlyQueues || []).join(', ') + ' count from ' + earlyStart + '. ' : '')
       + 'Calls before or after this window appear in the Missed Calls raw timestamps '
       + 'but are not counted in the headline totals.');
-    pill.style.display = '';
+    // 'block', not '': the class itself is display:none, so clearing the inline
+    // style left the pill hidden from the day it shipped (WWP-1).
+    pill.style.display = 'block';
   }
 
   function toIsoDate(d) {

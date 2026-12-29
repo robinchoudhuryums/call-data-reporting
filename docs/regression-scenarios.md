@@ -29,7 +29,8 @@ S2 | Admin switches departments | Subsystem: Department Dashboard
     - Admin opens deployed URL.
     - Confirm dept dropdown lists all departments.
     - Switch from default to a different dept.
-  Expected: agent table re-fetches and re-renders within 3s; info-line shows "fresh read".
+    - G5: read the work-window line above the date boxes on CSR, then on Sales, then on CSR again.
+  Expected: agent table re-fetches and re-renders within 3s; info-line shows "fresh read". The work-window line reads 8:00 AM – 5:00 PM CST on CSR and Spanish and 8:30 AM – 5:00 PM CST on the others. If CSR reads 8:30 with "some queues from 8:00 AM", its raw queue name is missing from Dept Config's "Inbound queue aliases" (Operator State #14).
 
 S3 | Unmapped user gets access-denied | Subsystem: Department Dashboard
   Steps:
@@ -917,4 +918,5 @@ S81 | RingCentral exports are described and kept without entering the dashboard 
     - Keep this export (raw)…: the dialog lists each finished day with its call count and first / last time, and says today is left out if the export holds today. Cancel: no tab appears. Run again, OK: one `RC_Calls_<date>` tab per day, times and durations shown exactly as in the export.
     - Run it a third time: each day reads "already exists with data" and is unchanged.
     - Check API access (read-only)… for the same day (needs Operator State #108's set-up): the VERDICT line, and a call count close to the export's for that day.
+    - Find test calls by date (read-only)…, blank for 30 days: each staged call reads FOUND with dates or MISSING, and no phone number or caller's name appears.
   Expected: no new row on the Pipeline Health sheet, no `Call_Legs_` tab created, and the dashboard's "Data through" date does not move.

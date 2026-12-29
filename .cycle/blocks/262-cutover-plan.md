@@ -50,6 +50,70 @@ as legs AND hang-ups before any phone rings; otherwise the export, or the export
 plus the API for the part it lacks. The export stays the fallback either way, so
 the cutover never waits on an app approval.
 
+## First API report (owner's account, day 2026-12-23; read 2026-12-28)
+
+Sign-in, call log and Analytics totals (24 queues) work. ReadAccounts is still
+missing, so every extension printed as "unlisted" and the "0 queue calls" line
+means nothing yet. 192 calls, 41 shapes (30 printed).
+- MEASURED: start times are UTC (`Z`); `telephonySessionId` and `durationMs` on
+  every call; no `transferee` / `transferTarget` that day (no transfer example).
+- MEASURED: 71 of 192 are voice-log calls ending "Fax Receipt Error" (shapes #1,
+  #3). They need a rule before any total is built.
+- MEASURED: phone rings appear as their own `PstnToSip` legs with times and an
+  outcome (No Answer 20s, Stopped 3s, Call connected). "IP Phone Offline" legs
+  last 0s: a device that is not connected, so NOT a missed ring.
+- MEASURED: hang-ups are kept, incl. calls with only the main leg (#10, 5s) and
+  calls Missed with no phone leg (#23, #24, #28).
+- LIKELY, needs the extension list: 0s Accepted legs = phone menu; back-to-back
+  legs = queue to queue; the never-rung calls in the line above = queue abandons.
+- MEASURED: a call from an internal extension to a full number that comes back
+  in (`SipToPstnMetered` leg inside an Inbound record: #5, #8, #11, #12, #15-#20,
+  #30) is one record holding both sides; it must not count twice.
+- OPEN: `FindMe` legs connected to a full number (#6, #13: 9 calls). Whose number?
+
+## Second API report (day 2026-12-22; all three permissions now read)
+
+The account ALSO carries a sister company's calls: the owner says 2026-12-23 is
+sister-company data and 2026-12-22 is ours. So the first report's findings hold
+for how RingCentral records a call, not for our volumes.
+- NEW RULE for R2: drop sister-company calls BEFORE conversion, by queue / user /
+  Site (`UDC_*` = Universal Dialysis Center; OrphanFix's sister queue list), and
+  COUNT what was dropped. The owner has to name its queues, users and numbers. A
+  call matching neither side is kept and named, never dropped silently.
+- MEASURED: 12 enabled users, 11 not on the roster; 272 roster names with no
+  user. The agents are not set up as ENABLED users. GAP in the check: extensions
+  that are NotActivated / Disabled / Unassigned are skipped without a count.
+  Print a count per status (first item of R2).
+- MEASURED: 88 of 138 are "Fax Receipt Error" (82 with only the main leg, ~47s).
+- MEASURED: 11 of 11 inbound calls a person answered were answered on a `FindMe`
+  leg to an outside number; the RingCentral phones were offline. Credit goes to
+  the leg's `extension` user, not to the outside number.
+- MEASURED: "Accepted" does NOT mean answered. A menu or queue leg is Accepted
+  with nobody on it (#4, #10: 8 calls ended in the menu). Answered = a USER phone
+  leg (`PstnToSip` or `FindMe`) with "Call connected".
+- MEASURED: one ring = one leg PER DEVICE, so count rings per user, not per leg;
+  the phone starts ringing 7-8s after the queue leg starts. "Stopped" can be the
+  caller hanging up (ring ends with the call) or the queue moving on (#14).
+- CORRECTION to the first report's OPEN / LIKELY lines: menu = `MENU` legs.
+  Queue legs CAN be followed by a menu and a second queue in one call.
+- The report's "NO user on any leg" line is not a count of queue hang-ups: all 14
+  were fax errors or calls that ended in a menu. Count Missed ones only (R2).
+- STILL NEEDED from staged calls: an agent answering on a RingCentral phone, a
+  hang-up in the queue before any ring, a blind and a warm transfer, hold.
+- Analytics' 24 queues include the sister company's; R4 must compare ours only.
+
+## Owner's answers (2026-12-28)
+
+- 8x8 still carries all real calls. RingCentral profiles exist for employees and
+  are not in use yet; the few answered calls are the people doing the migration.
+  So volumes, fax share and forwarding seen so far say nothing about go-live.
+- `UDC*` = sister company. The IVR Intro queues, IVR Introduction and Hawaii IVR
+  Introduction are OURS (not recognized by the project yet: they are menus built
+  as queues, so R2 treats them as a routing step, not a department queue).
+- The API check now counts users by status, checks NotActivated names, leaves out
+  `UDC*` calls and sums up fax calls; `findRingCentralTestCalls` says which staged
+  calls already exist and when. (Closes the per-status GAP noted above.)
+
 ## Blocked on the owner (R2 cannot start without the first two)
 
 - The staged calls (migration plan section 6; calls 1, 2, 3, 4 and 9 matter
@@ -110,7 +174,8 @@ the cutover never waits on an app approval.
   so one date can hold both systems | S
 - G1j | Build-rules version + its Health entry, so converted dates are
   tellable from 8x8 ones; retention keeps an export until its date is whole | S
-- G1k | Settings checklist as Operator State items: queue names, Dept Config,
+- G1k | Settings checklist as Operator State items: queue names (each one mapped in
+  Dept Config BEFORE the first import under it: FO-262-62), Dept Config,
   roster extensions, `csr_team`, `DIAL_IN_LABELS`, excluded pseudo-agents, the two
   dial-in numbers written into the QCD rules | S
 - Deploy: cdr-import + cdr-report together, then the dashboard.

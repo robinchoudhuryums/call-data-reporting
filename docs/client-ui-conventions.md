@@ -3130,7 +3130,14 @@ stay pinned by INV-39, INV-53 and INV-06.
   (`#work-window-pill`) reads `window.__WORK_WINDOW__`, injected by
   `renderDashboard_` from `Config.gs::DASHBOARD_WORK_WINDOW` -- the dashboard's
   read-only mirror of cdr-import's pipeline constants, so **changing those
-  constants requires syncing this one** (INV-06). (**E3**) the `.diagnostics`
+  constants requires syncing this one** (INV-06). Since G5 the pill belongs to
+  the SELECTED department: the payload (`workWindowPayload_`, InboundReport.gs)
+  also carries the CSR family's earlier window (R49) and, in `byDept`, which
+  departments are on it (`early`) or on both (`both`, with the early queue
+  names for the tooltip); `refresh()` repaints it on every department load. A
+  department absent from `byDept` is standard, so a failed config read shows
+  the standard window, never nothing. Its class is `display:none`, so the
+  client must SET a display (`block`), not clear it (WWP-1). (**E3**) the `.diagnostics`
   block's severity chip: `.diag-severity-warn` for 1-5 issues,
   `.diag-severity-bad` for >5, off the same
   `rosterWithNoData.length + queueOnlyMatched.length` total the collapsible

@@ -102,7 +102,8 @@ function onOpen() {
   const ringCentralSubMenu = ui.createMenu('📞 RingCentral')
     .addItem('Describe this export (read-only)', 'diagnoseRingCentralExport')
     .addItem('Keep this export (raw)…',          'keepRingCentralExport')
-    .addItem('Check API access (read-only)…',    'probeRingCentralApi');
+    .addItem('Check API access (read-only)…',    'probeRingCentralApi')
+    .addItem('Find test calls by date (read-only)…', 'findRingCentralTestCalls');
 
   ui.createMenu("CDR Tools")
     .addItem("Manual Export", "runManualExport")

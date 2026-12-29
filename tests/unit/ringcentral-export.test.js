@@ -215,7 +215,7 @@ test('G1m: the call report answers the queue hang-up question and prints no call
   const r = h.call('rcApiCallReport_', CALLS, byId);
   assert.equal(r.queueCalls, 2);
   assert.equal(r.queueNoUser, 1);
-  assert.match(r.text, /NO user on any leg.*: 1 -- Abandoned 1/);
+  assert.match(r.text, /missed with NO user on any leg.*: 1 -- Abandoned 1/);
   assert.match(r.text, /leg Accept Inbound Phone Call from \[full number\] to \[USER\] -> Accepted QueueForwarding/);
   assert.match(r.text, /example: call 90s \| leg \+0s 90s \| leg \+10s 80s/);
   assert.doesNotMatch(r.text, /Pat Caller|5550101|s-a786/);
@@ -291,5 +291,99 @@ test('G1m: missing credentials, a refused sign-in, a throttle and a dropped conn
   withApi(Object.assign({}, OK, { '/call-log?': [200, { records: CALLS, paging: { totalPages: 9, totalElements: 18 } }] }), function (seen, said) {
     h.call('probeRingCentralApi', '2026-12-28');
     assert.match(said[0], /ONLY PART OF THE DAY was read \(of 18 calls\)/);
+  });
+});
+
+// ---- Sister company, fax calls, users not switched on, and the test-call finder ----
+
+const XT = [
+  { id: 1, type: 'Department', status: 'Enabled', name: 'A_Q_CSR' }, { id: 3, type: 'User', status: 'Enabled', name: 'Ann Agent' },
+  { id: 4, type: 'User', status: 'NotActivated', name: 'Bea Bell' }, { id: 7, type: 'IvrMenu', status: 'Enabled', name: 'Main Menu' },
+  { id: 8, type: 'Department', status: 'Enabled', name: 'UDC_A_Q_Main' }, { id: 9, type: 'User', status: 'NotActivated', name: 'Typo Persn' },
+];
+const XBY = {}; XT.forEach((x) => { XBY[x.id] = x; });
+const T0 = '2026-12-22T16:05:00.000Z';   // 10:05 Central
+const US = { phoneNumber: '+18885550100' };
+const lg = (legType, ext, result, o) => Object.assign({ startTime: T0, duration: 5, direction: 'Outbound', action: 'VoIP Call', legType: legType, result: result, extension: { id: ext }, from: { extensionId: String(ext) } }, o);
+const inb = (result, legs, o) => Object.assign({ startTime: T0, duration: 30, direction: 'Inbound', action: 'Phone Call', result: result, from: OUTSIDE, to: US,
+  legs: [{ startTime: T0, duration: 30, direction: 'Inbound', action: 'Phone Call', legType: 'Accept', result: result, master: true, from: OUTSIDE, to: US }].concat(legs || []) }, o);
+const q = (ext, result) => ({ startTime: T0, duration: 9, direction: 'Inbound', action: 'Phone Call', legType: 'Accept', result: result, extension: { id: ext }, from: OUTSIDE, to: { extensionId: String(ext) } });
+const facts = (c) => plain(h.call('rcApiCallFacts_', c, XBY));
+const found = (calls) => { const r = h.call('rcApiScenarioReport_', calls, XBY, () => '2026-12-22 10:05'); return { r: r, on: r.text.split('\n').filter((x) => /^FOUND/.test(x)).map((x) => x.slice(9).split(':')[0]) }; };
+
+test('G1m: users not switched on yet are counted and their names checked; a disabled one is only counted', function () {
+  const r = plain(h.call('rcApiNameReport_', XT.concat([{ id: 10, type: 'User', status: 'Disabled', name: 'Gone Person' }]), LOOK));
+  assert.deepEqual(r.userStatus, { Enabled: 1, NotActivated: 2, Disabled: 1 });
+  assert.deepEqual(r.unknownUsers, ['Typo Persn']);
+  assert.deepEqual(r.missingRoster, ['Old Timer'], 'a user waiting to be switched on is not "missing"');
+  assert.match(r.text, /Users by status: Disabled 1, Enabled 1, NotActivated 2/);
+});
+
+test('G1m: a sister-company call is left out by RingCentral\'s own name, never by the caller\'s', function () {
+  const sister = inb('Missed', [q(8, 'Missed')]);
+  const named = inb('Missed', [q(1, 'Missed')], { from: { phoneNumber: '+17705550101', name: 'UDC Clinic' } });
+  assert.equal(facts(sister).sister, true); assert.equal(facts(named).sister, false);
+  const r = h.call('rcApiCallReport_', [sister, named], XBY);
+  assert.equal(r.calls, 1);
+  assert.match(r.text, /Sister-company calls left out.*: 1\./);
+  assert.doesNotMatch(r.text, /UDC Clinic|5550/);
+});
+
+test('G1m: fax calls are counted by caller without a number, and are not queue hang-ups; nor is a call that ended in the menu', function () {
+  const f = (n) => inb('Fax Receipt Error', [q(1, 'Accepted')], { from: { phoneNumber: n } });
+  const r = h.call('rcApiCallReport_', [f('+17705550101'), f('+17705550101'), f('+17705550102'), inb('Accepted', [q(1, 'Missed'), q(7, 'Accepted')]), inb('Missed', [q(1, 'Missed')])], XBY);
+  assert.match(r.text, /Fax calls: 3, from 2 different caller\(s\) \(the busiest made 2\), to 1 different number\(s\) \(the busiest got 3\)/);
+  assert.equal(r.queueNoUser, 1);
+  assert.doesNotMatch(r.text, /5550/);
+});
+
+test('G1m: each staged call is found, and only by the call that shows it', function () {
+  const off = lg('PstnToSip', 3, 'IP Phone Offline');
+  const cases = [
+    [inb('Accepted', [q(1, 'Accepted'), lg('PstnToSip', 4, 'No Answer'), lg('PstnToSip', 3, 'Call connected')]), ['One person\'s phone rang, another person answered', 'Answered on a RingCentral phone or app (not forwarded)']],
+    [inb('Accepted', [q(1, 'Accepted'), off, lg('FindMe', 3, 'Call connected')]), ['Answered on a forwarded outside number']],
+    [inb('Missed', [q(1, 'Missed'), lg('PstnToSip', 3, 'Stopped'), off]), ['Hung up in a queue while a phone rang']],
+    [inb('Missed', [q(1, 'Missed')]), ['Hung up in a queue before any phone rang']],
+    [inb('Missed', [q(1, 'Missed'), off]), []],                      // no ring, but a person was tried: neither
+    [inb('Missed'), []],
+    [inb('Accepted', [], { transferTarget: { telephonySessionId: RC_ID } }), ['Warm transfer']],
+    [inb('Accepted', [{ legType: 'TransferCall', startTime: T0, result: 'Accepted' }]), ['Blind transfer']],
+    [{ startTime: T0, direction: 'Outbound', result: 'Call connected', from: { extensionId: '3' }, to: OUTSIDE }, ['Outgoing call, answered']],
+    [{ startTime: T0, direction: 'Outbound', result: 'No Answer', from: { extensionId: '3' }, to: OUTSIDE }, ['Outgoing call, not answered']],
+    [{ startTime: T0, direction: 'Outbound', result: 'Call connected', from: { extensionId: '3' }, to: { extensionId: '4' } }, ['One user called another user']],
+    [inb('Voicemail'), ['Direct call that went to voicemail']],
+    [inb('Accepted', [q(7, 'Accepted')]), ['Phone menu used']],
+    [inb('Fax Receipt Error', [q(7, 'Accepted')]), []],
+    [inb('Missed', [q(8, 'Missed')]), []],
+  ];
+  cases.forEach((c, i) => assert.deepEqual(found([c[0]]).on, c[1], 'case ' + i));
+  const all = found(cases.map((c) => c[0])).r;
+  assert.deepEqual(plain(all.missing), []);
+  assert.deepEqual([all.sister, all.fax, all.calls], [1, 1, 13]);
+  assert.match(all.text, /FOUND    Warm transfer: 2026-12-22 \(1, first at 10:05\)/);
+  assert.doesNotMatch(all.text, /5550|Pat Caller|s-a786|Ann Agent/);
+});
+
+test('G1m: the finder reads the whole range, says when it could not, signs out, and refuses without the extension list', function () {
+  const exts = { '/extension?': [200, { records: XT, paging: { totalPages: 1 } }] };
+  withApi(Object.assign({}, OK, exts, { '/call-log?': [200, { records: [inb('Missed', [q(1, 'Missed')])], paging: { totalPages: 1 } }] }), function (seen, said) {
+    const r = h.call('findRingCentralTestCalls', 30);
+    assert.equal(r.calls, 1);
+    const log = seen.filter((c) => c.url.indexOf('/call-log?') !== -1)[0].url;
+    const ms = (k) => Date.parse(decodeURIComponent(new RegExp(k + '=([^&]+)').exec(log)[1]));
+    assert.equal(Math.round((ms('dateTo') - ms('dateFrom')) / 86400000), 31, 'today included');
+    assert.match(said[0], /2026-12-22 \(1, first at 10:05\)/, 'dates and times are Central');
+    assert.doesNotMatch(said[0], /ONLY PART/);
+    assert.match(seen[seen.length - 1].url, /oauth\/revoke$/);
+  });
+  withApi(Object.assign({}, OK, exts, { '/call-log?': [200, { records: [], paging: { totalPages: 99 } }] }), function (seen, said) {
+    h.call('findRingCentralTestCalls', 30);
+    assert.match(said[0], /ONLY PART OF THIS RANGE was read, so MISSING may be wrong/);
+  });
+  withApi(Object.assign({}, OK, { '/extension?': [403, { errorCode: 'X', message: 'needs [ReadAccounts]' }] }), function (seen, said) {
+    assert.equal(h.call('findRingCentralTestCalls', 30), null);
+    assert.match(said[0], /extension list is not readable/);
+    assert.match(seen[seen.length - 1].url, /oauth\/revoke$/);
+    assert.equal(h.call('findRingCentralTestCalls', 90), null);
   });
 });

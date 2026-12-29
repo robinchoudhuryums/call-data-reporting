@@ -89,7 +89,7 @@ const STAGES = [
   // Sub-queue scope switcher + the combined-view CSV. Also the FIRST automated
   // coverage of any CSV writer in this repo (S43): the exporter Blob-and-clicks,
   // so the driver stubs URL.createObjectURL and asserts the real bytes.
-  ['node', ['drive-subqueue.js'], 'sub-queue scope + combined CSV (S35 addendum / S43)', 46],
+  ['node', ['drive-subqueue.js'], 'sub-queue scope + combined CSV (S35 addendum / S43)', 48],
   ['node', ['drive-journey.js'], 'call-path drill: origin line, outbound link, refusal', 14],
   // Batch B: the inline agent panel an agent-row click opens on My Department
   // -- a DOM row inside a table that re-renders on every sort, so it is the
