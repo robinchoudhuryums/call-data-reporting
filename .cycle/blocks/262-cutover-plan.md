@@ -174,7 +174,8 @@ for how RingCentral records a call, not for our volumes.
   so one date can hold both systems | S
 - G1j | Build-rules version + its Health entry, so converted dates are
   tellable from 8x8 ones; retention keeps an export until its date is whole | S
-- G1k | Settings checklist as Operator State items: queue names, Dept Config,
+- G1k | Settings checklist as Operator State items: queue names (each one mapped in
+  Dept Config BEFORE the first import under it: FO-262-62), Dept Config,
   roster extensions, `csr_team`, `DIAL_IN_LABELS`, excluded pseudo-agents, the two
   dial-in numbers written into the QCD rules | S
 - Deploy: cdr-import + cdr-report together, then the dashboard.

@@ -738,12 +738,10 @@ const DASHBOARD_AFTER_HOURS_WINDOW = Object.freeze({
 // R49: the CSR queue family starts HALF AN HOUR EARLIER (owner ruling
 // 2026-09-16) -- the pipeline's DQE_EARLY_WINDOW_START..DQE_WINDOW_END, for
 // the queues in DQE_EARLY_QUEUES only. Pinned against those constants by
-// cross-file-pins (the INV-06 family). Only the agent page states it (CL-8,
-// agentWorkWindow_, naming the queues): the work-window pill
-// (#work-window-pill) still shows the standard window for every viewer, which is right for 10 of 14 depts and understates the CSR family's
-// by 30 minutes. Making the pill queue-aware is a follow-on -- a dept can
-// draw on several queues, so it is a per-dept question the pill cannot answer
-// from one constant.
+// cross-file-pins (the INV-06 family). Two pages state it: the agent page
+// (CL-8, agentWorkWindow_, naming the queues) and, since G5, the My Department
+// work-window pill, which reads the selected department's mapped queues
+// (InboundReport.gs::deptWorkWindowKind_) and shows both starts when they mix.
 const DASHBOARD_EARLY_WINDOW = Object.freeze({
   pst: '6:00 AM – 3:00 PM PST',
   cst: '8:00 AM – 5:00 PM CST',

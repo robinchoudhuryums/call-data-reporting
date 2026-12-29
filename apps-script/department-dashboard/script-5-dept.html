@@ -1822,6 +1822,7 @@
 
   function refresh() {
     const dept = getRequestedDept();
+    initWorkWindowPill_();   // G5: the window is the selected department's own
     // R17g: keep the sticky-strip workday count live from the client mirror
     // on every run; an Insights render for the same window refines it with
     // the server's INV-35 number.

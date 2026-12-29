@@ -29,7 +29,8 @@ S2 | Admin switches departments | Subsystem: Department Dashboard
     - Admin opens deployed URL.
     - Confirm dept dropdown lists all departments.
     - Switch from default to a different dept.
-  Expected: agent table re-fetches and re-renders within 3s; info-line shows "fresh read".
+    - G5: read the work-window line above the date boxes on CSR, then on Sales, then on CSR again.
+  Expected: agent table re-fetches and re-renders within 3s; info-line shows "fresh read". The work-window line reads 8:00 AM – 5:00 PM CST on CSR and Spanish and 8:30 AM – 5:00 PM CST on the others. If CSR reads 8:30 with "some queues from 8:00 AM", its raw queue name is missing from Dept Config's "Inbound queue aliases" (Operator State #14).
 
 S3 | Unmapped user gets access-denied | Subsystem: Department Dashboard
   Steps:

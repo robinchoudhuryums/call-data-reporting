@@ -720,9 +720,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   the build GAINED). **`queueSplitSample.js` is the SIXTH** (P-5): same
   helper, same R18e ext fallback, same pin, and `queue-split-sample.test.js`
   drives it against the REAL build too. NOT retroactive: a stored row keeps
-  its old numbers until the date is rebuilt (Operator State #67). The manager dashboard's work-window
-  pill still shows 8:30 for everyone -- a known 30-minute understatement for
-  the CSR family; the agent app states the early floor (CL-8).
+  its old numbers until the date is rebuilt (Operator State #67). The My Department pill
+  states the selected dept's own start, or both (G5, `work-window-pill.test.js`);
+  the agent app names the early queues (CL-8).
 
 - **DQE cols AJ/AK (`After-Hrs Answered` / `After-Hrs TTT (sec)`) capture the
   half hour AFTER the work window -- ADDITIVE, capture-only, on AI's 14-day

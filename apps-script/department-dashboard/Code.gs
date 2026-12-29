@@ -179,8 +179,9 @@ function renderDashboard_(user) {
   // Work-window pill content (E2, Phase E). Server-side so a future
   // pipeline-side window change can be picked up by editing the
   // shared dashboard Config.gs constant rather than hand-syncing a
-  // hardcoded HTML string.
-  tmpl.workWindowJson = JSON.stringify(DASHBOARD_WORK_WINDOW).replace(/</g, '\\u003c');
+  // hardcoded HTML string. G5: plus the CSR family's earlier start (R49) for
+  // the departments this viewer can open.
+  tmpl.workWindowJson = JSON.stringify(workWindowPayload_(user)).replace(/</g, '\\u003c');
   // S5: company-holiday ranges (since H1 the `Company Holidays` SHEET, with
   // the COMPANY_HOLIDAYS Script Property only as its fallback -- parsed
   // server-side by getCompanyHolidayRanges_) so the client form hints' working-day math

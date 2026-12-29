@@ -400,6 +400,72 @@ function inboundEarlyQueueSet_() {
   return set;
 }
 
+/**
+ * G5 (cycle 262): which work window a department's figures are counted in, for
+ * the My Department pill -- the R49 floor is per QUEUE, so the answer comes
+ * from the department's mapped queues, its one-level sub-queues included (a
+ * parent's page always shows the combined table).
+ *   { kind: 'standard' }                      every queue starts at the standard time
+ *   { kind: 'early' }                         every queue is in the CSR family (R49)
+ *   { kind: 'both', earlyQueues: [names] }    some are; the page states both starts
+ * A canonical (QCD) name whose raw name differs is not itself an R49 name. A
+ * `raw=canonical` pair settles it (inboundEarlyQueueSet_); without the pair, an
+ * early raw alias stands for ONE otherwise unknown canonical name -- unless a
+ * standard raw alias is there too, when nothing says which is which.
+ * No mapped queues reads standard: what the page said before.
+ */
+function deptWorkWindowKind_(dept, earlySet) {
+  const early = earlySet || inboundEarlyQueueSet_();
+  const key = function (q) { return String(q == null ? '' : q).trim().toLowerCase(); };
+  const earlyNames = [];
+  let standard = 0;
+  [dept].concat(inboundChildDepts_(dept)).forEach(function (d) {
+    const canonical = queuesForDept_(d, { includeChildren: false });
+    const own = {};
+    canonical.forEach(function (q) { own[key(q)] = true; });
+    let spareEarly = 0, spareStandard = 0;
+    getInboundQueueAliases_(d).forEach(function (q) {
+      if (own[key(q)]) return;                       // the same name on both sides: counted below
+      if (early[key(q)]) { spareEarly++; earlyNames.push(q); } else spareStandard++;
+    });
+    const unknown = canonical.filter(function (q) { return key(q) && !early[key(q)]; });
+    canonical.forEach(function (q) { if (early[key(q)]) earlyNames.push(q); });
+    standard += spareStandard + ((spareStandard === 0) ? Math.max(0, unknown.length - spareEarly) : unknown.length);
+  });
+  if (!earlyNames.length) return { kind: 'standard' };
+  if (!standard) return { kind: 'early' };
+  const seen = {};
+  return { kind: 'both', earlyQueues: earlyNames.filter(function (q) {
+    const k = key(q); if (seen[k]) return false; seen[k] = true; return true;
+  }) };
+}
+
+/**
+ * G5: what the client's work-window pill reads (window.__WORK_WINDOW__): the
+ * standard strings, the early ones, and `byDept` -- one deptWorkWindowKind_ per
+ * department THIS viewer can open that is not plain standard. Best-effort: any
+ * failure leaves byDept empty and the pill reads the standard window.
+ */
+function workWindowPayload_(user) {
+  const out = { pst: DASHBOARD_WORK_WINDOW.pst, cst: DASHBOARD_WORK_WINDOW.cst,
+                earlyPst: DASHBOARD_EARLY_WINDOW.pst, earlyCst: DASHBOARD_EARLY_WINDOW.cst, byDept: {} };
+  try {
+    const depts = (user && user.departments && user.departments.length) ? user.departments
+      : ((user && user.department) ? [user.department] : []);
+    if (!depts.length) return out;
+    const early = inboundEarlyQueueSet_();
+    const byDept = {};
+    depts.forEach(function (d) {
+      const k = deptWorkWindowKind_(d, early);
+      if (k.kind !== 'standard') byDept[d] = k;
+    });
+    out.byDept = byDept;
+  } catch (e) {
+    Logger.log('workWindowPayload_: the standard window is shown for every department: ' + (e && e.message ? e.message : e));
+  }
+  return out;
+}
+
 /** PC-9: the window START as a SQL expression -- 06:00 for an early-family entry queue, else 06:30. */
 function inboundWindowStartSql_() {
   const early = Object.keys(inboundEarlyQueueSet_());

@@ -423,9 +423,22 @@ async function openDeptThirtyDays(page) {
     record('Transfer %: the CSR CSV carries the column', /(^|,)Transfer %(,|$)/.test(csvC.split('\n')[0] || ''), (csvC.split('\n')[0] || '').slice(0, 120));
   }
 
+  // G5: the work-window pill is the SELECTED department's own window.
+  const pillNow = () => page.evaluate(() => {
+    const el = document.getElementById('work-window-pill');
+    return el ? { shown: el.offsetParent !== null, text: (el.textContent || '').replace(/\s+/g, ' ').trim(), title: el.title } : null;
+  });
+  const pillCsr = await pillNow();
+  record('work-window pill: a department with early AND standard queues states both starts, and names the early ones',
+    !!pillCsr && pillCsr.shown && /8:30 AM – 5:00 PM CST/.test(pillCsr.text) && /some queues from 8:00 AM CST/.test(pillCsr.text)
+      && /A_Q_Intake/.test(pillCsr.title), JSON.stringify(pillCsr));
+
   const errsBefore = errors.length;
   await page.selectOption('#dept-selector', 'Sales');
   await page.waitForTimeout(2500);
+  const pillSales = await pillNow();
+  record('work-window pill: a standard department reads 8:30 AM, with no early start left over from the last one',
+    !!pillSales && pillSales.shown && /8:30 AM – 5:00 PM CST/.test(pillSales.text) && !/8:00 AM/.test(pillSales.text), JSON.stringify(pillSales));
   record('switching department does not throw',
     errors.length === errsBefore,
     errors.slice(errsBefore).join(' | ').slice(0, 140));
