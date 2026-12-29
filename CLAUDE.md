@@ -30,7 +30,7 @@ Open the entry before you rely on it — a summary cannot carry the exceptions.
 drift apart, and caps this file's size.
 
 - [`docs/invariants.md`](docs/invariants.md) — the **Invariant Library** in full
-  (`INV-01`…`INV-76`). Indexed under Cycle Workflow Config → Invariant Library.
+  (`INV-01`…`INV-77`). Indexed under Cycle Workflow Config → Invariant Library.
   This is what the INVARIANT CHECK step reads.
 - [`docs/operator-state.md`](docs/operator-state.md) — the **Operator State
   Checklist** in full (Script Properties, triggers, sheets, migrations).
@@ -1016,11 +1016,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   was typed and leaves the caller to reject it afterwards with a toast.
   Native `prompt()` is now ENFORCED out of the client
   (`html-include-structure.test.js`); the 11 legacy `window.confirm` callsites
-  remain the documented incremental backlog, which is why that pin covers the
-  prompt family only. That backlog is now a RATCHET, not a promise -- the same
-  suite pins the count and fails if it RISES (a new native confirm instead of
-  `dsConfirm_`) or if it falls without the cap being lowered in the same
-  commit, so the number cannot drift from the prose again.
+  are a RATCHET -- the same suite fails if the count RISES, or falls without
+  its cap being lowered in the same commit.
 - **CacheService key length cap (250 chars).** Apps Script silently
   rejects cache keys longer than 250 characters, surfacing as an
   error on `cache.get`. The Individual / Insights reports
@@ -1056,9 +1053,9 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   quote-escaping -- CSV or not: the IR copy-as-TSV button (E-3) feeds the
   same spreadsheet paste target. ENFORCED (S8):
   `tests/unit/html-include-structure.test.js` pins the routing for all
-  eight current writers (`exportTableCsv_`/`csvEscape`, `deptGridToTsv_`,
+  nine current writers (`exportTableCsv_`/`csvEscape`, `deptGridToTsv_`,
   `insDownloadCsv_`, `inboundDownloadCsv_`, `directCallDownloadCsv_`,
-  `outboundDownloadCsv_`, `qcdAllDeptCsv_`, the E-3 TSV handler).
+  `outboundDownloadCsv_`, `qcdAllDeptCsv_`, `irDirectCsv_`, the E-3 TSV handler).
 - **Chart.js v4 + chartjs-plugin-datalabels needs explicit
   registration.** v4 dropped the auto-register-on-script-tag
   behavior the plugin relied on, and the plugin itself defaults
@@ -1088,14 +1085,10 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   so the plugin always receives a parseable color. Don't pass raw
   `getComputedStyle(...).getPropertyValue('--foo')` strings to chart
   options — always go through `THEME.*`. **R12-2 caveat: the fillStyle
-  READBACK alone does NOT canonicalize non-legacy colors** — modern
-  browsers serialize an oklch/oklab/color() fillStyle back VERBATIM,
-  which silently defeated the whole mechanism for the oklch tokens
-  (accent/good/warn + softs) and rendered every R11-L trend arrow
-  gray via `parseColorRgb_`'s fallback. `colorToCanvasRgb_` now detects
-  a non-`#hex`/`rgb()` readback and resolves it via a painted-pixel
-  `getImageData` (which always yields a real RGB triple). Any future
-  color plumbing must not regress to bare fillStyle readback.
+  READBACK alone does NOT canonicalize non-legacy colors** (browsers
+  return an oklch/oklab/color() fillStyle VERBATIM), so
+  `colorToCanvasRgb_` resolves a non-`#hex`/`rgb()` readback via a
+  painted-pixel `getImageData`. Never regress to a bare readback.
 - **Recently-active denominator.** The Overview tile caption "X of Y
   agents" uses `recentlyActiveCount` (any rung / answered / missed
   activity in the last `OVERVIEW_RECENT_ACTIVE_DAYS` = 30 days), NOT
@@ -1143,7 +1136,8 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   UNIFORM (R30, owner ruling): every `ekShellHtml_` caller passes `band`**
   (the dark header) -- only the Daily Call Queue Report keeps its own pinned
   local shell. ENFORCED: `email-kit-v2.test.js` sweeps every `body:` sender
-  for a spec and every shell caller for `band`. Operator State #58.
+  for a spec and every shell caller for `band`. Operator State #58. **A
+  scheduled engine that emails asks the holiday calendar first (WKE-1, INV-77).**
 - **Admin emails are resolved at request time.** Membership checks
   and admin recipient lookups go through `Config.gs::getAdminEmails_()`,
   which reads the `ADMIN_EMAILS` Script Property (comma-separated
@@ -1151,8 +1145,7 @@ A few things that have bitten us repeatedly. See `docs/known-issues.md` for full
   constant if unset. Adding an admin is a Script Property edit; no
   redeploy. The `access_denied` template's mailto contact is
   `getAdminEmails_()[0]` (resolved at request time, so the Script
-  Property's value wins there too). The old `ADMIN_EMAILS_DISPLAY`
-  constant was dead code and was REMOVED (F-30). **Never read a
+  Property's value wins there too). **Never read a
   constant for membership checks**; always go through
   `getAdminEmails_()`.
 - **Script Properties are REGISTERED — adding one means registering it in
@@ -2182,6 +2175,7 @@ INV-73 | A linked escalation group holds at most ONE copy per department, enforc
 INV-74 | A linked group's thread is readable only through a copy the viewer can access -- live and in the offline snapshot | Subsystem: Department Dashboard
 INV-75 | ALL-manager dept email is opt-in; the admin copy is a separate [Copy] message, never a BCC | Subsystem: Department Dashboard + CDR Reporting Tools
 INV-76 | The `Run Ledger` tab: written only by `runLedger.js` (identical in both pipeline projects), read only by Health; counts and dates, never a number, call id or hash | Subsystem: CDR Import + CDR Reporting Tools + Department Dashboard
+INV-77 | No SCHEDULED email goes out on a weekend or company holiday; a run with no later run is HELD to the next working day, never dropped | Subsystem: Department Dashboard + CDR Import
 
 ### Policy Configuration
 Policy threshold: 6/10

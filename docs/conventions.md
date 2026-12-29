@@ -364,9 +364,8 @@ From/To default (which must snap to DQE specifically).
   agent names removed from BOTH numerator and denominator of the team
   avg. Used for managers on the roster who take only a token number
   of calls. Current entry: `'CSR': ['Robin Choudhury']`. Match is
-  exact on the roster name. To remove your own name from the team
-  baseline for some dept, append it to this map. Does NOT apply to
-  the Performance Report.
+  exact on the roster name. The map is only the default: change the list
+  per department in Admin → Dept Config (INV-54), no deploy needed.
 - **Trend window**: range itself when selected range > 366 days OR
   equals a full calendar year (Jan 1 - Dec 31); else
   `first-of-month(end - 12 months)` to `end`. Performance Report
@@ -377,6 +376,10 @@ From/To default (which must snap to DQE specifically).
   encoding doubles up color + arrow shape for CVD users. ATT
   comparisons are always neutral by policy — longer can mean
   thorough service or slow handling, depends on context.
+- **Direct calls section (IRD-1)** sits under the queue charts and never
+  joins their figures: a call to someone's own line is not a queue call.
+  Busy (it rang while they were on another call) is its own count, outside
+  the rate: `answered / (answered + missed)`. Rules: `docs/per-call-capture.md`.
 
 ### Performance Report
 
@@ -418,9 +421,8 @@ From/To default (which must snap to DQE specifically).
   adjacent. Deltas computed as P2 vs P1.
 - **Length-mismatch handling** (INV-35): if
   `max(wd1,wd2) / min(wd1,wd2) >= 1.2` where `wdN` is the count of
-  **working days (Mon-Fri)** in each period (shared `countWorkingDays_`,
-  so equal-workday windows with a different weekend count aren't falsely
-  flagged; holidays not yet excluded), the server
+  **working days** in each period (shared `countWorkingDays_`: weekends,
+  company holidays and the department's exception days are left out), the server
   emits `meta.lengthMismatch=true`. The client renders a
   length-mismatch banner, per-tile "per day" captions on volume +
   time KPIs, and a `P1/day` + `P2/day` pair in the CSV export.

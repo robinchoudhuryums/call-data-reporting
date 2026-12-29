@@ -16,7 +16,7 @@ Source of truth for the call-data reporting stack:
   agent table's direction switch offers Inbound · Outbound · Inbound + outbound
   (the default, one line per agent) · Direct (DV-1), with the Outbound summary
   and Callbacks sections under that table (UX-1) -- rows of the Insights brief
-  (admin trial).
+  (released to managers from the Health page, BRF-1).
 - **Reference copies** of related Apps Script code from sibling projects
   (CDR Report, CDR Import) that the dashboard depends on. Pulled in
   gradually so changes across projects can be reviewed in one place.
@@ -46,10 +46,10 @@ If you're new to this codebase or chasing a bug, start with the docs:
 `CLAUDE.md` holds the rules you must follow when changing code. Six of its
 reference sections live in their own files (it got too big to read); **each is
 still LIVE TRUTH, and CLAUDE.md carries a one-line index for each entry** —
-[`docs/invariants.md`](docs/invariants.md) (`INV-01`…`INV-76`),
+[`docs/invariants.md`](docs/invariants.md) (`INV-01`…`INV-77`),
 [`docs/operator-state.md`](docs/operator-state.md) (the numbered operator
 checklist), [`docs/regression-scenarios.md`](docs/regression-scenarios.md)
-(`S1`…`S80`),
+(`S1`…`S82`),
 [`docs/client-ui-conventions.md`](docs/client-ui-conventions.md) (client /
 presentation layer), [`docs/neon-layer.md`](docs/neon-layer.md) (the Neon
 mirror + read-back layer) and
@@ -273,7 +273,9 @@ ships both, and the stamp says `+dirty`) or the branch is not `main`;
   subscriber table) → **Install digest triggers**. Daily fires
   weekday mornings for the previous day; weekly fires Monday morning
   for the prior Mon&ndash;Fri window; monthly fires on the 1st for
-  the prior calendar month.
+  the prior calendar month. Nothing is sent on a weekend or a date in
+  `Company Holidays`: a weekly or monthly digest due then goes out on
+  the next working day, for the same period.
 - When `DASHBOARD_URL` is set, every digest's button deep-links into
   the **Insights report on that department and window** (it runs
   by itself). The page always compares with the preceding period of the
@@ -603,7 +605,8 @@ the deployed web-app URL to land on that view (the list mirrors `ROUTES` in
   escalation calls, admins log new ones; Neon-backed)
 - `#/report/missed` — Missed Calls report (lives inline on the My
   Department page; the deep link opens that page and scrolls to it)
-- `#/report/individual` — Individual Report
+- `#/report/individual` — Individual Report (queue figures and trends for one
+  or more agents, and their direct calls over the same period)
 - `#/report/insights` — Insights (period comparison: team rollup + per-agent
   delta cards; lives as an expandable section on the My Department page —
   the deep link opens that page, expands it, and scrolls to it)

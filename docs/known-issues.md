@@ -1078,8 +1078,9 @@ against the legacy shape should update it.
 
 ### Weekend skip
 
-`runDailyAlerts_` returns early on Saturdays + Sundays so the
-daily trigger doesn't fire alarmist Sunday alerts. Manual runs via
+`runDailyAlerts_` returns early on Saturdays, Sundays and company
+holidays so the daily trigger doesn't fire alarmist Sunday alerts
+(INV-33; every scheduled email follows the same calendar, INV-77). Manual runs via
 the UI ignore this skip — if an admin clicks "Send alerts" on a
 Saturday, alerts fire as configured.
 
@@ -1166,7 +1167,9 @@ back `format='summary'` until an admin populates F.
 BUSINESS day's data -- Monday's digest covers Friday; weekend runs
 skipped), `weekly` (sends Monday 8 AM for
 the prior Mon-Fri window), or `monthly` (sends on the 1st, 8 AM,
-for the prior calendar month). Anything else is treated as inactive.
+for the prior calendar month). A weekly or monthly run that falls on a
+weekend or company holiday is held to the next working day for the same
+window (WKE-1, INV-77). Anything else is treated as inactive.
 
 **Format** is `summary` (the KPI-tile digest + WoW driver callout;
 default) or `insights` (the digest-Insights bridge: the SAME

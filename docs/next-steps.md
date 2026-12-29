@@ -1,4 +1,4 @@
-# Next steps — the sequenced roadmap (as of 2026-12-28; cycle 262's fix batches are merged, deploy pending -- see "What is open" below)
+# Next steps — the sequenced roadmap (as of 2026-12-29; cycle 262's fix batches are merged and deployed -- see "What is open" below)
 
 **What this is.** The one place that says what is queued, in which batch, and
 why in that order. Detailed designs stay in their own plan docs (linked); the
@@ -47,17 +47,20 @@ batch, items are independent unless marked.
 | ∥ | **Owner rounds 2026-12-09..11 (cycle 261)** — SHIPPED (PRs #433-#442) | AA-1 bulk re-import keeps QCD Avg Answer + `probeOverviewAvgAnswer` · DRL-1 Direct Calls release PREP (#98; RELEASED 2026-12-14 on a clean `ok parity`) · RP-1 pause outbound / direct reporting for managers (#99) · OF-1 sister-company staff off the Outlier Fix list · NB-1 smaller weekly Neon backup · EG-1 cdr-import meters its Neon reads · TT-1 the brief's Trend row folded into Team · BRF-1 the Insights brief's manager release switch (#100; RELEASED by the owner 2026-12-11) · DID-4 direct-line numbers in the Direct Calls CSV · HN-1 harness driver fix | dashboard + cdr-import + cdr-report | done |
 | ∥ | **Owner rounds 2026-12-14..17** — SHIPPED (PRs #444-#459) | DRL-1 Direct Calls data RELEASED to managers (#98) · RG-1 / CA-1 / CA-2 / DK-1 Insights under the brief: old header and the Compare to control removed, always the preceding period (S18 / S19 retired) · BG-1 the all-department queue report always computes its first department · DLN-1..4 `probeDirectLineNumbers` (#101) · DDR-1 the monthly direct-line report import (#102) · NC-1 clear a confirmed-empty date's DQE rows from Neon · NTQ-1 / NTQ-2 every Neon statement timeout capped at the platform's 30 s (#103) · DID-5 a hand-over's dialed number is the outside party's, never a dial-in (#104) · BO-1 / RO-1 the Neon backup starts with the tables the last run missed, and a full Sheets backup workbook rolls over · NR-1 per-call capture failures name the database's refusal · HN-2 harness: gated drivers ignore network resource errors | dashboard + cdr-import + cdr-report | merged |
 | ∥ | **Broad scan 2026-12-18 (cycle 262)** — ALL FIX BATCHES (1, 1b, 2–9, 6b) + EXPANSIONS H1–H3 IMPLEMENTED (blocks `262-*`); E2a (ST1, G5) done; E1, E3 open | findings F1–F64 in 11 fix batches + expansions H1–H3 (history correction, brought into this cycle by the owner) and E1–E3. **BRS-1..10** bulk re-import safety, archive counts, Health retention rows, ledger gaps · **HST-1** the `History Status` tab + `history-owed` row (#105) · **CNH-1..7** a caller's number is never shown as a dial-in, and a placed-and-handed-over call is the placer's outbound call (#104) · **FWO-1..6** "Finish what is owed" (#106) · **RLG-1/2, NCK-1, XDR-1, HPR-1/2** the `Run Ledger`, post-rebuild checks, time-budgeted exports (#107) · **CLR-1/2** Caller Lookup says how far its records reach and reads the raw tabs for the days they lack (#54) · **QSV-1..5** a quiet day is not a queue-mapping fault; one verdict per shown window; a note when a comparison mixes bases (#42) · **PNA-1..4** CSR lists use roster names (not retroactive, #96) · **MFC-1..11** manager-screen controls that said one thing and did another · **SIG-1..9** and **EGC-1..8** status signals, backup, digest, rename and config engines · **CTL-1..7** cdr-report tools · **STH-1..7** stricter test fakes, UI check minimums, the UI gate on a pinned day · **RDX-1..4** this documentation pass. **G5** the work-window line is the selected department's own · **ST1** same day, any window (test). Next: E1 (payload tripwire, call-shape corpus), E3 (a generated released / admin-only table) | cdr-import + cdr-report (together) + dashboard (DEPLOY pending) | the owner-side list and the open decisions are in "What is open" below; the plan itself is in `.cycle/STATE.md` ("Cycle 262 plan") |
+| ∥ | **Owner rounds 2026-12-29 (cycle 262)** — IMPLEMENTED (blocks `262-owner-notes-1229`, `262-owner-notes-1229b`, `262-ird`) | WWP-2 the work window moved into the agent table's ⓘ · DDS-2 / DCH-1 queue (Q) and direct (D) lines on every day box, each explained on hover · DVD-1 the agent table never opens on Direct · DWC-1 who-called answer rates (admin) · WKE-1 no scheduled email on a weekend or holiday (INV-77) · CLR-3 Caller Lookup flags missing days in the middle · RST-2 department columns can be inserted in the roster · IRD-1 the Individual Report's Direct calls section, IRV-1..4 its review | dashboard + cdr-import + cdr-report (DEPLOY pending) | deploy all three; check next year's dates in `Company Holidays` (#27); walk S82 |
 | — | **Phase 3 binary-search span** | deferred | — | after 5 has held |
 | — | **Follow-ons** | ride along with whichever batch touches the file | — | — |
 
-**What is open (2026-12-28).** **Cycle 262** (the broad scan of 2026-12-18) has
+**What is open (2026-12-29).** **Cycle 262** (the broad scan of 2026-12-18) has
 all its fix batches and the history-correction expansions H1-H3 implemented on
 main since 2026-12-28; E2a done 2026-12-28; queued next, in order: R2, R3, R4 (the
-RingCentral cutover), E3a, E1 (`.cycle/blocks/262-cutover-plan.md`). None of it is deployed yet.
+RingCentral cutover), E3a, E1 (`.cycle/blocks/262-cutover-plan.md`). The owner
+deployed everything through PR #462 on 2026-12-29; the owner rounds of that day
+are not deployed yet. R2 waits for the owner's five staged RingCentral calls.
 
 **Owner-side, in order:**
-1. Push cdr-import and cdr-report TOGETHER, then deploy the dashboard with
-   `scripts/deploy.sh`; run `runLiveSmoke()`.
+1. For the 2026-12-29 rounds: push cdr-import and cdr-report TOGETHER, then
+   deploy the dashboard with `scripts/deploy.sh`; run `runLiveSmoke()`.
 2. Run the one-time repairs still owed, previews first: #104 (a caller's number
    stored as a dial-in), then #72, #73, #90 where not yet run. The `Run Ledger`
    (#107) records each from this push on.
@@ -73,7 +76,8 @@ which listed history dates are in fact complete · FO-262-26 hold a zero-talk
 date out of the Neon copy, or warn and copy · FO-262-43 the monthly digest's
 comparison window · FO-262-46 remove the unreachable Insights comparison code ·
 FO-262-47 remember a Neon timeout for a few minutes · FO-262-55 the "Run
-Diagnostics Only" menu item · F37 (deferred).
+Diagnostics Only" menu item · FO-262-65 whether past direct calls follow a
+person who moves to another roster column · F37 (deferred).
 
 **Roadmap items from cycle 262's follow-ons:**
 - **FO-262-30 -- a sheet copy of the per-call capture.** `inbound_calls` /

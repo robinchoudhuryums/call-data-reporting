@@ -326,8 +326,7 @@ test('S8: every tabular cell writer routes through csvSafeCell_', function () {
     ['script-5-dept',   /csvEscape = function[\s\S]{0,200}?csvSafeCell_/,     'exportTableCsv_\'s csvEscape must wrap csvSafeCell_'],
     // Owner 2026-09: the clipboard twin. Its destination is a spreadsheet
     // PASTE, so the injection rule applies exactly as it does to the .csv --
-    // this is the "CSV or not" clause, and the reason the writer count is
-    // eight rather than seven.
+    // this is the "CSV or not" clause.
     ['script-5-dept',   /function deptGridToTsv_[\s\S]{0,400}?csvSafeCell_/, 'deptGridToTsv_ (Copy for spreadsheet)'],
     ['script-8-insights', /function insDownloadCsv_[\s\S]*?csvSafeCell_/,    'insDownloadCsv_'],
     ['script-9-inbound-direct', /function inboundDownloadCsv_[\s\S]*?csvSafeCell_/, 'inboundDownloadCsv_'],
@@ -335,6 +334,7 @@ test('S8: every tabular cell writer routes through csvSafeCell_', function () {
     ['script-9-inbound-direct', /function outboundDownloadCsv_[\s\S]*?csvSafeCell_/, 'outboundDownloadCsv_'],
     ['script-11-qcd-boot', /function qcdAllDeptCsv_[\s\S]*?csvSafeCell_/,    'qcdAllDeptCsv_'],
     ['script-6-ir',     /ir-copy-tsv[\s\S]{0,2000}?csvSafeCell_/,            'the IR copy-as-TSV handler (E-3)'],
+    ['script-6-ir',     /function irDirectCsv_\(\)[\s\S]{0,400}?csvSafeCell_/, 'irDirectCsv_ (IRD-1)'],
   ];
   WRITERS.forEach(function (w) {
     const src = fs.readFileSync(path.join(DIR, w[0] + '.html'), 'utf8');
