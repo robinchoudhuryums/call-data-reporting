@@ -89,6 +89,15 @@ test('add: writes the readers\' grammar as TEXT, in date order, and the list in 
   assert.deepEqual(usage, [['companyHolidays:add', day('05-31') + ', ' + day('11-25') + '..' + day('11-26'), 'admin@x.com']]);
 });
 
+test('a write drops the list this execution already read, so its reply is never the old one', function () {
+  install([]);
+  const inForce = h.inExecution(function () {
+    h.call('getCompanyHolidaysInit');
+    return J(h.call('addCompanyHolidays', { holidays: [{ from: day('05-31'), label: 'Memorial Day' }] }).inForce);
+  });
+  assert.deepEqual(inForce, [{ from: day('05-31'), to: day('05-31') }]);
+});
+
 test('add: a bad request writes NOTHING, the good days in it included', function () {
   install([[day('07-05'), 'Independence Day', 'FALSE', '']]);
   const before = grid();
