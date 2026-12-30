@@ -744,7 +744,7 @@ S67 | Direct Calls report covers only days that exist: the clamp, missing workda
 
 S68 | Exception days: one outage day left out everywhere, said everywhere, and an admin can put it back (#81) | Subsystem: Department Dashboard
   Steps:
-    - As the ADMIN, Admin ▾ → Exception days: Save with no reason -- refused in place. Add a recent weekday, All departments, reason "8x8 outage". It lists with your address. Re-run `setup()` beforehand on a fresh install (the sheet is also created on save).
+    - As the ADMIN, Admin ▾ → Holidays & exception days: Save with no reason -- refused in place. Add a recent weekday, All departments, reason "8x8 outage". It lists with your address. Re-run `setup()` beforehand on a fresh install (the sheet is also created on save).
     - Refresh My Department on a 30-day window spanning it: a note under the controls names the day, the reason and the calls left out. Each team card's day bars show that day striped gray at its real height, never tinted; the other bars keep their scale and the target line ignores it; pointing at it reads "Excluded (8x8 outage)". The agent table's numbers for that window are lower by exactly the note's count (spot-check one agent against the window minus that day).
     - The Insights region and the Individual Report each carry the same note; the Missed Calls section (under the page note) has no missed calls on that day; the comparison's prior window skips the day like a holiday.
     - Click "Include them": the table, the cards and the missed section re-ask WITH the day; the note says the days are INCLUDED. "Leave them out" returns. View as a manager: no switch. As a real MANAGER: the note, no switch.
@@ -938,3 +938,14 @@ S82 | Individual Report: Direct calls over a long period, for one agent and for 
     - % answered chart: with a target set for that department, the Goal line sits at that target.
     - Narrow the window: every tile's "Team ..." figure is whole.
   Expected: queue figures above the section are unchanged by it; what a period does not cover is said in words, never shown as zero.
+
+S83 | Company holidays: the usual dates suggested, confirmed and added in the app (HOL-1) | Subsystem: Department Dashboard
+  Steps:
+    - As the ADMIN, Admin ▾ → Holidays & exception days → Company holidays. Any row whose date cannot be read is named above the table.
+    - Suggest holidays: New Year's Day, Independence Day, Thanksgiving and the day after are ticked; a holiday that falls on a weekend shows the Monday after it and says why. Days already on the list are marked and cannot be ticked. Nothing is saved yet.
+    - Untick one, press Add: only the ticked days appear, soonest first, and the `Company Holidays` tab holds the same rows with dates as YYYY-MM-DD text.
+    - Edit one row's name; switch one off (it stays, muted); try to add a date already listed (refused, naming the holiday); remove one (it asks first).
+    - Admin ▾ → Health: "Company holidays (source)" counts the active rows and reads "from sheet".
+    - The Exception days tab still works as in S68. A manager has no menu item.
+  Expected: as described; the other rows and every Notes cell are untouched.
+  Fails if: anything is added without the Add button; a weekend holiday lands on the Friday or stays on the weekend; an edit changes a different row.

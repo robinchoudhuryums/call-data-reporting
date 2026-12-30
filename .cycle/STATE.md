@@ -6,7 +6,7 @@ Phase: implement
 Scope: broad (/broad-scan, whole codebase)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-12-29
+Updated: 2026-12-30
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -68,6 +68,8 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-262-68 | dashboard IndividualDirect.gs: no comparison with an earlier period for direct calls; the monthly trend stands in for it | -> roadmap (carried in docs/next-steps.md)
 
 ## OPEN NOW (read this first)
+- **2026-12-30 -- HOL-1 company-holiday editor DONE (block `.cycle/blocks/262-hol1.md`).** A second tab in the Exception days window (now "Holidays & exception days"), with "Suggest holidays". Dashboard only; new `CompanyHolidays.gs`. The 2026-12-29 rounds were deployed 2026-12-30 (smoke 7/7; the late 12/29 import has landed).
+  **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t; no PR (not asked). Owner-side: deploy the dashboard, walk S83, add the 2027 days (2027-01-01 by hand before Friday if the deploy waits).
 - **2026-12-29 (third request) -- /broad-implement the long-term direct calls section (IRD-1) + an Individual Report review (IRV-1..4) DONE (block `.cycle/blocks/262-ird-broad-implement.md`).** New `IndividualDirect.gs`: totals and trend from `direct_call_history`, time of day / colleagues / each call from `direct_calls` for one agent. Dashboard only.
   **Where I left off:** /sync-docs applied (INV-77 added; roadmap, conventions, README current) and a pull request to main opened with every 2026-12-29 round, to be merged on green CI (owner's instruction). Owner-side: deploy all three projects; walk S82. Still waiting on: the Neon make-whole report, the five staged RingCentral calls (R2), FO-262-65.
 - **2026-12-29 (second request) -- WKE-1 no scheduled email on a weekend or holiday; CLR-3 Caller Lookup flags missing days in the middle; DCH-1 day-card tooltips; RST-2 roster columns can be inserted (block `.cycle/blocks/262-owner-notes-1229b.md`).** Two questions answered, nothing built: long-term direct calls per person (recommended: a section in the Individual Report), and splitting Sales Eligibility / Techs-Drivers out (a roster edit, Operator State #93).

@@ -1364,10 +1364,10 @@ function healthConfigRows_(add, ctx) {
           // WKE-1: every listed holiday is past, so the next one is treated as
           // a working day: alerts, digests and the queue report all go out.
           holStatus = 'warn';
-          holHint = 'Every company holiday listed is in the past, so scheduled emails WILL go out on the next one. Add the coming year to the Company Holidays sheet (Operator State #27).';
+          holHint = 'Every company holiday listed is in the past, so scheduled emails WILL go out on the next one. Add the coming year under Admin -> Holidays & exception days (Operator State #27).';
         } else if (!holRanges.length) {
           holStatus = 'warn';
-          holHint = 'No company holidays configured -- every weekday counts as a working day, so scheduled emails go out on holidays too. Add rows to the Company Holidays sheet (setup() creates it; Operator State #27).';
+          holHint = 'No company holidays configured -- every weekday counts as a working day, so scheduled emails go out on holidays too. Add them under Admin -> Holidays & exception days (Operator State #27).';
         }
         add('config', 'company-holidays', 'Company holidays (source)', holStatus,
           holRanges.length + ' range' + (holRanges.length === 1 ? '' : 's') + ' from ' + (holSrc || 'unknown'), holHint);

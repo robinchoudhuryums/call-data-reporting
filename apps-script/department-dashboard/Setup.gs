@@ -37,7 +37,7 @@
  *                            itself; rewritten here and by the standards /
  *                            Dept Config editors -- Operator State #37/#68)
  *   - Exception Days        (days excluded from every windowed figure --
- *                            an outage; edited from Admin -> Exception days,
+ *                            an outage; edited from Admin -> Holidays & exception days,
  *                            Operator State #81)
  *   - Partial Days          (an agent's day that counts as less than a whole
  *                            day in the per-day figures; edited from Admin ->

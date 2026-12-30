@@ -132,7 +132,7 @@
                     title="Coaching worklist: agents flagged by the weekly answer-rate check (behind team + high missed volume). Separate from customer-account Escalations. Admin-only until released.">Coaching</button>
             <button class="header-menu-item" id="exception-days-btn" type="button"
                     data-route="/admin/exception-days" data-admin-only role="menuitem"
-                    title="Days whose call data is real but unfair to judge by (an outage) -- left out of every report's figures, and every report says so. Admin-only.">Exception days</button>
+                    title="Two lists of days. Company holidays: the company is closed, so no scheduled email goes out and the day is not a working day. Exception days: call data that is real but unfair to judge by (an outage), left out of every report's figures. Admin-only.">Holidays &amp; exception days</button>
             <button class="header-menu-item" id="partial-days-btn" type="button"
                     data-route="/admin/partial-days" data-admin-only role="menuitem"
                     title="An agent's day that should count as less than a whole day in the per-day figures (left early, training, a meeting). Only the per-day divisor changes; calls and rates do not. Admin-only.">Partial days</button>
@@ -2675,16 +2675,22 @@
        coaching an agent and chasing a customer account are different jobs.
        Server: Coaching.gs (Neon coaching_flags; no sheet twin). -->
   <!-- #81 (owner 2026-10-22): the exception-day editor. Admin-only (server:
-       assertAdmin_ on every call in ExceptionDays.gs). -->
+       assertAdmin_ on every call in ExceptionDays.gs). HOL-1: one window, two
+       lists -- Company holidays (CompanyHolidays.gs, #27) is its other tab. -->
   <div id="exception-days-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="exception-days-modal-title" style="display:none;">
     <div class="modal-backdrop" data-close></div>
     <div class="modal-panel" role="document">
       <div class="modal-panel-header">
         <button class="modal-close" id="exception-days-close" type="button" aria-label="Close">&times;</button>
         <div class="modal-kicker">Admin</div>
-        <h2 id="exception-days-modal-title">Exception days</h2>
+        <h2 id="exception-days-modal-title">Holidays &amp; exception days</h2>
       </div>
       <div class="modal-panel-body">
+        <div class="ds-seg hol-tabs" role="group" aria-label="Which list">
+          <button type="button" data-days-tab="exc" aria-pressed="true">Exception days</button>
+          <button type="button" data-days-tab="hol" aria-pressed="false">Company holidays</button>
+        </div>
+        <div id="days-pane-exc">
         <p class="al-hint">A day whose call data is real but unfair to judge by &mdash; an 8x8 outage, say. Every
           report leaves it out of its figures (counts as well as rates, so the numbers still add up),
           says so in a note, and draws the day striped. Alerts, alert reasons and coaching skip it.
@@ -2714,6 +2720,48 @@
           <tbody id="exc-tbody"></tbody>
         </table>
         <div id="exc-empty" class="al-hint" style="display:none;">No exception days yet.</div>
+        </div>
+        <div id="days-pane-hol" style="display:none;">
+          <p class="al-hint">A day the company is closed. No scheduled email goes out (alerts, digests, the queue
+            report), and comparisons do not count it as a working day. Any calls that day still count. For a day
+            you were open but the numbers are unfair to judge by, use Exception days instead.</p>
+          <div id="hol-note" class="ds-note" role="status" style="display:none;"></div>
+          <div id="hol-suggest-row">
+            <button class="btn btn-secondary" id="hol-suggest-btn" type="button" aria-expanded="false" aria-controls="hol-suggest">Suggest holidays</button>
+          </div>
+          <div id="hol-suggest" class="hol-suggest" style="display:none;">
+            <p class="al-hint">Untick any day you are open, then add the rest. New Year&rsquo;s Day, Independence Day and
+              Christmas move to the next Monday when they fall on a weekend.</p>
+            <ul id="hol-suggest-list"></ul>
+            <button class="btn" id="hol-suggest-add" type="button">Add</button>
+          </div>
+          <div class="ir-form-grid hol-form">
+            <div class="ir-col">
+              <label for="hol-from">Date</label>
+              <input type="date" id="hol-from">
+            </div>
+            <div class="ir-col">
+              <label for="hol-to">Last day (if several)</label>
+              <input type="date" id="hol-to">
+            </div>
+            <div class="ir-col">
+              <label for="hol-label">Holiday name</label>
+              <input type="text" id="hol-label" maxlength="100" placeholder="e.g. Memorial Day">
+            </div>
+            <div class="ir-col">
+              <span class="ctl-label" aria-hidden="true">&nbsp;</span>
+              <button class="btn" id="hol-save-btn" type="button">Add holiday</button>
+              <button class="btn btn-secondary" id="hol-cancel-btn" type="button" style="display:none;">Cancel</button>
+            </div>
+          </div>
+          <div id="hol-status" role="status" class="status" style="display:none;"></div>
+          <div id="hol-unreadable" class="ds-note" role="status" style="display:none;"></div>
+          <table class="al-config-table" id="hol-table" style="display:none;">
+            <thead><tr><th>Date</th><th>Holiday</th><th>Notes</th><th></th></tr></thead>
+            <tbody id="hol-tbody"></tbody>
+          </table>
+          <div id="hol-empty" class="al-hint" style="display:none;">No company holidays listed yet.</div>
+        </div>
       </div>
     </div>
   </div>

@@ -180,7 +180,7 @@ function runDailyQueueReport_() {
       if (String(props.getProperty(QUEUE_REPORT_LAST_RESULT_PROP) || '').indexOf(tag) !== 0) {
         queueReportRecordResult_(props, tag + '— an exception day' + (excTarget.reason ? ' (' + excTarget.reason + ')' : '')
           + ': its queue figures are left out of every report, so the Daily Call Queue Report was '
-          + 'not sent. Nothing to do; remove the day under Admin → Exception days to send it. At ' + new Date());
+          + 'not sent. Nothing to do; remove the day under Admin → Holidays & exception days to send it. At ' + new Date());
       }
       return;
     }
@@ -412,7 +412,7 @@ function sendQueueReportForDate_(targetIso, opts) {
     const excWhy = targetIso + ' is an exception day' + (excDay.reason ? ' (' + excDay.reason + ')' : '')
       + ' -- its queue figures are left out of every report';
     Logger.log('sendQueueReportForDate_(%s): %s. NOT sent.', targetIso, excWhy);
-    if (opts.to) throw new Error('Not sent: ' + excWhy + '. Remove the day under Admin → Exception days to report on it.');
+    if (opts.to) throw new Error('Not sent: ' + excWhy + '. Remove the day under Admin → Holidays & exception days to report on it.');
     return { count: 0, to: [], failed: [], emptyReport: true, exceptionDay: true, reason: excWhy };
   }
 

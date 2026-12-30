@@ -4293,7 +4293,7 @@
       trapFocus_(modal);
       initModalDragResize_(modal.querySelector('.modal-panel'));
       document.addEventListener('keydown', onKeyDown);
-      excEditorLoad_();
+      daysTabShow_(DAYS_TAB_);
     }
     function closeModal() {
       modal.style.display = 'none';
@@ -4316,6 +4316,24 @@
       const b = e.target && e.target.closest ? e.target.closest('button[data-exc-remove]') : null;
       if (b) excEditorRemove_(b.getAttribute('data-exc-remove'));
     });
+    modal.addEventListener('click', function (e) {
+      const t = e.target && e.target.closest ? e.target.closest('button[data-days-tab]') : null;
+      if (t) daysTabShow_(t.getAttribute('data-days-tab'));
+    });
+    initHolidayEditor_();
+  }
+
+  // HOL-1: two lists in one window. The tab picked last stays picked for the
+  // session; each list is read when its tab is shown.
+  var DAYS_TAB_ = 'exc';
+  function daysTabShow_(tab) {
+    DAYS_TAB_ = tab === 'hol' ? 'hol' : 'exc';
+    ['exc', 'hol'].forEach(function (t) {
+      const on = t === DAYS_TAB_;
+      $('days-pane-' + t).style.display = on ? '' : 'none';
+      document.querySelector('#exception-days-modal button[data-days-tab="' + t + '"]').setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    if (DAYS_TAB_ === 'hol') holLoad_(); else excEditorLoad_();
   }
 
   function excEditorStatus_(kind, text) {
@@ -4420,6 +4438,204 @@
         .withFailureHandler(function (err) { mutationDone_(busyKey); excEditorStatus_('error', (err && err.message) || String(err)); })
         .removeExceptionDay({ date: date });
     });
+  }
+
+  // ── Company holidays editor (HOL-1, owner 2026-12-30, #27) ────────────────
+  // The other tab of the Holidays & exception days window. Every write names
+  // the sheet row AND the dates shown on it; the server refuses it when the
+  // sheet has changed since (CompanyHolidays.gs).
+  var HOL_ = { data: null, edit: null };   // edit = the row being changed, else null
+
+  function initHolidayEditor_() {
+    $('hol-save-btn').addEventListener('click', holSave_);
+    $('hol-cancel-btn').addEventListener('click', function () { holFormReset_(); holStatus_('', ''); });
+    $('hol-suggest-btn').addEventListener('click', function () {
+      holSuggestOpen_($('hol-suggest').style.display === 'none');
+    });
+    $('hol-suggest-list').addEventListener('change', holSuggestCount_);
+    $('hol-suggest-add').addEventListener('click', holSuggestAdd_);
+    $('hol-tbody').addEventListener('click', function (e) {
+      const b = e.target && e.target.closest ? e.target.closest('button[data-hol-act]') : null;
+      const r = b && HOL_.data ? HOL_.data.holidays.filter(function (h) { return String(h.row) === b.getAttribute('data-hol-row'); })[0] : null;
+      if (!r) return;
+      const act = b.getAttribute('data-hol-act');
+      if (act === 'edit') holEdit_(r);
+      else if (act === 'remove') holRemove_(r);
+      else holSend_(function (run) { run.updateCompanyHoliday({ row: r.row, was: r.dates, active: act === 'on' }); },
+        act === 'on' ? 'Switched on.' : 'Switched off: it counts as an ordinary working day again.');
+    });
+  }
+
+  function holStatus_(kind, text) {
+    const s = $('hol-status');
+    s.className = 'status' + (kind === 'error' ? ' status-error' : '');
+    s.textContent = text || '';
+    s.style.display = text ? '' : 'none';
+  }
+
+  /** PURE. 'Fri Jan 1, 2027', or 'Thu Nov 25 – Fri Nov 26, 2027'. */
+  function holSpanText_(g) {
+    const y = function (iso) { return ', ' + iso.slice(0, 4); };
+    if (g.from === g.to) return excDateLabel_(g.from) + y(g.from);
+    return excDateLabel_(g.from) + (g.from.slice(0, 4) === g.to.slice(0, 4) ? '' : y(g.from)) + ' – ' + excDateLabel_(g.to) + y(g.to);
+  }
+
+  /** PURE. True when every day of the row is a Saturday or a Sunday -- a row that changes nothing. */
+  function holWeekendOnly_(ranges) {
+    return ranges.every(function (g) {
+      const days = Math.round((Date.parse(g.to) - Date.parse(g.from)) / 86400000);
+      for (var i = 0; i <= days && i < 7; i++) {
+        const dow = new Date(Date.parse(g.from) + i * 86400000).getUTCDay();
+        if (dow !== 0 && dow !== 6) return false;
+      }
+      return true;
+    });
+  }
+
+  function holRender_(data) {
+    HOL_.data = data;
+    setCompanyHolidays_(data.inForce);
+    dayEditorUnreadableNote_('hol-unreadable', 'Company Holidays', data.unreadable);
+    const past = function (r) { return r.ranges.every(function (g) { return g.to < data.today; }); };
+    const rows = data.holidays.slice().sort(function (a, b) {
+      if (past(a) !== past(b)) return past(a) ? 1 : -1;
+      const d = a.ranges[0].from < b.ranges[0].from ? -1 : (a.ranges[0].from > b.ranges[0].from ? 1 : 0);
+      return past(a) ? -d : d;   // upcoming first, soonest on top; then the past, newest on top
+    });
+    $('hol-table').style.display = rows.length ? '' : 'none';
+    $('hol-empty').style.display = rows.length ? 'none' : '';
+    $('hol-tbody').innerHTML = rows.map(function (r) {
+      const btn = function (act, text) {
+        return '<button type="button" class="link-btn" data-hol-act="' + act + '" data-hol-row="' + r.row + '" aria-label="'
+          + escapeHtml(text + ' ' + (r.label || r.dates)) + '">' + text + '</button>';
+      };
+      return '<tr' + (r.active && !past(r) ? '' : ' class="is-muted"') + '>'
+        + '<td>' + r.ranges.map(function (g) { return escapeHtml(holSpanText_(g)); }).join('<br>')
+        + (past(r) ? ' <span class="al-hint">(past)</span>' : '')
+        + (r.active ? '' : ' <span class="al-hint">(switched off)</span>')
+        + (holWeekendOnly_(r.ranges) ? '<br><span class="al-hint">Already a weekend, so this changes nothing.</span>' : '') + '</td>'
+        + '<td>' + escapeHtml(r.label || '—') + '</td>'
+        + '<td class="al-hint">' + escapeHtml(r.notes || '') + '</td>'
+        // A row of several separate dates is edited in the sheet: the form holds one span.
+        + '<td>' + (r.ranges.length === 1 ? btn('edit', 'Edit') : '') + btn(r.active ? 'off' : 'on', r.active ? 'Switch off' : 'Switch on') + btn('remove', 'Remove') + '</td>'
+        + '</tr>';
+    }).join('');
+    // What the list is missing, in words.
+    const next = String(Number(data.today.slice(0, 4)) + 1);
+    const active = data.inForce || [];
+    const has = function (fromIso) { return active.some(function (g) { return g.to >= fromIso; }); };
+    let note = '';
+    if (data.fromProperty) {
+      note = 'The app is still using an older list of ' + active.length + (active.length === 1 ? ' date' : ' dates')
+        + ' kept in its settings (' + active.map(function (g) { return g.from === g.to ? g.from : g.from + ' to ' + g.to; }).join(', ')
+        + '). As soon as one holiday is added here, only this list counts, so add every date you still need.';
+    } else if (!has(data.today)) {
+      note = 'No upcoming holiday is listed, so scheduled emails will go out on the next one.';
+    } else if (data.today.slice(5) >= '10-01' && !has(next + '-01-01')) {
+      note = 'Nothing is listed for ' + next + ' yet. "Suggest holidays" fills in the usual days.';
+    }
+    $('hol-note').textContent = note;
+    $('hol-note').style.display = note ? '' : 'none';
+    holSuggestRender_(data.suggestions || []);
+  }
+
+  function holLoad_() {
+    holStatus_('', 'Loading…');
+    google.script.run
+      .withSuccessHandler(function (data) { holStatus_('', ''); holFormReset_(); holRender_(data); })
+      .withFailureHandler(function (err) { holStatus_('error', 'Could not load: ' + ((err && err.message) || err)); })
+      .getCompanyHolidaysInit();
+  }
+
+  /** One write at a time for the whole list: every write moves or re-reads its rows. */
+  function holSend_(send, done, after) {
+    if (mutationBusy_('companyHolidays')) return;
+    holStatus_('', 'Saving…');
+    send(google.script.run
+      .withSuccessHandler(function (data) {
+        mutationDone_('companyHolidays');
+        holStatus_('', done);
+        holFormReset_();
+        holRender_(data);
+        if (after) after();
+      })
+      .withFailureHandler(function (err) { mutationDone_('companyHolidays'); holStatus_('error', (err && err.message) || String(err)); }));
+  }
+
+  function holFormReset_() {
+    HOL_.edit = null;
+    ['hol-from', 'hol-to', 'hol-label'].forEach(function (id) { $(id).value = ''; });
+    $('hol-save-btn').textContent = 'Add holiday';
+    $('hol-cancel-btn').style.display = 'none';
+  }
+
+  function holEdit_(r) {
+    HOL_.edit = r;
+    $('hol-from').value = r.ranges[0].from;
+    $('hol-to').value = r.ranges[0].from === r.ranges[0].to ? '' : r.ranges[0].to;
+    $('hol-label').value = r.label;
+    $('hol-save-btn').textContent = 'Save changes';
+    $('hol-cancel-btn').style.display = '';
+    holStatus_('', 'Editing ' + (r.label || r.dates) + '.');
+    $('hol-from').focus();
+  }
+
+  function holSave_() {
+    const from = $('hol-from').value, to = $('hol-to').value, label = $('hol-label').value.trim();
+    if (!from) { holStatus_('error', 'Choose a date.'); return; }
+    if (to && to < from) { holStatus_('error', 'The last day is before the first.'); return; }
+    if (!label) { holStatus_('error', 'Give the holiday a name.'); return; }
+    // Built reports are kept up to 6 hours, so only a PAST day has a lag to name.
+    const done = 'Saved.' + (HOL_.data && from <= HOL_.data.today ? ' Reports already built for that day can take up to 6 hours to change.' : '');
+    const ed = HOL_.edit;
+    holSend_(function (run) {
+      if (ed) run.updateCompanyHoliday({ row: ed.row, was: ed.dates, from: from, to: to, label: label });
+      else run.addCompanyHolidays({ holidays: [{ from: from, to: to, label: label }] });
+    }, done);
+  }
+
+  function holRemove_(r) {
+    dsConfirm_({
+      title: 'Remove ' + (r.label || 'this holiday') + ' (' + r.ranges.map(holSpanText_).join('; ') + ')?',
+      message: 'It becomes an ordinary working day: scheduled emails go out, and comparisons count it.',
+      confirmLabel: 'Remove',
+      tone: 'danger',
+    }).then(function (ok) { if (ok) holSend_(function (run) { run.removeCompanyHoliday({ row: r.row, was: r.dates }); }, 'Removed.'); });
+  }
+
+  function holSuggestOpen_(open) {
+    $('hol-suggest').style.display = open ? '' : 'none';
+    $('hol-suggest-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function holSuggestRender_(list) {
+    $('hol-suggest-list').innerHTML = list.map(function (s, i) {
+      const moved = s.date !== s.actual ? ' (' + excDateLabel_(s.actual) + ' is a weekend)' : '';
+      return '<li><label><input type="checkbox" data-hol-suggest="' + i + '"' + (s.preselect ? ' checked' : '') + (s.listed ? ' disabled' : '') + '> '
+        + '<span>' + escapeHtml(s.label) + '</span> <span class="al-hint">' + escapeHtml(holSpanText_({ from: s.date, to: s.date }) + moved)
+        + (s.listed ? ' — ' + (s.listed === 'off' ? 'listed, switched off' : 'already listed') : '') + '</span></label></li>';
+    }).join('');
+    holSuggestCount_();
+  }
+
+  function holSuggestPicked_() {
+    return Array.prototype.map.call(document.querySelectorAll('#hol-suggest-list input:checked'), function (b) {
+      const s = HOL_.data.suggestions[Number(b.getAttribute('data-hol-suggest'))];
+      return { from: s.date, label: s.label };
+    });
+  }
+
+  function holSuggestCount_() {
+    const n = holSuggestPicked_().length;
+    $('hol-suggest-add').disabled = !n;
+    $('hol-suggest-add').textContent = n ? 'Add ' + n + (n === 1 ? ' holiday' : ' holidays') : 'Nothing ticked';
+  }
+
+  function holSuggestAdd_() {
+    const days = holSuggestPicked_();
+    if (!days.length) return;
+    holSend_(function (run) { run.addCompanyHolidays({ holidays: days }); }, 'Added ' + days.length + (days.length === 1 ? ' holiday.' : ' holidays.'),
+      function () { holSuggestOpen_(false); });
   }
 
   // ── Partial days editor (P7, owner 2026-11-16, #94) ───────────────────────

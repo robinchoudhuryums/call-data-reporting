@@ -1511,7 +1511,7 @@ test('health H1: company-holidays row names the live source -- none / sheet / a 
   let row = rowByKey(data, 'company-holidays');
   assert.equal(row.status, 'warn', 'WKE-1: nothing configured -> scheduled emails go out on holidays');
   assert.ok(/0 ranges from none/.test(row.value), row.value);
-  assert.ok(/Company Holidays sheet/.test(row.hint));
+  assert.ok(/Holidays & exception days/.test(row.hint), row.hint);
 
   installHealth({ holidayRows: [['2099-12-25', 'Christmas', '', '']] });
   data = h.call('getSystemHealth');
