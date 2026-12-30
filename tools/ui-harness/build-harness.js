@@ -349,6 +349,42 @@ window.__HARNESS__ = { role: ${JSON.stringify(role)}, calls: [], unmocked: [],
       st.days = st.days.filter(function (d) { return d.date !== (req && req.date); });
       return st;
     },
+    // HOL-1 (#27): the company-holiday tab -- the REAL init (its suggestions
+    // included), then an in-memory list keyed on row + dates like the server's.
+    getCompanyHolidaysInit: window.__holInit__ = function () {
+      var st = window.__HOL_STATE__ || (window.__HOL_STATE__ = JSON.parse(JSON.stringify(P['holiday-init'])));
+      st.inForce = [];
+      st.holidays.forEach(function (r) { if (r.active) st.inForce = st.inForce.concat(r.ranges); });
+      st.suggestions.forEach(function (s) {
+        var hit = st.holidays.filter(function (r) { return r.ranges.some(function (g) { return s.date >= g.from && s.date <= g.to; }); })[0];
+        s.listed = hit ? (hit.active ? 'active' : 'off') : '';
+        if (hit) s.preselect = false;
+      });
+      return JSON.parse(JSON.stringify(st));
+    },
+    addCompanyHolidays: function (req) {
+      window.__holInit__();
+      var st = window.__HOL_STATE__;
+      req.holidays.forEach(function (d) {
+        var to = d.to || d.from;
+        st.holidays.push({ row: st.holidays.length + 2, dates: d.from === to ? d.from : d.from + '..' + to,
+          ranges: [{ from: d.from, to: to }], label: d.label, active: true, notes: '' });
+      });
+      return window.__holInit__();
+    },
+    updateCompanyHoliday: function (req) {
+      var r = window.__HOL_STATE__.holidays.filter(function (x) { return x.row === req.row && x.dates === req.was; })[0];
+      if (!r) throw new Error('The list has changed since you opened it');
+      if (typeof req.active === 'boolean') r.active = req.active;
+      else { var to = req.to || req.from; r.label = req.label; r.ranges = [{ from: req.from, to: to }]; r.dates = req.from === to ? req.from : req.from + '..' + to; }
+      return window.__holInit__();
+    },
+    removeCompanyHoliday: function (req) {
+      var st = window.__HOL_STATE__;
+      st.holidays = st.holidays.filter(function (x) { return !(x.row === req.row && x.dates === req.was); });
+      st.holidays.forEach(function (x, i) { x.row = i + 2; });
+      return window.__holInit__();
+    },
     // P7 (#94): the partial-day editor -- the REAL init, then an in-memory list
     // so save / remove round-trip the way the server's do.
     getPartialDaysInit: function () {

@@ -206,7 +206,7 @@ ships both, and the stamp says `+dirty`) or the branch is not `main`;
   calendar every business-day rule reads) and `Dashboard Standards`
   (the H2 published answer target / band / team-avg excludes that the
   external team-tools reader consumes) and `Exception Days` (#81: days
-  every report leaves out, edited from Admin ▾ → Exception days) and
+  every report leaves out, edited from Admin ▾ → Holidays & exception days) and
   `Partial Days` (P7: part days that count as a share in per-day
   figures, edited from Admin ▾ → Partial days) and `Callback Number Log`
   (P11: who asked the callback worklist for a caller's phone number,

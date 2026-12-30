@@ -499,6 +499,54 @@ const MODALS = [
       await page.click('.ds-confirm-ok'); await page.waitForTimeout(800);
       const r2 = await rows();
       record('Exception Days: confirming removes the day from the list', r2.length === 1 && !r2.some((t) => /carrier fault/.test(t)), JSON.stringify(r2));
+      // HOL-1: the window's other list.
+      const hol = () => page.evaluate(() => {
+        const vis = (id) => { const e = document.getElementById(id); return !!e && e.offsetParent !== null; };
+        return { exc: vis('days-pane-exc'), hol: vis('days-pane-hol'), note: vis('hol-note') ? document.getElementById('hol-note').textContent : '',
+          sug: vis('hol-suggest'), items: Array.from(document.querySelectorAll('#hol-suggest-list li')).map((li) => {
+            const b = li.querySelector('input'); return { t: li.textContent.replace(/\s+/g, ' ').trim(), on: b.checked, off: b.disabled }; }),
+          add: document.getElementById('hol-suggest-add').textContent, status: document.getElementById('hol-status').textContent,
+          rows: Array.from(document.querySelectorAll('#hol-tbody tr')).map((r) => r.textContent.replace(/\s+/g, ' ').trim()),
+          global: (window.__COMPANY_HOLIDAYS__ || []).length };
+      });
+      await page.evaluate(() => { window.__HARNESS__.calls = []; });
+      await page.click('[data-days-tab="hol"]'); await page.waitForTimeout(400);
+      const g0 = await hol();
+      record('Company holidays: the tab swaps the list and says nothing upcoming is listed',
+        g0.hol && !g0.exc && !g0.rows.length && /No upcoming holiday is listed/.test(g0.note), JSON.stringify(g0.note));
+      await page.click('#hol-suggest-btn'); await page.waitForTimeout(150);
+      const g1 = await hol();
+      const on = (re) => g1.items.filter((i) => re.test(i.t));
+      record('Company holidays: the usual days come ticked, the others unticked, none added yet',
+        g1.sug && on(/Thanksgiving|Appreciation|New Year|Independence/).length >= 4 && on(/Thanksgiving|Appreciation|New Year|Independence/).every((i) => i.on)
+          && on(/Memorial|Labor|Christmas/).length >= 3 && on(/Memorial|Labor|Christmas/).every((i) => !i.on)
+          && !(await page.evaluate(() => window.__HARNESS__.calls.some((c) => /CompanyHoliday/.test(c.fn) && !/Init/.test(c.fn)))), JSON.stringify(g1.items));
+      const nOn = g1.items.filter((i) => i.on).length;
+      await page.click('#hol-suggest-list input:checked'); await page.waitForTimeout(100);
+      const g2 = await hol();
+      record('Company holidays: unticking one changes what the button will add', g2.add === 'Add ' + (nOn - 1) + ' holidays', g2.add);
+      await page.click('#hol-suggest-add'); await page.waitForTimeout(500);
+      const g3 = await hol();
+      const sent = await page.evaluate(() => window.__HARNESS__.calls.filter((c) => c.fn === 'addCompanyHolidays').map((c) => c.args[0].holidays));
+      record('Company holidays: Add sends exactly the ticked days, lists them, and the page counts them at once',
+        sent.length === 1 && sent[0].length === nOn - 1 && g3.rows.length === nOn - 1 && g3.global === nOn - 1 && !g3.sug && !g3.note, JSON.stringify({ sent: sent, rows: g3.rows, note: g3.note }));
+      record('Company holidays: a listed day cannot be suggested twice',
+        g3.items.filter((i) => i.off && /already listed/.test(i.t)).length === nOn - 1, JSON.stringify(g3.items));
+      await page.click('#hol-tbody button[data-hol-act="edit"]'); await page.waitForTimeout(100);
+      await page.fill('#hol-label', ''); await page.click('#hol-save-btn'); await page.waitForTimeout(150);
+      const g4 = await hol();
+      record('Company holidays: a missing name is refused in place', /name/i.test(g4.status), g4.status);
+      await page.fill('#hol-label', 'Harness: renamed'); await page.click('#hol-save-btn'); await page.waitForTimeout(400);
+      const g5 = await hol();
+      record('Company holidays: Edit changes that row and adds none', g5.rows.length === nOn - 1 && /Harness: renamed/.test(g5.rows[0]), JSON.stringify(g5.rows));
+      await page.click('#hol-tbody button[data-hol-act="off"]'); await page.waitForTimeout(400);
+      const g6 = await hol();
+      record('Company holidays: Switch off keeps the row and stops counting it', g6.rows.length === nOn - 1 && /switched off/.test(g6.rows[0]) && g6.global === nOn - 2, JSON.stringify(g6.rows));
+      await page.screenshot({ path: require('path').join(__dirname, 'shots', 'holidays.png') }).catch(() => {});
+      await page.click('#hol-tbody button[data-hol-act="remove"]'); await page.waitForTimeout(250);
+      const hd = await page.evaluate(() => { const ok = document.querySelector('.ds-confirm-ok'); return !!(ok && ok.classList.contains('ds-confirm--danger')); });
+      await page.click('.ds-confirm-ok'); await page.waitForTimeout(400);
+      record('Company holidays: Remove asks first, then removes one row', hd && (await hol()).rows.length === nOn - 2, String(hd));
     } },
   // P7 (#94): the partial-day editor.
   { name: 'Partial Days', btn: '#partial-days-btn', sel: '#partial-days-modal', adminMenu: true,

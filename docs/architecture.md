@@ -218,7 +218,7 @@ dashboard leaves the day out when it reads.
 - **Where the list lives.** The `Exception Days` sheet in the CDR Report
   workbook (date, departments -- `ALL` or a pick -- reason, active, added
   by / at), written only by the admin editor in `ExceptionDays.gs`
-  (Admin ▾ → Exception days; an INV-01 carve-out). A failed sheet read
+  (Admin ▾ → Holidays & exception days; an INV-01 carve-out). A failed sheet read
   serves the last good copy.
 - **Where it is applied.** `Util.gs` owns the reader and the step:
   `getExceptionDays_`, `applyExceptionDays_`, `exceptionDaysTag_`. Every DQE

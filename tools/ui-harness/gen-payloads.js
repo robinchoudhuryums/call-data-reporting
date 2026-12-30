@@ -265,7 +265,7 @@ const h = loadGas({
           'QCDReport.gs', 'DeptConfig.gs', 'Data.gs', 'NeonRead.gs',
           'MissedCallsReport.gs', 'IndividualReport.gs', 'InsightsReport.gs', 'Digest.gs',
           'NeonCoverage.gs', 'InboundReport.gs', 'OutboundReport.gs', 'DirectCallReport.gs',
-          'ExceptionDays.gs', 'PartialDays.gs'],   // #81: the editor's init
+          'ExceptionDays.gs', 'CompanyHolidays.gs', 'PartialDays.gs'],   // #81: the editor's init
 });
 
 function install(email) {
@@ -735,6 +735,9 @@ dump('qcd-alldept', h.call('getQcdAllDepartments', { from: LATEST, to: LATEST })
 
 // #81: the exception-day editor's first paint, from the REAL init.
 dump('exception-init', h.call('getExceptionDaysInit'));
+// HOL-1 (#27): the company-holiday tab's first paint, from the REAL init on an
+// install with no holiday listed.
+dump('holiday-init', h.call('getCompanyHolidaysInit'));
 // P7 (#94): the partial-day editor's first paint, from the REAL init.
 dump('partial-init', h.call('getPartialDaysInit'));
 // P9: the suggestions, from the REAL getPartialDaySuggestions over a faked

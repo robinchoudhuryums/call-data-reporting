@@ -1786,6 +1786,11 @@
     return false;
   }
 
+  /** HOL-1: the list in force after an admin's edit, so this page's working-day math agrees at once. */
+  function setCompanyHolidays_(ranges) {
+    if (Array.isArray(ranges)) window.__COMPANY_HOLIDAYS__ = ranges;
+  }
+
   /** 'YYYY-MM-DD' for a Date in the viewer's LOCAL zone (the pill's frame). */
   function freshnessLocalIso_(d) {
     var m = d.getMonth() + 1, day = d.getDate();

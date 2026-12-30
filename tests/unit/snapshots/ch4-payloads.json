@@ -504,7 +504,7 @@
     "label": "Company holidays (source)",
     "status": "warn",
     "value": "0 ranges from none",
-    "hint": "No company holidays configured -- every weekday counts as a working day, so scheduled emails go out on holidays too. Add rows to the Company Holidays sheet (setup() creates it; Operator State #27)."
+    "hint": "No company holidays configured -- every weekday counts as a working day, so scheduled emails go out on holidays too. Add them under Admin -> Holidays & exception days (Operator State #27)."
    },
    {
     "section": "config",

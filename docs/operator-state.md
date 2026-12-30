@@ -798,7 +798,18 @@ When something looks wrong, before assuming a code bug, check:
     which rebuilds it before the tab goes (PCC-1, #43). It writes Direct history across
     all backfilled dates, and managers read those figures since 2026-12-14
     (#98), so check a few dates against the raw data afterwards.
-27. **Keep the coming year in this list.** The Health row is amber when the
+27. **Keep the coming year in this list: Admin ▾ → Holidays & exception days,
+    the Company holidays tab (HOL-1, 2026-12-30).** "Suggest holidays" works
+    out the usual dates through the end of next year -- New Year's Day,
+    Independence Day, Thanksgiving and the day after (Employee Appreciation
+    Day) ticked; Memorial Day, Labor Day and Christmas unticked until the list
+    shows the company has taken them before -- and adds only what the admin
+    leaves ticked. A fixed date on a weekend moves to the FOLLOWING Monday
+    (owner's rule, not the federal Friday; edit the row where you differ).
+    The tab adds, edits, switches off and removes rows, refuses a date
+    already listed, and names any row whose date no reader can use. The sheet
+    is still the list and may be edited by hand: `YYYY-MM-DD` only, since a
+    typed `1/1/2027` is ignored. The Health row is amber when the
     list is empty or every date in it has passed, because a holiday that is
     not listed is an ordinary working day and every scheduled email goes out
     on it (WKE-1, #12). Company holidays -- the `Company Holidays` SHEET (dashboard-managed,
@@ -4182,8 +4193,8 @@ When something looks wrong, before assuming a code bug, check:
 
 81. **Exception days -- the `Exception Days` sheet (owner 2026-10-22).** A
     day whose call data is REAL but unfair to judge by -- the 09/21/26 8x8
-    outage is the case that asked for it. **Add one from Admin ▾ → Exception
-    days** (date, a reason every report shows, All departments or a pick);
+    outage is the case that asked for it. **Add one from Admin ▾ → Holidays
+    & exception days** (date, a reason every report shows, All departments or a pick);
     re-run `setup()` once after the deploy so the sheet exists (it is also
     created on the first save). What it does: every windowed figure leaves the
     day out -- COUNTS as well as rates and averages, so a screen's numbers
