@@ -120,6 +120,8 @@ test('one missed ring per PERSON per moment: devices merge, an offline device ne
   assert.deepEqual(plain(d.queues), { A_Q_CSR: { offered: 1, answered: 1, hungUp: 0, hungUpOver60: 0, passedOn: 0 } });
   const devices = call(0, 90, 'Missed', [step(1, 0, 90, 'Missed'), ring(10, 7, 20, 'No Answer'), ring(10, 8, 20, 'No Answer', 'FindMe'), off(10, 7), ring(10, 40, 20, 'No Answer')]);
   assert.deepEqual(plain(convert([devices]).people), { 'Ann Agent': { rung: 2, answered: 0, missed: 2 } });
+  const onlyOffline = call(0, 90, 'Missed', [step(1, 0, 90, 'Missed'), ring(10, 7, 80, 'Stopped'), off(11, 7), off(11, 7)]);
+  assert.deepEqual(plain(convert([onlyOffline]).people), { 'Ann Agent': { rung: 1, answered: 0, missed: 1 } }, 'nobody misses a call on an unplugged phone');
   // Desk phone stops because the SAME person picked up on the app: one answered ring, no missed one.
   const both = call(0, 60, 'Accepted', [step(1, 0, 60), ring(10, 7, 9, 'Stopped'), ring(10, 7, 53, 'Call connected', 'FindMe')]);
   assert.deepEqual(plain(convert([both]).people), { 'Ann Agent': { rung: 1, answered: 1, missed: 0 } });
