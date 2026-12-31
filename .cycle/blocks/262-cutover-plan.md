@@ -152,6 +152,12 @@ for how RingCentral records a call, not for our volumes.
 - Deploy: dashboard.
 
 ### R2 -- The converter builds the real call tree | needs the staged-call export
+- SPLIT 2026-12-31. **R2a DONE** (block `262-r2a-broad-implement.md`): G1d, G1e,
+  G1f and G1g for every shape the two real days proved. **R2b, after the staged
+  calls**: transfers, colleague calls, voicemail, hold, the export's ring / talk /
+  hold seconds (FO-262-70), and FO-262-69, 71, 73. G1n in R3 changes: the API pull
+  cannot replace the export, which alone has the seconds.
+- Owner, 2026-12-31: real calls move from 8x8 "in the next week or two".
 - G1d | Hops -> one neutral list of events -> the 8x8 tree: a main call with legs
   numbered by role, one satellite row per agent ring (Parent Call ID, queue name
   in Caller ID, `CallQueue (ext)` caller). The queue leg carries the queue wait,

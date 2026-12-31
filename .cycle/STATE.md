@@ -6,7 +6,7 @@ Phase: implement
 Scope: broad (/broad-scan, whole codebase)
 Test Command: node --test
 Subsystem cycles since last Seams audit: 0
-Updated: 2026-12-30
+Updated: 2026-12-31
 (Cycle seeded 2026-10-13 at the /sync-commands to claude-workflow-tools
 v1.43.0: the new CYCLE OPEN step increments this field, and the blocks are
 numbered by session up to 258, so the next audit opens cycle 259. The Seams
@@ -66,8 +66,17 @@ counter starts at 0 here because no earlier count was kept.)
 - FO-262-66 | dashboard IndividualReport.gs / script-6-ir.html: the report has no outbound calls section; one person's outbound calls exist only per day (agent panel) or per department | -> roadmap (carried in docs/next-steps.md)
 - FO-262-67 | dashboard IndividualReport.gs `meta.agents`: "Showing:" lists a picked person who has no rows and so no card, with nothing saying why | -> next audit
 - FO-262-68 | dashboard IndividualDirect.gs: no comparison with an earlier period for direct calls; the monthly trend stands in for it | -> roadmap (carried in docs/next-steps.md)
+- FO-262-69 | cdr-import ringCentralCalls.js: A11-A13 (Cause on a queue leg passed to another queue, Context on the answered leg, talk on a ring row) are inferred; the owner runs "How 8x8 writes a day" once and the converter follows it | -> this cycle (R2b)
+- FO-262-70 | cdr-import ringCentralCalls.js `timesOf`: join the Call Records export's ring / talk / hold seconds by call id; the call log has none, so G1n (nightly API pull) cannot replace the export. Needs an export of the staged day | -> this cycle (R2b)
+- FO-262-71 | cdr-import converter: Departments is `N/A`, so converted inbound calls have no final department and no answering agent, and a missed direct call reads as an IVR hang-up; the person's roster department could fill it (Dept Config final-dept labels must then list roster names) | -> this cycle (R2b)
+- FO-262-72 | cdr-import converter: queue extensions are RingCentral's own, while `DO NOT EDIT!` col B, the Dept Config ext overrides and the direct-call queue set hold 8x8's | -> this cycle (R3, G1k)
+- FO-262-73 | cdr-import ringCentralAdapter.js: writes a blank Context and a number without "+", so CDR Output would count no outgoing calls, and leg ids by hop; reduce it to the seconds source for FO-262-70 | -> this cycle (R2b)
+- FO-262-74 | cdr-import R3: 8x8's file is a PACIFIC day, the API read here a Central one; calls between midnight and 2 AM Central land on the day before | -> this cycle (R3)
+- FO-262-75 | cdr-import converter: a call that went to voicemail is refused; the two examples seen were the sister company's. One voicemail call among the staged ones settles it | -> this cycle (R2b)
 
 ## OPEN NOW (read this first)
+- **2026-12-31 -- /broad-implement R2a DONE (block `.cycle/blocks/262-r2a-broad-implement.md`).** The RingCentral call-log converter for every shape the two real days proved, not wired, plus two read-only menu tools ("Try the converter on a day", "How 8x8 writes a day"). PR 464 (HOL-1) merged 2026-12-30. The owner expects real calls to move "in the next week or two" (by about 2027-01-14).
+  **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t; no PR (not asked). Owner-side: push cdr-import, run both tools and paste them; stage SIX calls on one day (the five + one voicemail), then paste "Check API access" and "Describe this export" for it. Next: **R2b**, then **R3**, **R4**.
 - **2026-12-30 -- HOL-1 company-holiday editor DONE (block `.cycle/blocks/262-hol1.md`).** A second tab in the Exception days window (now "Holidays & exception days"), with "Suggest holidays". Dashboard only; new `CompanyHolidays.gs`. The 2026-12-29 rounds were deployed 2026-12-30 (smoke 7/7; the late 12/29 import has landed).
   **Where I left off:** committed + pushed on claude/sharp-hamilton-ndyn4t; no PR (not asked). Owner-side: deploy the dashboard, walk S83, add the 2027 days (2027-01-01 by hand before Friday if the deploy waits).
 - **2026-12-29 (third request) -- /broad-implement the long-term direct calls section (IRD-1) + an Individual Report review (IRV-1..4) DONE (block `.cycle/blocks/262-ird-broad-implement.md`).** New `IndividualDirect.gs`: totals and trend from `direct_call_history`, time of day / colleagues / each call from `direct_calls` for one agent. Dashboard only.

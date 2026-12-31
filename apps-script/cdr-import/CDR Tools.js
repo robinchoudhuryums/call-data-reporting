@@ -103,7 +103,10 @@ function onOpen() {
     .addItem('Describe this export (read-only)', 'diagnoseRingCentralExport')
     .addItem('Keep this export (raw)…',          'keepRingCentralExport')
     .addItem('Check API access (read-only)…',    'probeRingCentralApi')
-    .addItem('Find test calls by date (read-only)…', 'findRingCentralTestCalls');
+    .addItem('Find test calls by date (read-only)…', 'findRingCentralTestCalls')
+    .addSeparator()
+    .addItem('Try the converter on a day (read-only)…', 'previewRingCentralDay')   // R2a: writes nothing
+    .addItem('How 8x8 writes a day (read-only)…', 'describe8x8Day');
 
   ui.createMenu("CDR Tools")
     .addItem("Manual Export", "runManualExport")

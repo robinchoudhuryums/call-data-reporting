@@ -924,6 +924,8 @@ S81 | RingCentral exports are described and kept without entering the dashboard 
     - Run it a third time: each day reads "already exists with data" and is unchanged.
     - Check API access (read-only)… for the same day (needs Operator State #108's set-up): the VERDICT line, and a call count close to the export's for that day.
     - Find test calls by date (read-only)…, blank for 30 days: each staged call reads FOUND with dates or MISSING, and no phone number or caller's name appears.
+    - Try the converter on a day (read-only)… for the same day (R2a): calls read = converted + left out + not converted; compare a few queues and people with RingCentral's own reports; no caller's number, name or call id.
+    - How 8x8 writes a day (read-only)… for a day whose Call_Legs tab is still here: a list by part (queue that was answered, person rung by a queue, …) in fixed words only.
   Expected: no new row on the Pipeline Health sheet, no `Call_Legs_` tab created, and the dashboard's "Data through" date does not move.
 
 S82 | Individual Report: Direct calls over a long period, for one agent and for several (IRD-1, IRV-1..4) | Subsystem: Department Dashboard

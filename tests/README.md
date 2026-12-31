@@ -228,6 +228,12 @@ tests/
                               queue listed before the agent it rang in the
                               same second, a stable partition inside one
                               second only),
+                              ringcentral-calls (cutover batch R2a, NOT WIRED:
+                              the call-log converter on the leg shapes of two
+                              real days, then its rows through the REAL DQE,
+                              QCD, inbound, outbound, direct and CDR Output
+                              engines against hand counts; every unproven shape
+                              refused by name; the two read-only menu tools),
                               ringcentral-export (cutover batch R1: a text call
                               id holding "e4" is kept by all three id readers,
                               the raw export is filed per day and never taken

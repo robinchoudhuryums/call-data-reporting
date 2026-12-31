@@ -1,8 +1,12 @@
 # RingCentral migration plan (8x8 → RingCentral RingEX)
 
-**Status (2026-12-29):** Batch R1 is done (describe or keep a raw export, the
-read-only API check and test-call finder, Operator State #108). R2, wiring the
-converter, waits for the owner's five staged test calls (§6); 8x8 is still live.
+**Status (2026-12-31):** Batch R1 is done (describe or keep a raw export, the
+read-only API check and test-call finder, Operator State #108). **R2a is done**:
+the call-log converter for every shape the first two real days proved (§8), with
+a read-only trial tool. It is NOT wired into the import. **R2b** (transfers,
+colleague calls, hold, voicemail, the talk seconds) waits for the staged test
+calls (§6). The owner expects real calls to move "in the next week or two"
+(said 2026-12-31), i.e. by about 2027-01-14; 8x8 is still live.
 
 **As of 2026-11-09:** Step 1 is done: this plan, plus a converter skeleton
 (`apps-script/cdr-import/ringCentralAdapter.js`, pinned by
@@ -258,7 +262,60 @@ reports are safe to paste into a chat; the export itself is not.
 
 ### Before wiring (step 3) — checklist
 - [ ] A1–A10 each confirmed or corrected by a real export
-- [ ] Tree synthesis pinned by a multi-hop fixture through the REAL DQE build
-- [ ] Queue-only abandon question answered (and a source chosen if missing)
+- [x] Tree synthesis pinned by a multi-hop fixture through the REAL DQE build (R2a)
+- [x] Queue-only abandon question answered: the call log has them (R1); the export stays unproven
+- [ ] A11-A13 (§8) read off a real 8x8 day
+- [ ] Ring / talk / hold seconds joined in from the export (§8)
 - [ ] Timezone setting confirmed DST-following
 - [x] Text Call Ids checked against the DQE AD/AE readers (they broke; fixed in R1)
+
+---
+
+## 8. The call-log converter (R2a, 2026-12-31)
+
+`apps-script/cdr-import/ringCentralCalls.js`, pinned by
+`tests/unit/ringcentral-calls.test.js`. Two steps, so either source can feed it:
+one Detailed record -> a neutral call (steps, and whose phone rang on each) ->
+the 8x8 leg tree.
+
+**Measured on 2026-12-22 and 2026-12-23, and built:**
+
+| What RingCentral does | What the converter does |
+|---|---|
+| Menus and queues are "Accepted" whether or not anyone answers | A call is answered only when a PERSON's phone leg connected |
+| One leg per device; an unplugged device is a leg too | One ring per person per moment; "IP Phone Offline" never rang; the same person rung again later is a second ring |
+| Hang-ups before any phone rings are in the log | They become the queue-only abandoned rows (INV-23) |
+| Sister-company (`UDC`), failed-fax and rejected calls are in the log | Left out, and counted |
+| "IVR Introduction" and the like are menus built as queues | A queue this project does not recognize is a menu step, and is NAMED in the trial report |
+| Leg order says nothing about roles | Menus are legs 1-2, the first queue always 3, then 4, 5, ... (the QCD rules key on them) |
+
+**The call log has no ring / talk / hold split.** An answered phone's leg starts
+when it starts RINGING (the connected leg starts in the same second as the
+person's offline devices). RingCentral's own guide says the split comes from live
+call events, and the Analytics API gives totals only. The Call Records EXPORT has
+the seconds per call. So both sources are needed: the log for who was rung, the
+export for the seconds, joined on the call id (`timesOf` in the code; the join
+itself is R2b, since no export row of an answered queue call has been seen). Until
+then talk time includes the ringing, the queue wait ends when the phone started
+ringing, and the converter counts those calls (`noTimes`). A wired import must
+refuse them. A nightly API pull (G1n) therefore cannot replace the export.
+
+**Refused by name, never guessed:** transfers; one colleague calling another; a
+call holding both its outgoing and incoming side; voicemail; two people
+answering; a call that moved on after an answer; any leg type, action or result
+not seen before; several records for one call.
+
+**Inferred, to be read off a real 8x8 day** (CDR Tools -> RingCentral -> "How 8x8
+writes a day"):
+
+| # | Assumption | Read by |
+|---|---|---|
+| A11 | A queue leg that passes the call to another QUEUE has Cause `Transfer`, as an answered one does | QCD transfers |
+| A12 | The person's answered leg has Context `N/A` | CDR Output's "received" counts skip a `CallQueue` context |
+| A13 | A ring row carries zero talk time | QCD row 37 would count each one as an internal call |
+
+Departments stays `N/A`, so the inbound capture has no final department and no
+answering agent for converted calls (FO-262-71).
+
+Sources: [Calculating call time metrics](https://developers.ringcentral.com/guide/voice/calculating-call-time-metrics),
+[Working with detailed call log data](https://developers.ringcentral.com/guide/voice/call-log/details).

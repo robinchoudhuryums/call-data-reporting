@@ -5658,6 +5658,19 @@ When something looks wrong, before assuming a code bug, check:
       reads the last N days (default 30, at most 60) and says, for each staged
       call the converter needs, FOUND with its dates or MISSING. Make only the
       MISSING ones. Hold hang-ups cannot be checked: the call log has no hold time.
+    - **"Try the converter on a day (read-only)…"** (`previewRingCentralDay`,
+      R2a): reads one day's call log, converts it in memory and prints counts:
+      converted, left out (sister-company, fax, rejected), NOT converted by
+      reason, per queue offered / answered / hung up, per person rung / answered
+      / missed, and how the rows are written. It writes nothing. Staff and queue
+      names are printed, never a caller. Look at "read as phone menus": a real
+      department queue listed there is not recognized by this project yet.
+      Figures are for the WHOLE day, so they are not the dashboard's work-hours
+      figures. The call log cannot split ringing from talking, so talk time
+      includes the ringing until the export's seconds are joined in.
+    - **"How 8x8 writes a day (read-only)…"** (`describe8x8Day`): the same "how
+      the rows are written" list for a real `Call_Legs_<date>` tab. Paste it back
+      once: it settles assumptions A11-A13 of the migration plan (Section 8).
     **Set-up for the API check, once** (labels re-checked 2026-12-28 against
     RingCentral's guides through search; the live console was not seen):
     1. Sign in at developers.ringcentral.com with your own RingCentral admin
